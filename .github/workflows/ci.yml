@@ -172,7 +172,7 @@ jobs:
           docker compose -f deploy/docker-compose.dev.yml config -q
 
       - name: Build Docker image (no push)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile
