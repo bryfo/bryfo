@@ -19,6 +19,7 @@ import { api } from '@/lib/api/client';
 import { ThemeSwitcher } from '@/lib/theme';
 import { loadPrivacyTranslations } from '@/shared/i18n';
 import { LanguageSwitcher } from '@/shared/i18n/LanguageSwitcher';
+import { BryfoLogo } from '@/shared/ui/BryfoLogo';
 
 interface HighlightItem {
   key: string;
@@ -75,7 +76,6 @@ export function PrivacyPage() {
   });
 
   const appName = t('common:appName', { defaultValue: 'Bryfo' });
-  const brandInitial = (appName.trim()[0] || 'B').toUpperCase();
   const isSignedIn = Boolean(meQuery.data?.user);
 
   useEffect(() => {
@@ -187,9 +187,7 @@ export function PrivacyPage() {
               <span>{t('privacy:nav.backToMail')}</span>
             </Button>
             <div className="hidden items-center gap-2 sm:flex">
-              <span className="flex size-6 items-center justify-center rounded-lg bg-accent text-xs font-bold text-accent-foreground">
-                {brandInitial}
-              </span>
+              <BryfoLogo className="size-6" />
               <span className="text-sm font-semibold text-foreground">{appName}</span>
             </div>
           </div>

@@ -5,13 +5,25 @@
       <stop offset="50%" stop-color="#0D1424" />
       <stop offset="100%" stop-color="#090D16" />
     </linearGradient>
-    <radialGradient id="glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(600 80) rotate(90) scale(240 560)">
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(600 84) rotate(90) scale(240 560)">
       <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.22" />
       <stop offset="100%" stop-color="#3B82F6" stop-opacity="0" />
     </radialGradient>
-    <linearGradient id="icon-bg" x1="0" y1="0" x2="72" y2="72" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#3B82F6" />
+    <linearGradient id="icon-bg" x1="64" y1="32" x2="448" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#11192C" />
+      <stop offset="100%" stop-color="#080B12" />
+    </linearGradient>
+    <linearGradient id="icon-up" x1="140" y1="130" x2="366" y2="246" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D4ED8" />
+      <stop offset="100%" stop-color="#3B82F6" />
+    </linearGradient>
+    <linearGradient id="icon-lo" x1="237" y1="256" x2="376" y2="388" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB" />
       <stop offset="100%" stop-color="#1D4ED8" />
+    </linearGradient>
+    <linearGradient id="icon-sh" x1="130" y1="336" x2="237" y2="276" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#DCE6F7" />
+      <stop offset="100%" stop-color="#F8FAFC" />
     </linearGradient>
     <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
       <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#FFFFFF" stroke-opacity="0.035" stroke-width="1" />
@@ -23,15 +35,20 @@
   <rect width="1200" height="320" rx="20" fill="url(#glow)" />
   <rect x="0.5" y="0.5" width="1199" height="319" rx="19.5" stroke="#1E293B" />
 
-  <!-- Brand Mark + Wordmark -->
-  <g transform="translate(468, 52)">
-    <rect width="64" height="64" rx="16" fill="url(#icon-bg)" />
-    <rect x="13" y="20" width="38" height="26" rx="4.5" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-opacity="0.95" stroke-width="2.6" />
-    <path d="M15.5 23.2L30.2 34.6C31.3 35.4 32.7 35.4 33.8 34.6L48.5 23.2" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />
-    <text x="82" y="46" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif" font-size="44" font-weight="700" letter-spacing="-1.2">Bryfo</text>
+  <!-- R2-1 Brand Mark + Wordmark -->
+  <g transform="translate(464, 48)">
+    <g transform="scale(0.1328125)">
+      <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#icon-bg)" stroke="#334155" stroke-width="8" />
+      <path d="M130 170L267 110L348 150C360 156 366 167 366 181V210C366 223 358 234 345 240L237 256L130 170Z" fill="url(#icon-up)" />
+      <path d="M130 170L267 110L352 152L241 212C234 215.8 225.5 215.5 218.8 211.2L130 170Z" fill="#FFFFFF" />
+      <path d="M237 256L320 243L368 268C377 273 382 282 382 293V324L237 256Z" fill="#F8FAFC" />
+      <path d="M237 256L382 324L237 388V256Z" fill="url(#icon-lo)" />
+      <path d="M130 170L237 256L130 336V170Z" fill="#FFFFFF" />
+      <path d="M130 336L237 256V388L130 336Z" fill="url(#icon-sh)" />
+    </g>
+    <text x="84" y="49" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif" font-size="45" font-weight="700" letter-spacing="-1.2">Bryfo</text>
   </g>
 
-  <!-- Headline -->
   <text x="600" y="166" text-anchor="middle" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif" font-size="24" font-weight="500" letter-spacing="-0.3">
     All your mail in one fast, private workspace.
   </text>
@@ -39,7 +56,6 @@
     Single-binary Go + React 19 webmail with bidirectional AI PII protection, hybrid pgvector search, and MCP.
   </text>
 
-  <!-- Capability Pills -->
   <g transform="translate(152, 232)" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="500">
     <rect x="0" y="0" width="214" height="34" rx="17" fill="#0F172A" stroke="#1E293B" />
     <circle cx="18" cy="17" r="4" fill="#38BDF8" />

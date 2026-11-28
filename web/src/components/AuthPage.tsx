@@ -11,6 +11,7 @@ import { commercialApi } from '@/shared/api/commercial';
 import { ThemeSwitcher } from '@/lib/theme';
 import { i18n, normalizeLocale, setLanguagePreference, translateErrorCode } from '@/shared/i18n';
 import { LanguageSwitcher } from '@/shared/i18n/LanguageSwitcher';
+import { BryfoLogo } from '@/shared/ui/BryfoLogo';
 
 interface AuthPageProps {
   onSuccess: (user: User) => void;
@@ -265,7 +266,6 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
     : null;
 
   const appName = t('common:appName');
-  const brandInitial = (appName.trim()[0] || 'B').toUpperCase();
   const marketingBaseUrl = (() => {
     const envUrl = String(import.meta.env.VITE_MARKETING_URL ?? '').trim().replace(/\/+$/, '');
     if (envUrl) return envUrl;
@@ -309,9 +309,7 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
       <div className="my-auto flex w-full flex-col items-center justify-center gap-4 py-4 sm:py-6">
         <Card className="w-full max-w-md border border-border bg-surface p-4 shadow-sm sm:p-6">
         <Card.Header className="flex flex-col items-center gap-1 pb-4 text-center">
-          <div className="flex size-11 items-center justify-center rounded-2xl bg-accent text-lg font-bold text-accent-foreground">
-            {brandInitial}
-          </div>
+          <BryfoLogo className="size-12 drop-shadow-xs" />
           <h1 className="mt-2 text-xl font-semibold text-foreground">{appName}</h1>
           <p className="text-xs text-muted">
             {oidcChallengeToken ? t('common:oidcTotp.title') : t('auth:subtitle')}
