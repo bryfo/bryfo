@@ -1,5 +1,5 @@
 # Stage 1: Build frontend static SPA bundle
-FROM node:22-alpine AS web-builder
+FROM node:26-alpine AS web-builder
 
 WORKDIR /src/web
 RUN corepack enable && corepack prepare pnpm@10.32.1 --activate
@@ -12,7 +12,7 @@ COPY web/ ./
 RUN pnpm build
 
 # Stage 2: Build static Go backend binary
-FROM golang:1.26-alpine AS backend-builder
+FROM golang:1.27-alpine AS backend-builder
 
 WORKDIR /src/backend
 RUN apk add --no-cache git ca-certificates
@@ -24,7 +24,7 @@ COPY backend/ ./
 RUN CGO_ENABLED=0 GOOS=linux GOFLAGS=-p=4 go build -trimpath -ldflags="-s -w" -o /out/bryfo ./cmd/bryfo
 
 # Stage 3: Minimal non-root runtime image
-FROM alpine:3.21
+FROM alpine:3.24
 
 RUN apk add --no-cache ca-certificates tzdata wget && \
     addgroup -S bryfo && adduser -S bryfo -G bryfo && \
