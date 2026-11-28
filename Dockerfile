@@ -1,5 +1,5 @@
 # Stage 1: Build frontend static SPA bundle
-FROM node:22-alpine AS web-builder
+FROM node:26-alpine AS web-builder
 
 WORKDIR /src/web
 RUN corepack enable && corepack prepare pnpm@10.32.1 --activate
