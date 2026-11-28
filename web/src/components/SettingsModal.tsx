@@ -191,7 +191,7 @@ export function SettingsModal({
               {NAV_ITEMS.map(renderNavButton)}
             </div>
 
-            <div className="mt-2 flex gap-1 border-t border-border/70 pt-2 sm:mt-3 sm:flex-col sm:pt-3">
+            <div className="bryfo-no-scrollbar mt-2 flex gap-1 overflow-x-auto border-t border-border/70 pt-2 sm:mt-3 sm:flex-col sm:overflow-visible sm:pt-3">
               <button
                 type="button"
                 onClick={() => {

@@ -1,109 +1,169 @@
-# Bryfo
+<div align="center">
+  <a href="https://bryfo.com">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/banner-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="./docs/assets/banner-light.svg" />
+      <img alt="Bryfo — All your mail in one fast, private workspace." src="./docs/assets/banner-light.svg" width="100%" />
+    </picture>
+  </a>
 
-**English** | [简体中文](README.zh-CN.md)
+  <br />
 
-Bryfo is a modern, privacy-first, AI-native open-source email workspace built with a **single-binary Go backend (`cmd/bryfo`), React 19 / HeroUI v3 PWA frontend, PostgreSQL 17 (`pgvector`), and Valkey 8 (`Asynq`)**. It supports both **`self_hosted`** and multi-tenant **`cloud`** deployment modes under the **MIT** license.
+  <p>
+    <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
+  </p>
+
+  <p>
+    <a href="https://bryfo.com"><strong>Website</strong></a> ·
+    <a href="https://app.bryfo.com"><strong>Bryfo Cloud</strong></a> ·
+    <a href="#quick-start-4-bootstrap-variables"><strong>Quick Start</strong></a> ·
+    <a href="#system-architecture"><strong>Architecture</strong></a> ·
+    <a href="./docs/API.md"><strong>API &amp; MCP</strong></a> ·
+    <a href="./docs/DEPLOYMENT.md"><strong>Deployment</strong></a> ·
+    <a href="./SECURITY.md"><strong>Security</strong></a>
+  </p>
+
+  <p>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb?style=flat-square" alt="MIT License" /></a>
+    <a href="https://github.com/bryfo/bryfo/releases"><img src="https://img.shields.io/github/v/release/bryfo/bryfo?style=flat-square&color=0f172a" alt="Release" /></a>
+    <a href="https://github.com/bryfo/bryfo/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/bryfo/bryfo/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+    <a href="https://github.com/bryfo/bryfo/actions/workflows/release.yml"><img src="https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-0ea5e9?style=flat-square&logo=docker&logoColor=white" alt="Multi-arch GHCR" /></a>
+    <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26" />
+    <img src="https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white" alt="React 19" />
+  </p>
+</div>
+
+<br />
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/workspace-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/workspace-light.png" />
+    <img alt="Bryfo Unified Inbox Workspace" src="./docs/assets/workspace-light.png" width="100%" />
+  </picture>
+</div>
+
+<details>
+  <summary><strong>Preview the Built-In <code>/admin</code> Control Plane</strong> (hot-reloaded SSO, AI routing, S3 storage, Stalwart mailserver &amp; security policies)</summary>
+  <br />
+  <img alt="Bryfo Admin Console" src="./docs/assets/admin-dark.png" width="100%" />
+</details>
 
 ---
 
-## Key Features
+## Overview
 
-- **Multi-Account Mail Sync & Complete Inbox Workflows**
-  - Connects standard IMAP/SMTP providers (with built-in ISP presets) as well as Google and Microsoft XOAUTH2 accounts.
-  - RFC 2177 IMAP `IDLE` real-time push (25-minute `DONE` renewal plus Cloud active-window tiering) paired with bounded streaming message hydration (`fetchCmd.Next()`).
-  - Supports custom folders, scheduled sending, undo-send cancellation windows (`<= 60s` Valkey tokens), automated filter rules, reusable templates, private thread notes, automatic contact collection, iCal RSVP (`METHOD:REPLY`), snoozing, and RFC 8058 one-click unsubscribe.
-- **Defense-in-Depth Security Architecture**
-  - **`netguard` SSRF Defense**: Pre-resolves DNS, blocks loopback, RFC 1918, CGNAT (`100.64.0.0/10`), cloud metadata (`169.254.169.254`, `fd00:ec2::254`), and reserved CIDRs, and dials the validated literal IP directly to eliminate DNS rebinding. User BYOK AI endpoints strictly force public-only dialing (`ForcePublicOnly`).
-  - **Cryptography & Key Rotation**: Uses Argon2id (`t=3, m=64MiB, p=2`) password hashing and multi-key AES-256-GCM `KeyRing` envelope encryption (`CREDENTIALS_ENCRYPTION_KEYS`), with zero-downtime key rotation (`bryfo rotate-keys`) across all 5 encrypted PostgreSQL tables and live Valkey `privacy:sess:*` & `totp:pending:*` keys.
-  - **Auth, Step-Up 2FA & Sandboxing**: TOTP 2FA (Valkey staging & replay guard + 10 recovery codes), OIDC SSO, session-bound `X-Bryfo-Step-Up` elevation tokens (with brute-force lockout), `bryfo_session` HttpOnly cookies, strict CSRF & trusted-proxy header validation (`TRUSTED_PROXIES`), `SandboxMediaCSP` attachment/BIMI/receipt isolation, PDF.js Web Worker `<canvas>` rendering, and default `X-Robots-Tag: noindex, nofollow` anti-indexing protection.
-  - **GDPR Portability & Erasure**: Streams `.zip` exports (`mail.mbox`, `messages_metadata.json`, `contacts.json`, `manifest.json`), imports `.eml`/`.mbox` archives (up to `256 MiB` / `2,000` messages), and performs cascading account deletion (`DeleteUserCascade`).
-- **AI Hybrid Search, Privacy Masking Overlay & MCP Server**
-  - **Hybrid Retrieval**: Combines `pg_trgm` lexical search and `pgvector` HNSW cosine similarity (`vector`/`halfvec`) fused via Reciprocal Rank Fusion (`k=60`, `1.2` semantic weight).
-  - **Bidirectional PII Protection**: Combines 7 built-in RE2 + mathematical validators (`EMAIL`, `PHONE`, GB 11643-1999 `ID_CARD`, Luhn `BANK_CARD`, context-gated `OTP`, `SECRET` tokens/JWT/DB URI/PEM, `IP`) with append-only `UserPrivacyOverlay`, encrypted Valkey session maps, 6-round Magpie tool-calling mask/unmask loops, and digit-boundary-guarded `StreamUnmasker`.
-  - **Dual-Track AI (`site` / `byok`) & MCP `/mcp`**: Supports both platform credits and user-supplied BYOK keys; exposes a Streamable HTTP MCP server (`bryfo-mail` v0.2.0) with 12 tools, 4 scopes (`read_only`, `draft_only`, `confirm_write`, `full`), `<untrusted_email_content>` isolation wrappers, and per-token `apply_privacy_filter`.
-- **Content-Addressable Storage & Dual-Currency Billing (`cloud` Mode)**
-  - SHA-256 blob deduplication (`sha256/<2>/<2>/<sha256>`) with two-phase tombstone garbage collection (1h grace window + `FOR UPDATE SKIP LOCKED` sweeper), supporting local disk or S3 / R2 / Garage / OSS and 35 MiB-capped on-demand IMAP fetching with 7-day ephemeral caching.
-  - Optional `BILLING_ENABLED=true` subsystem featuring `int64` + `shopspring/decimal` precision, dual-currency (`CNY` & `USD`) pricing, dual credit pools (`credit_buckets` ordered by `expires_at ASC` before `paid_credits`), idempotent `credit_ledger`, plan proration previews, and fail-closed webhooks for Stripe, Alipay, WeChat Pay V3, and EPay.
-- **HeroUI v3 Interface, English-First i18n & PWA**
-  - Ships **5 built-in theme skins** (`default`, `glass`, `mouve`, `brutalism`, `contrast` WCAG AAA) across 3 color modes (`light`, `dark`, `system`), English (`en`) & Simplified Chinese (`zh-CN`) localization, live SSE updates, offline PWA support, and VAPID Web Push notifications.
+**Bryfo** is an open-source, privacy-first, AI-native email workspace built as a **single Go binary (`cmd/bryfo`) + React 19 / HeroUI v3 PWA + PostgreSQL 17 (`pgvector`) + Valkey 8 (`Asynq`)**.
+
+The entire application ships under the **MIT License** and supports two runtime modes from the same container image via `DEPLOYMENT_MODE`:
+
+- **`self_hosted` (Default)** — Zero billing, unlimited local quotas, 4-variable `.env` bootstrap, local disk or S3/R2 storage, invite-code / OIDC registration, persistent IMAP `IDLE`, and optional private LAN AI endpoints (Ollama / vLLM).
+- **`cloud`** — Multi-tenant quotas, dual-currency (`USD` & `CNY`) subscriptions & dual-pool credit ledger, 6-digit SMTP verification + Cloudflare Turnstile, S3/R2 deduplicated storage with `> 2 MiB` on-demand IMAP streaming, and active-window tiered IMAP `IDLE`.
 
 ---
 
-## Documentation Index
+## Why Bryfo?
 
-| Document | Description |
+| Capability | What Ships Out of the Box |
 | :--- | :--- |
-| [Architecture Guide](docs/ARCHITECTURE.md) | System Mermaid diagram, `APP_MODE` topologies, and data flows for IDLE sync, send/undo/schedule, blob dedup & GC, AI hybrid search + PII masking, and billing webhooks |
-| [API Reference](docs/API.md) | Complete REST (`/api/v1`), SSE (`/api/v1/events`), MCP Streamable HTTP (`/mcp`), `X-Bryfo-Step-Up` header, rate-limit, and admin API documentation |
-| [Managed Mail Server API Contract](docs/MAILSERVER_API_CONTRACT.md) | Stalwart v1.2.1 JMAP control-plane endpoints (`/api/v1/mailserver`, `/api/v1/admin/mailserver`), domain DNS verifier, and error codes |
-| [Deployment & Operations](docs/DEPLOYMENT.md) | Hardened Docker Compose deployment, `BRYFO_*` env vars, `bryfo migrate` / `rotate-keys`, `self_hosted` vs `cloud` defaults, S3/OIDC/payment setups, Prometheus/Grafana, and encrypted backup/restore |
-| [Operations Runbook](docs/operations.md) | Day-2 production runbook covering upgrades, rollbacks, disaster recovery drills, key rotation, Valkey OOM troubleshooting, and Nginx/Caddy reverse-proxy configs |
-| [Commercial Cloud Architecture](docs/commercial-architecture.md) | Multi-tenant `cloud` design covering dual-pool credit ledgers, dual-currency gateways, S3 on-demand storage, tiered IMAP IDLE, and `/admin/*` console isolation |
-| [Privacy & Data Handling](docs/PRIVACY.md) | End-to-end data processing disclosure (`v2026-11`): credential encryption, bidirectional AI PII redaction, vector embeddings, MCP controls, retention TTLs, and GDPR export/erasure |
-| [Security Architecture](docs/SECURITY.md) | Threat model, `netguard` SSRF defense, CSP/PDF.js sandboxing, CSRF & trusted proxies, envelope encryption, fail-closed payment checks, and vulnerability disclosure |
-| [Engineering Guardrails](AGENTS.md) | Mandatory architecture boundaries, security invariants, HeroUI v3 / mobile UX rules, and testing standards for contributors and AI agents |
-| [Contributing Guide](CONTRIBUTING.md) | Local prerequisites, unified `Makefile` targets, repo layout, and pull request checklist |
-| [Code of Conduct](CODE_OF_CONDUCT.md) | Contributor Covenant v2.1 community standards |
+| **Unified Multi-Account Mail** | Standard `IMAP/SMTP` (built-in presets for Gmail, Outlook, Lark, QQ, iCloud, Fastmail) + Google & Microsoft `XOAUTH2` + optional **Stalwart v1.2.1** JMAP managed mailserver control plane (`/admin/mailserver`). Includes RFC 2177 `IDLE` push, bounded streaming ingest (`fetchCmd.Next()`), undo send (`<= 60s`), scheduled send, filter rules, templates, private thread notes, snoozing, iCal RSVP (`METHOD:REPLY`), and RFC 8058 one-click unsubscribe. |
+| **AI Without Raw PII Exposure** | Outbound prompts pass through a pure-Go bidirectional PII redaction engine (`EMAIL`, `PHONE`, GB 11643-1999 `ID_CARD`, Luhn `BANK_CARD`, context-gated `OTP`, `SECRET` tokens/JWT/PEM/DB URIs, `IP`) plus custom `UserPrivacyOverlay` rules. Placeholders are stored in AES-256-GCM encrypted Valkey session maps and restored live via `StreamUnmasker`. Supports site-managed models and **0-credit user BYOK**. |
+| **Hybrid Search & Native MCP (`/mcp`)** | Fuses `pg_trgm` lexical search with `pgvector` HNSW cosine similarity (`vector` / `halfvec`) via Reciprocal Rank Fusion (`k=60`). Built-in Streamable HTTP MCP server (`bryfo-mail` v0.2.0) exposes 12 tools across 4 scopes (`read_only`, `draft_only`, `confirm_write` human approval, `full`) with `<untrusted_email_content>` prompt-injection isolation. |
+| **Defense-in-Depth Security** | Socket-level `netguard` SSRF & anti-DNS-rebinding dialer (unconditional `ForcePublicOnly` on user BYOK), Argon2id password hashing, multi-key AES-256-GCM `KeyRing` with zero-downtime `bryfo rotate-keys`, TOTP 2FA with replay guard, OIDC SSO, session-bound `X-Bryfo-Step-Up` elevation, `SandboxMediaCSP` + PDF.js Web Worker `<canvas>` previews, and GDPR `.zip` export / cascade erasure. |
+| **Fast, Restrained Interface** | **5 theme skins** (`default`, `glass`, `mouve`, `brutalism`, `contrast` WCAG AAA) × 3 color modes (`light`, `dark`, `system`), English (`en`) & Simplified Chinese (`zh-CN`), keyboard-first triage (`j`/`k`, `e`, `Cmd+K`), virtualized lists, lazy-split `/admin/*` chunks, offline PWA, and VAPID Web Push. |
 
 ---
 
-## Quick Start (Hardened Docker Compose)
+## System Architecture
 
-1. **Configure Environment**
+```mermaid
+flowchart LR
+  Client["Web PWA · Mobile · MCP Client"] --> API["Bryfo Single Binary (Go 1.26)\nAPI · SSE · /mcp · Asynq Worker"]
+  API --> PG[("PostgreSQL 17\npg_trgm + pgvector HNSW")]
+  API --> VK[("Valkey 8\nSessions · Queues · Encrypted PII Maps")]
+  API --> Store[("SHA-256 Dedup Store\nLocal Disk or S3 / R2")]
+  API --> NetGuard["netguard SafeDialer\nAnti-SSRF & Anti-Rebinding"]
+  NetGuard --> Mail["External IMAP / SMTP / XOAUTH2\nor Managed Stalwart v1.2.1"]
+  NetGuard --> AI["Bidirectional PII Shield\nSite AI Pool or User BYOK"]
+```
 
-   ```bash
-   cd deploy
-   cp .env.example .env
-   chmod 600 .env
-   ```
+---
 
-   Configure the minimal bootstrap settings (`APP_PUBLIC_URL`, `TRUSTED_PROXIES`, `POSTGRES_PASSWORD`, `CREDENTIALS_ENCRYPTION_KEYS`, and optional `BOOTSTRAP_ADMIN_*`); remaining integrations (OIDC, Google/Microsoft XOAUTH2, Turnstile, S3 storage, system SMTP, Stalwart mailserver, and payment gateways) can be configured directly in `/admin/*`.
+## Quick Start (4 Bootstrap Variables)
 
-2. **Start the Stack**
+Bryfo keeps static `.env` files minimal — only **4 bootstrap values** are required to start. OIDC SSO, Google/Microsoft XOAUTH2, Cloudflare Turnstile, S3/R2 object storage, system SMTP, AI providers, Stalwart mailserver, and payment gateways are configured live (encrypted at rest + hot-reloaded via Valkey Pub/Sub) inside **`/admin`**.
 
-   ```bash
-   docker compose up -d --build
-   ```
+### 1. Create `deploy/.env`
 
-3. **Configure TLS Reverse Proxy**
+```bash
+git clone https://github.com/bryfo/bryfo.git
+cd bryfo/deploy
+cp .env.example .env
+chmod 600 .env
+```
 
-   Bryfo listens on `127.0.0.1:8080` (configurable via `BRYFO_LISTEN_HOST` and `BRYFO_HTTP_PORT`) inside a hardened non-root (`bryfo:bryfo`), read-only container. Terminate HTTPS with Nginx or Caddy and proxy to `127.0.0.1:8080`, ensuring **response buffering is disabled on SSE routes** (`/api/v1/events` and `/api/v1/ai/conversations/*/messages` require `proxy_buffering off` and `X-Accel-Buffering: no`). See [Deployment & Operations](docs/DEPLOYMENT.md) for complete examples.
+Fill in the 4 bootstrap keys in `deploy/.env`:
+
+```dotenv
+DEPLOYMENT_MODE=self_hosted
+APP_PUBLIC_URL=https://mail.example.com
+POSTGRES_PASSWORD=<openssl rand -hex 24>
+CREDENTIALS_ENCRYPTION_KEYS=1:<openssl rand -base64 32>
+```
+
+> **Tip**: To pull the pre-built Cosign-signed multi-arch image (`linux/amd64`, `linux/arm64`) instead of building locally, uncomment `image: ghcr.io/bryfo/bryfo:latest` in [`deploy/docker-compose.yml`](./deploy/docker-compose.yml).
+
+### 2. Launch the Hardened Stack
+
+```bash
+docker compose up -d
+```
+
+### 3. Reverse Proxy (Nginx / Caddy)
+
+Bryfo binds to `127.0.0.1:8080` (`BRYFO_LISTEN_HOST` / `BRYFO_HTTP_PORT`) inside a non-root (`bryfo:bryfo`), read-only container. Point Nginx or Caddy to `127.0.0.1:8080` and **disable response buffering on SSE routes** (`/api/v1/events` and `/api/v1/ai/conversations/*/messages` require `proxy_buffering off` / `X-Accel-Buffering: no`). Complete templates are in [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md).
 
 ---
 
 ## Local Development
 
-Use the root [Makefile](Makefile) for consistent backend, frontend, database migration, and test workflows:
+Use the root [Makefile](./Makefile) for consistent development, migrations, and verification:
 
 ```bash
-# 1. Start local PostgreSQL 17 (pgvector) & Valkey 8 on 127.0.0.1:5432 and :6379
-make dev-infra
-
-# 2. Inspect migration status or preview pending SQL migrations
-make migrate-status
-make migrate-dry-run
-
-# 3. Start Go API + Worker process (terminal 1)
-make dev-backend
-
-# 4. Start Vite frontend dev server on :5173 (terminal 2)
-make dev-frontend
+make dev-infra         # Start local PostgreSQL 17 (pgvector) & Valkey 8
+make migrate-status    # Inspect SQL migration state & SHA-256 checksums
+make dev-backend       # Run Go API + Asynq worker
+make dev-frontend      # Run Vite dev server on :5173
 ```
 
-### Common Developer Targets
-
 ```bash
-make lint        # Run go vet ./... and frontend tsc -b
-make test        # Run Go unit tests and Vitest frontend tests
-make test-race   # Run Go test suite with -race enabled
-make build       # Build web assets and Go binary at bin/bryfo
-make e2e         # Run Playwright end-to-end tests
-make backup      # Run scripts/backup.sh using deploy/.env settings
+make lint              # go vet ./... + frontend tsc -b
+make test              # Go unit suite + Vitest frontend suite
+make test-race         # Go test suite with -race enabled
+make e2e               # Playwright end-to-end UI/UX & security smoke suite
+make build             # Production web assets + Go binary at bin/bryfo
 ```
 
 ---
 
-## License & Security Reporting
+## Documentation
 
-- Released under the [MIT License](LICENSE).
-- Please report security vulnerabilities privately via GitHub Security Advisories as described in [docs/SECURITY.md](docs/SECURITY.md) (and [SECURITY.md](SECURITY.md)) — never in public issues or pull requests.
+| Guide | Contents |
+| :--- | :--- |
+| [Architecture Guide](./docs/ARCHITECTURE.md) | Component topology, `APP_MODE` split deployments, IDLE sync, blob dedup/GC, AI RRF search, and PII redaction flows |
+| [Deployment & Operations](./docs/DEPLOYMENT.md) | Docker Compose overlays (Stalwart mailserver & TEI embeddings), `BRYFO_*` variables, S3/OIDC setup, Prometheus/Grafana, and `age`-encrypted backups |
+| [Operations Runbook](./docs/operations.md) | Upgrades, rollbacks, disaster recovery drills, zero-downtime `bryfo rotate-keys`, and reverse-proxy configs |
+| [API & MCP Reference](./docs/API.md) | REST (`/api/v1`), SSE (`/api/v1/events`), Streamable HTTP MCP (`/mcp`), `X-Bryfo-Step-Up`, and structured error codes |
+| [Managed Mail Server Contract](./docs/MAILSERVER_API_CONTRACT.md) | Stalwart v1.2.1 JMAP provisioning, automated DNS verification (`MX`/`SPF`/`DKIM`/`DMARC`), and mailbox lifecycle |
+| [Commercial Cloud Architecture](./docs/commercial-architecture.md) | Multi-tenant `cloud` billing, dual-pool ledger, USD/CNY gateways, on-demand IMAP storage, and `/admin/*` chunk isolation |
+| [Privacy & Data Handling](./docs/PRIVACY.md) | Credential encryption, bidirectional AI PII redaction, vector embeddings, retention TTLs, and GDPR export/erasure |
+| [Security Architecture](./docs/SECURITY.md) | Threat model, `netguard` SSRF defense, CSP/PDF.js sandboxing, CSRF & `TRUSTED_PROXIES`, and coordinated disclosure |
+| [Engineering Guardrails](./AGENTS.md) | Architectural invariants, security non-negotiables, HeroUI v3 rules, and pre-PR checklist |
+| [Contributing](./CONTRIBUTING.md) · [Code of Conduct](./CODE_OF_CONDUCT.md) | Contributor workflow and community standards |
+
+---
+
+## License & Security
+
+- Licensed under the **[MIT License](./LICENSE)**.
+- Found a security vulnerability? Please report it privately via **[GitHub Private Vulnerability Reporting](https://github.com/bryfo/bryfo/security/advisories/new)** as detailed in [SECURITY.md](./SECURITY.md) — never in public issues.

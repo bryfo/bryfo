@@ -19,6 +19,7 @@ export default defineConfig({
     : [['list']],
   use: {
     baseURL,
+    locale: 'en-US',
     headless: true,
     viewport: { width: 1440, height: 900 },
     screenshot: 'only-on-failure',

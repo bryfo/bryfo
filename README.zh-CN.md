@@ -1,31 +1,148 @@
-# Bryfo
+<div align="center">
+  <a href="https://bryfo.com">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/banner-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="./docs/assets/banner-light.svg" />
+      <img alt="Bryfo — 集中管理所有邮箱，用 AI 提效，敏感信息不外发。" src="./docs/assets/banner-light.svg" width="100%" />
+    </picture>
+  </a>
 
-[English](README.md) | **简体中文**
+  <br />
 
-Bryfo 是一个现代化的 **隐私优先、AI 原生开源邮件工作台**，采用 **Go 单二进制后端 (`cmd/bryfo`) + React 19 / HeroUI v3 PWA 前端 + PostgreSQL 17 (`pgvector`) + Valkey 8 (`Asynq`)** 架构，原生支持 **自托管 (`self_hosted`)** 与 **多租户商业化云托管 (`cloud`)** 双部署模式，以 **MIT** 协议开源。
+  <p>
+    <a href="./README.md">English</a> · <strong>简体中文</strong>
+  </p>
+
+  <p>
+    <a href="https://bryfo.com"><strong>官方网站</strong></a> ·
+    <a href="https://app.bryfo.com"><strong>Bryfo 云端版</strong></a> ·
+    <a href="#快速开始仅需-4-项启动变量"><strong>2 分钟自建</strong></a> ·
+    <a href="#系统架构"><strong>系统架构</strong></a> ·
+    <a href="./docs/API.md"><strong>API 与 MCP</strong></a> ·
+    <a href="./docs/DEPLOYMENT.md"><strong>部署指南</strong></a> ·
+    <a href="./SECURITY.md"><strong>安全策略</strong></a>
+  </p>
+
+  <p>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb?style=flat-square" alt="MIT License" /></a>
+    <a href="https://github.com/bryfo/bryfo/releases"><img src="https://img.shields.io/github/v/release/bryfo/bryfo?style=flat-square&color=0f172a" alt="Release" /></a>
+    <a href="https://github.com/bryfo/bryfo/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/bryfo/bryfo/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+    <a href="https://github.com/bryfo/bryfo/actions/workflows/release.yml"><img src="https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-0ea5e9?style=flat-square&logo=docker&logoColor=white" alt="Multi-arch GHCR" /></a>
+    <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26" />
+    <img src="https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white" alt="React 19" />
+  </p>
+</div>
+
+<br />
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/workspace-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/workspace-light.png" />
+    <img alt="Bryfo 统一收件箱工作台" src="./docs/assets/workspace-light.png" width="100%" />
+  </picture>
+</div>
+
+<details>
+  <summary><strong>查看内置 <code>/admin</code> 管理控制台预览</strong>（热更新配置 OIDC、AI 模型路由、S3/R2 存储、Stalwart 托管邮局与安全策略）</summary>
+  <br />
+  <img alt="Bryfo 管理控制台" src="./docs/assets/admin-dark.png" width="100%" />
+</details>
 
 ---
 
-## 核心特性
+## 项目简介
 
-- **多账号同步与完整邮件工作流**
-  - 支持标准 IMAP/SMTP（内置常用邮箱预设）及 Google / Microsoft XOAUTH2 授权接入。
-  - 原生 RFC 2177 IMAP `IDLE` 实时推送（支持 25 分钟自动 `DONE` 续期与云端活跃窗口分级调度）及全链路流式拉取（`fetchCmd.Next()`）。
-  - 支持自定义文件夹、定时发送、撤回发送（`<= 60s` Valkey 令牌）、自动化规则引擎、模板、线程内部备注、联系人自动采集、iCal RSVP (`METHOD:REPLY`)、延迟提醒（Snooze）与 RFC 8058 一键退订。
-- **纵深防御与企业级安全架构**
-  - **`netguard` SSRF 防护**：预解析 DNS 并阻断回环、私网、CGNAT（`100.64.0.0/10`）、云元数据（`169.254.169.254` / `fd00:ec2::254`）等保留网段，直连校验后的字面量 IP 彻底杜绝 DNS Rebinding；用户 BYOK AI 请求强制锁定严格公网拨号（`ForcePublicOnly`）。
-  - **加密与密钥轮换**：密码采用 Argon2id（`t=3, m=64MiB, p=2`），敏感凭据采用多密钥 AES-256-GCM `KeyRing`（`CREDENTIALS_ENCRYPTION_KEYS`）信封加密，支持 `bryfo rotate-keys` 对全部 5 张核心加密表及在线 Valkey `privacy:sess:*` 与 `totp:pending:*` 密文无损轮换。
-  - **认证、Step-Up 2FA 与沙盒隔离**：TOTP 双因素认证（Valkey 防重放 + 10 个一次性恢复码）、OIDC SSO、会话绑定的 `X-Bryfo-Step-Up` 高危操作二次验证（失败锁定保护）、`bryfo_session` HttpOnly Cookie、CSRF 严格源校验与可信代理边界（`TRUSTED_PROXIES`），附件/BIMI/收据采用 `SandboxMediaCSP` 并在前端通过 PDF.js `<canvas>` Worker 安全预览，同时默认输出 `X-Robots-Tag: noindex, nofollow` 防止自托管实例被搜索引擎收录。
-  - **GDPR 合规**：一键导出 `.zip`（含 `mail.mbox`、`messages_metadata.json`、`contacts.json`、`manifest.json`）、支持最高 `256 MiB` / `2,000` 封邮件的 `.eml`/`.mbox` 导入，以及原子级级联删除（`DeleteUserCascade`）。
-- **AI 混合检索、隐私脱敏引擎与 MCP 服务**
-  - **混合检索**：融合 `pg_trgm` 词法匹配与 `pgvector` HNSW 向量余弦相似度（`vector`/`halfvec`），通过 RRF（`k=60`，语义权重 `1.2`）排序。
-  - **双向 PII 隐私护盾**：内置 7 类 RE2 + 数学校验规则（邮箱、手机号、GB 11643-1999 身份证号、Luhn 银行卡号、上下文 `OTP`、密钥/JWT/DB URI/PEM、`IP`）及可叠加的 `UserPrivacyOverlay`；配合加密 Valkey 会话映射、6 轮 Magpie 工具调用加解密闭环与 `StreamUnmasker` 边界防泄漏流式还原。
-  - **双轨 AI（Site / BYOK）与 MCP `/mcp`**：支持平台额度与用户自带 Key（BYOK）；内置 MCP Streamable HTTP 服务（`bryfo-mail` v0.2.0），提供 12 个标准工具、4 级权限作用域（`read_only` / `draft_only` / `confirm_write` / `full`）、`<untrusted_email_content>` 注入隔离及 `apply_privacy_filter` Token 级脱敏。
-- **内容寻址存储与双币种商业化计费（Cloud 模式）**
-  - 基于 SHA-256（`sha256/<2>/<2>/<sha256>`）的对象去重与两阶段墓碑 GC（1 小时宽限期 + `FOR UPDATE SKIP LOCKED` 安全清扫），支持本地磁盘或 S3 / R2 / Garage / OSS 与按需流式下载（上限 35 MiB，7 天缓存）。
-  - 可选 `BILLING_ENABLED=true` 开启商业化计费：精确 `int64` + `shopspring/decimal` 运算、双币种（`CNY` 与 `USD`）定价、双积分池（优先扣减即将过期的 `credit_buckets`，再扣减 `paid_credits`）、幂等 `credit_ledger` 账本、订阅升降级按日折算预览，以及 Fail-Closed 验证的 Stripe / 支付宝 / 微信支付 V3 / EPay 回调。
-- **HeroUI v3 现代化界面、中英双语与 PWA**
-  - 内置 **5 套主题皮肤**（`default`、`glass`、`mouve`、`brutalism`、`contrast` WCAG AAA）× 3 种明暗模式（`light` / `dark` / `system`），支持英文（`en`）与简体中文（`zh-CN`）、SSE 实时同步、PWA 离线安装与 Web Push（VAPID）通知。
+**Bryfo** 是一个现代化的**隐私优先、AI 原生开源邮件工作台**，采用 **Go 单二进制后端 (`cmd/bryfo`) + React 19 / HeroUI v3 PWA 前端 + PostgreSQL 17 (`pgvector`) + Valkey 8 (`Asynq`)** 构建。
+
+全部核心代码基于 **MIT 协议**开源，同一容器镜像通过 `DEPLOYMENT_MODE` 原生支持两种运行形态：
+
+- **`self_hosted`（默认自托管模式）** — 关闭计费、本地无配额限制、4 行极简 `.env` 启动、支持本地磁盘或 S3/R2 存储、邀请码 / OIDC 注册、常驻 IMAP `IDLE`，并可选接入内网私有大模型（Ollama / vLLM）。
+- **`cloud`（多租户云服务模式）** — 支持订阅配额、人民币与美元（`CNY` / `USD`）双币种支付与双积分池账本、6 位邮件验证码开放注册 + Cloudflare Turnstile、S3/R2 去重存储与 `> 2 MiB` 大附件按需流式拉取，以及活跃窗口分级 IMAP `IDLE`。
+
+---
+
+## 核心能力
+
+| 维度 | 开箱即用特性 |
+| :--- | :--- |
+| **全协议多邮箱统一收件** | 支持标准 `IMAP/SMTP`（内置 Gmail、Outlook、飞书、腾讯企业邮、QQ、iCloud、Fastmail 预设）、Google / Microsoft `XOAUTH2`，以及内置 **Stalwart v1.2.1** JMAP 托管自建邮局控制面（`/admin/mailserver`）。支持 RFC 2177 `IDLE` 实时推送、有界流式同步（`fetchCmd.Next()`）、发送撤回（`<= 60s`）、定时发送、规则引擎、邮件模板、线程私密备注、稍后处理（Snooze）、iCal 日历回复（`METHOD:REPLY`）与 RFC 8058 一键退订。 |
+| **敏感信息不外发的 AI 辅助** | 发往云端大模型前，先经纯 Go 双向 PII 脱敏引擎（自动识别邮箱、手机号、GB 11643-1999 身份证号、Luhn 银行卡号、上下文验证码 `OTP`、API 密钥/JWT/PEM/数据库串、`IP`）及个人自定义 `UserPrivacyOverlay` 规则替换为占位符；映射表经 AES-256-GCM 加密暂存于 Valkey，流式响应经 `StreamUnmasker` 无缝还原。支持平台模型池与 **0 点数消耗的用户自带 Key（BYOK）**。 |
+| **混合检索与原生 MCP (`/mcp`)** | 融合 `pg_trgm` 词法检索与 `pgvector` HNSW 向量检索（`vector` / `halfvec`），经 RRF（`k=60`）重排。内置 Streamable HTTP MCP 服务（`bryfo-mail` v0.2.0），提供 12 个邮件工具、4 级权限作用域（`read_only`、`draft_only`、`confirm_write` 人工审批、`full`）、`<untrusted_email_content>` 提示词注入隔离与 Token 级隐私过滤。 |
+| **纵深安全基线** | 套接字级 `netguard` 防 SSRF 与防 DNS 重绑定拨号器（用户 BYOK 强制锁定纯公网 `ForcePublicOnly`）、Argon2id 密码哈希、支持无停机 `bryfo rotate-keys` 轮换的多版本 AES-256-GCM `KeyRing`、防重放 TOTP 2FA、OIDC SSO、会话绑定 `X-Bryfo-Step-Up` 二次验证、`SandboxMediaCSP` 附件沙盒 + PDF.js `<canvas>` 隔离预览，以及 GDPR `.zip` 导出与级联擦除。 |
+| **克制顺手的现代界面** | 内置 **5 套主题皮肤**（`default`、`glass`、`mouve`、`brutalism`、`contrast` WCAG AAA）× 3 种明暗模式（`light` / `dark` / `system`），中英双语（`en` / `zh-CN`）、全键盘流操作（`j`/`k`、`e`、`Cmd+K`）、长列表虚拟化、物理分包的独立 `/admin/*` 控制台、离线 PWA 与 VAPID Web Push 通知。 |
+
+---
+
+## 系统架构
+
+```mermaid
+flowchart LR
+  Client["Web PWA · 移动端 · MCP 客户端"] --> API["Bryfo 单二进制 (Go 1.26)\nAPI · SSE · /mcp · Asynq Worker"]
+  API --> PG[("PostgreSQL 17\npg_trgm + pgvector HNSW")]
+  API --> VK[("Valkey 8\n会话 · 队列 · 加密脱敏映射")]
+  API --> Store[("SHA-256 去重对象存储\n本地磁盘或 S3 / R2")]
+  API --> NetGuard["netguard 安全拨号器\n防 SSRF 与防 DNS 重绑定"]
+  NetGuard --> Mail["外部 IMAP / SMTP / XOAUTH2\n或托管 Stalwart v1.2.1 邮局"]
+  NetGuard --> AI["双向 PII 隐私护盾\n站点模型池或用户 BYOK"]
+```
+
+---
+
+## 快速开始（仅需 4 项启动变量）
+
+Bryfo 将静态 `.env` 压缩至最少 **4 项基础设施引导配置**；OIDC 单点登录、Google/Microsoft XOAUTH2、Cloudflare Turnstile、S3/R2 对象存储、系统发信 SMTP、AI 服务商与模型定价、Stalwart 托管邮局及支付网关，均在登录 **`/admin` 管理控制台**后加密保存并经 Valkey Pub/Sub 实时热生效。
+
+### 1. 生成 `deploy/.env`
+
+```bash
+git clone https://github.com/bryfo/bryfo.git
+cd bryfo/deploy
+cp .env.example .env
+chmod 600 .env
+```
+
+编辑 `deploy/.env` 填入 4 项引导参数：
+
+```dotenv
+DEPLOYMENT_MODE=self_hosted
+APP_PUBLIC_URL=https://mail.example.com
+POSTGRES_PASSWORD=<通过 openssl rand -hex 24 生成>
+CREDENTIALS_ENCRYPTION_KEYS=1:<通过 openssl rand -base64 32 生成>
+```
+
+> **提示**：如需直接拉取经 Cosign 签名的官方多架构预编译镜像（`linux/amd64`、`linux/arm64`）免本地编译，取消 [`deploy/docker-compose.yml`](./deploy/docker-compose.yml) 中 `image: ghcr.io/bryfo/bryfo:latest` 的注释即可。
+
+### 2. 启动加固容器栈
+
+```bash
+docker compose up -d
+```
+
+### 3. 配置 HTTPS 反向代理
+
+容器默认以非 root 用户（`bryfo:bryfo`）与只读根文件系统监听 `127.0.0.1:8080`（可通过 `BRYFO_LISTEN_HOST` / `BRYFO_HTTP_PORT` 修改）。使用 Nginx 或 Caddy 反代至 `127.0.0.1:8080` 时，**请务必对 SSE 路由关闭响应缓冲**（`/api/v1/events` 与 `/api/v1/ai/conversations/*/messages` 需开启 `proxy_buffering off` / `X-Accel-Buffering: no`）。完整配置模板见 [部署与运维指南](./docs/DEPLOYMENT.md)。
+
+---
+
+## 本地开发
+
+根目录提供统一的 [Makefile](./Makefile)：
+
+```bash
+make dev-infra         # 启动本地 PostgreSQL 17 (pgvector) 与 Valkey 8
+make migrate-status    # 查看数据库迁移状态与 SHA-256 校验和
+make dev-backend       # 启动 Go API + Asynq Worker
+make dev-frontend      # 启动 Vite 前端开发服务 (:5173)
+```
+
+```bash
+make lint              # 运行 go vet ./... 与前端 tsc -b 类型检查
+make test              # 运行 Go 单元测试与 Vitest 前端测试
+make test-race         # 开启 -race 竞态检测运行 Go 测试
+make e2e               # 运行 Playwright 端到端 UI/UX 与安全测试套件
+make build             # 构建前端静态资源与 Go 单文件二进制 (bin/bryfo)
+```
 
 ---
 
@@ -33,77 +150,20 @@ Bryfo 是一个现代化的 **隐私优先、AI 原生开源邮件工作台**，
 
 | 文档 | 内容说明 |
 | :--- | :--- |
-| [系统架构文档](docs/ARCHITECTURE.md) | 整体拓扑 Mermaid 图、`APP_MODE` 运行模式，以及同步/IDLE、发送撤回、Blob 去重 GC、AI 混合检索与 PII 脱敏、计费回调核心数据流 |
-| [API 参考文档](docs/API.md) | 完整 REST (`/api/v1`)、SSE (`/api/v1/events`)、MCP Streamable HTTP (`/mcp`) 端点、`X-Bryfo-Step-Up` 头、速率限制与管理后台接口 |
-| [托管邮局 API 契约](docs/MAILSERVER_API_CONTRACT.md) | Stalwart v1.2.1 JMAP 托管邮局管理端与用户端接口、DNS 验证与错误码规范 |
-| [部署与运维指南](docs/DEPLOYMENT.md) | 加固 Docker Compose 部署、`BRYFO_*` 环境变量、`bryfo migrate` / `rotate-keys`、`self_hosted` 与 `cloud` 差异、S3/OIDC/支付回调、Prometheus/Grafana 监控及加密备份恢复 |
-| [生产运维手册](docs/operations.md) | 生产升级回滚、异机灾难恢复演练、密钥轮换、Valkey 内存排障及 Nginx/Caddy 反向代理示例 |
-| [商业化云架构设计](docs/commercial-architecture.md) | 多租户 `cloud` 双积分池账本、双币种网关、S3 按需拉取、分级 IMAP IDLE 与独立 `/admin/*` 管理后台架构 |
-| [隐私与数据处理说明](docs/PRIVACY.md) | 全链路用户隐私数据处理说明（`v2026-11`）：凭据加密、AI 双向脱敏、向量检索、MCP 权限控制、保留周期与 GDPR 导出/彻底删除 |
-| [安全架构与漏洞披露](docs/SECURITY.md) | 威胁模型、`netguard` 防 SSRF、CSP/PDF.js 沙盒、CSRF 与可信代理校验、密钥轮换、Fail-Closed 支付验签及漏洞披露策略 |
-| [工程规范与避坑铁律](AGENTS.md) | 架构分层边界、安全红线、HeroUI v3 / 移动端规范与自动化测试要求 |
-| [贡献指南](CONTRIBUTING.md) | 本地开发环境、统一 `Makefile` 命令、代码边界与 PR 检查表 |
-| [行为准则](CODE_OF_CONDUCT.md) | Contributor Covenant v2.1 社区行为准则 |
-
----
-
-## 快速开始（Docker Compose 生产部署）
-
-1. **配置环境变量**
-
-   ```bash
-   cd deploy
-   cp .env.example .env
-   chmod 600 .env
-   ```
-
-   仅需填写极简引导参数（`APP_PUBLIC_URL`、`TRUSTED_PROXIES`、`POSTGRES_PASSWORD`、`CREDENTIALS_ENCRYPTION_KEYS` 及可选初始管理员 `BOOTSTRAP_ADMIN_*`）；其余集成（OIDC、Google/Microsoft XOAUTH2、Turnstile、S3 对象存储、系统 SMTP、Stalwart 托管邮局及收款网关）均可在登录 `/admin/*` 后热更新配置。
-
-2. **启动加固栈**
-
-   ```bash
-   docker compose up -d --build
-   ```
-
-3. **配置反向代理**
-
-   容器默认监听 `127.0.0.1:8080`（可通过 `BRYFO_LISTEN_HOST` 与 `BRYFO_HTTP_PORT` 调整）并以非特权用户（`bryfo:bryfo`）和只读根文件系统运行。请在 Nginx 或 Caddy 中配置 HTTPS 终结并转发至 `127.0.0.1:8080`，同时**务必对 SSE 接口关闭代理缓冲**（`/api/v1/events` 与 `/api/v1/ai/conversations/*/messages` 需设置 `proxy_buffering off` 与 `X-Accel-Buffering: no`）。详细配置示例请参考 [部署与运维指南](docs/DEPLOYMENT.md)。
-
----
-
-## 本地开发
-
-仓库根目录提供统一的 [Makefile](Makefile) 简化日常开发、迁移检查与测试流程：
-
-```bash
-# 1. 启动本地 PostgreSQL 17 (pgvector) 与 Valkey 8（分别暴露在 127.0.0.1:5432 与 :6379）
-make dev-infra
-
-# 2. 查看数据库迁移状态与预览待执行 SQL
-make migrate-status
-make migrate-dry-run
-
-# 3. 启动 Go 后端服务（默认同时运行 API 与 Worker）
-make dev-backend
-
-# 4. 在另一终端启动 Vite 前端开发服务器（默认监听 :5173）
-make dev-frontend
-```
-
-### 常用工程命令
-
-```bash
-make lint        # 运行 go vet ./... 与前端 tsc -b 类型检查
-make test        # 运行 Go 单元测试与 Vitest 前端测试
-make test-race   # 使用 -race 竞态检测器运行 Go 测试
-make build       # 构建前端产物并输出 Go 单文件二进制到 bin/bryfo
-make e2e         # 运行 Playwright 端到端测试
-make backup      # 调用 scripts/backup.sh 执行（可选 age 加密的）备份
-```
+| [系统架构指南](./docs/ARCHITECTURE.md) | 模块拓扑、`APP_MODE` 拆分部署、IDLE 同步、SHA-256 去重与 GC、AI 混合检索与双向脱敏数据流 |
+| [部署与运维指南](./docs/DEPLOYMENT.md) | Docker Compose 扩展编排（Stalwart 邮局与 TEI 向量服务）、`BRYFO_*` 变量、S3/OIDC 配置、Prometheus/Grafana 监控与 `age` 加密备份 |
+| [生产运维手册](./docs/operations.md) | 升级回滚、异机灾难恢复演练、`bryfo rotate-keys` 无停机密钥轮换与反代排障 |
+| [API 与 MCP 参考](./docs/API.md) | REST (`/api/v1`)、SSE (`/api/v1/events`)、Streamable HTTP MCP (`/mcp`)、`X-Bryfo-Step-Up` 与错误码契约 |
+| [托管邮局 API 契约](./docs/MAILSERVER_API_CONTRACT.md) | Stalwart v1.2.1 JMAP 编排、DNS 自动核验（`MX`/`SPF`/`DKIM`/`DMARC`）与邮箱生命周期 |
+| [商业化云架构设计](./docs/commercial-architecture.md) | 多租户 `cloud` 双积分池账本、中英双币种支付网关、大附件按需流式缓存与 `/admin/*` 物理分包 |
+| [隐私与数据处理说明](./docs/PRIVACY.md) | 凭据加密、AI 双向脱敏、向量索引、数据保留周期与 GDPR 导出/彻底擦除 |
+| [安全架构与漏洞披露](./docs/SECURITY.md) | 威胁模型、`netguard` 防 SSRF、CSP/PDF.js 沙盒、CSRF 与可信代理校验及私密漏洞披露 |
+| [工程规范与避坑铁律](./AGENTS.md) | 架构分层边界、安全红线、HeroUI v3 规范与合并前自检清单 |
+| [贡献指南](./CONTRIBUTING.md) · [行为准则](./CODE_OF_CONDUCT.md) | 本地开发规范与社区协作准则 |
 
 ---
 
 ## 开源协议与安全反馈
 
-- 本项目基于 [MIT License](LICENSE) 开源。
-- 如发现安全漏洞，请勿公开提交 Issue 或 PR，请按照 [安全文档](docs/SECURITY.md)（及 [SECURITY.md](SECURITY.md)）中的指引通过 GitHub Security Advisories 私密报告。
+- 本项目基于 **[MIT License](./LICENSE)** 开源。
+- 如发现安全漏洞，请通过 **[GitHub 私密漏洞上报 (Private Vulnerability Reporting)](https://github.com/bryfo/bryfo/security/advisories/new)** 提交（详见 [SECURITY.md](./SECURITY.md)），请勿在公开 Issue 或 PR 中披露。
