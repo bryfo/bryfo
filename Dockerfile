@@ -24,7 +24,7 @@ COPY backend/ ./
 RUN CGO_ENABLED=0 GOOS=linux GOFLAGS=-p=4 go build -trimpath -ldflags="-s -w" -o /out/bryfo ./cmd/bryfo
 
 # Stage 3: Minimal non-root runtime image
-FROM alpine:3.21
+FROM alpine:3.24
 
 RUN apk add --no-cache ca-certificates tzdata wget && \
     addgroup -S bryfo && adduser -S bryfo -G bryfo && \
