@@ -1,0 +1,54 @@
+name: Bug Report
+description: Report a software defect, mail sync error, rendering glitch, or mobile UX issue
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue! Please search existing issues first to avoid duplicates.
+        **Important: Do NOT report security vulnerabilities (XSS, privilege escalation, SSRF, secret exposure, billing bypasses, etc.) in public issues. Please report them privately via GitHub Security Advisories as described in `SECURITY.md`.**
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Deployment Mode
+      options:
+        - self_hosted (Self-Hosted)
+        - cloud (Official Cloud / Multi-Tenant)
+        - Local Development
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or Commit Hash
+      placeholder: e.g., v0.1.0 or main@c701dac
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment (OS / Browser / Device / Mail Provider)
+      placeholder: e.g., Linux Docker / Chrome 134 / iOS Safari / Gmail IMAP
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Problem Description & Reproduction Steps
+      placeholder: |
+        1. Navigate to ...
+        2. Click on ...
+        3. Observe ... (Expected: ...)
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized Logs or Console Output (Optional)
+      description: Strip real email addresses, cookies, tokens, API keys, and private IP addresses before pasting
+      render: text

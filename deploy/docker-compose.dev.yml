@@ -1,0 +1,64 @@
+name: bryfo-dev
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    build:
+      context: ./postgres
+    restart: unless-stopped
+    mem_limit: ${BRYFO_PG_MEM_LIMIT:-1536m}
+    shm_size: 256m
+    logging: *default-logging
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_USER: bryfo
+      POSTGRES_PASSWORD: bryfo-dev-password
+      POSTGRES_DB: bryfo
+    volumes:
+      - pg-dev-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bryfo -d bryfo"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    mem_limit: ${BRYFO_VALKEY_MEM_LIMIT:-512m}
+    logging: *default-logging
+    ports:
+      - "127.0.0.1:6379:6379"
+    command:
+      - valkey-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --auto-aof-rewrite-percentage
+      - "100"
+      - --auto-aof-rewrite-min-size
+      - 64mb
+      - --maxmemory
+      - 384mb
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - valkey-dev-data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  pg-dev-data:
+  valkey-dev-data:

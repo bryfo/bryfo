@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+web/dist/
+web/.vite/
+web/test-results/
+web/playwright-report/
+*.tsbuildinfo
+
+# Go build & test artifacts
+bin/
+backend/bin/
+backend/bryfo
+*.test
+*.out
+coverage.txt
+
+# Environment & secrets
+.env
+deploy/.env
+*.local
+.cloudflare/
+
+# Local runtime data
+data/
+blobs/
+backups/
+embedding-models/
+*.log
+
+# OS & Editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

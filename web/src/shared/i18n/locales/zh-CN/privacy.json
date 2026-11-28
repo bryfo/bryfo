@@ -1,0 +1,232 @@
+{
+  "meta": {
+    "title": "隐私与数据处理说明 — Bryfo"
+  },
+  "nav": {
+    "backToMail": "返回",
+    "signIn": "登录",
+    "tocLabel": "目录",
+    "openFullSite": "官网首页说明"
+  },
+  "hero": {
+    "eyebrow": "隐私与数据处理",
+    "version": "版本 v2026-11 · 2026 年 11 月起生效",
+    "title": "{{appName}} 如何处理与保护你的隐私数据",
+    "subtitle": "无论是官方云端托管还是基于 MIT 协议自托管部署，{{appName}} 都通过代码级加密、本地双向脱敏与严格权限隔离，让你始终掌控邮箱凭据、邮件正文与个人数据。"
+  },
+  "highlights": [
+    {
+      "key": "noTraining",
+      "title": "不投广告，不训练模型",
+      "desc": "无广告追踪、不出售用户画像，也不会将你的邮件正文用于任何 AI 模型训练。"
+    },
+    {
+      "key": "encryption",
+      "title": "静态多密钥信封加密",
+      "desc": "账号密码使用 Argon2id 哈希；OAuth 令牌、IMAP 凭据与 API Key 采用 AES-256-GCM 加密保存。"
+    },
+    {
+      "key": "redaction",
+      "title": "本地双向 PII 脱敏",
+      "desc": "发往外部大模型前自动替换为占位符，收到流式回复后再在本地还原真实内容。"
+    },
+    {
+      "key": "control",
+      "title": "一键导出与永久删号",
+      "desc": "随时在安全设置导出标准 .zip 归档包（.mbox + JSON），或发起事务级联彻底删除账号数据。"
+    }
+  ],
+  "sections": {
+    "commitments": {
+      "id": "commitments",
+      "title": "1. 核心隐私承诺",
+      "intro": "{{appName}} 将关键隐私边界直接落在后端校验与数据库约束中：",
+      "items": [
+        "零广告追踪、零行为画像出售。",
+        "默认拦截未信任发件人的远程图片与追踪像素，并支持通过带 netguard SSRF 防护的 /api/v1/proxy/image 代理加载，防止发件人获取你的客户端真实 IP。",
+        "核心工程以 MIT 协议开源，加密、脱敏、代理与删号逻辑公开可审查。",
+        "数据导出、重新生成恢复码、签发 MCP 令牌与永久注销账号强制要求会话绑定二次验证（X-Bryfo-Step-Up）。"
+      ]
+    },
+    "dataProcessed": {
+      "id": "data-processed",
+      "title": "2. 我们处理哪些数据及用途",
+      "intro": "仅在你主动使用对应功能时才会采集和存储相关字段：",
+      "columns": {
+        "category": "数据类别",
+        "details": "保存内容",
+        "purpose": "用途与保护方式"
+      },
+      "rows": [
+        {
+          "category": "账号与登录认证",
+          "details": "注册邮箱、显示昵称、Argon2id 密码哈希（t=3, m=64 MiB, p=2）、可选的 TOTP 2FA 种子、登录会话 IP / User-Agent 与活跃时间。",
+          "purpose": "登录核验与设备会话管理（bryfo_session HttpOnly Cookie，7 天有效期），可随时在安全设置撤销。"
+        },
+        {
+          "category": "已连接邮箱与邮件内容",
+          "details": "Google/Microsoft XOAUTH2 授权令牌或 IMAP/SMTP 凭据，以及同步的邮件头、正文、附件、文件夹、草稿、联系人与规则。",
+          "purpose": "提供统一收件箱同步与收发功能。邮箱凭据经 AES-256-GCM 加密落库，写入后永不返回明文。"
+        },
+        {
+          "category": "追踪防护与附件沙盒",
+          "details": "可信发件人白名单与附件/原文缓存对象。",
+          "purpose": "通过 /api/v1/proxy/image 保护客户端 IP；PDF 在 PDF.js Web Worker 隔离的 <canvas> 中渲染，附件启用 SandboxMediaCSP。"
+        },
+        {
+          "category": "账单记录（仅云端模式）",
+          "details": "套餐状态、AI 点数账本、订单号与支付回调状态（Stripe / 支付宝 / 微信支付 V3）。",
+          "purpose": "管理配额与防重入对账。{{appName}} 从不保存完整银行卡号或支付密码。"
+        },
+        {
+          "category": "可选推送与托管邮箱",
+          "details": "仅在开启通知后保存 VAPID 推送订阅地址；仅在启用托管邮局时保存分配的邮箱配额记录。",
+          "purpose": "发送浏览器通知或开通托管邮箱，不留存额外个人行为日志。"
+        }
+      ]
+    },
+    "aiPrivacy": {
+      "id": "ai-privacy",
+      "title": "3. AI 处理、PII 脱敏与语义检索",
+      "intro": "仅当你主动发起问答、智能分类或语义检索时，相关文本才会进入隐私引擎：",
+      "items": [
+        {
+          "label": "7 类内置规则 + 个人叠加规则",
+          "desc": "结合 RE2 正则与数学校验识别邮箱（EMAIL）、手机号（PHONE）、GB 11643-1999 身份证（ID_CARD）、Luhn 银行卡（BANK_CARD）、语境验证码（OTP）、密钥/私钥/连接串（SECRET）与 IP；你可在「设置 → 个人隐私增强」叠加白名单与自定义规则。"
+        },
+        {
+          "label": "Valkey 加密临时映射表",
+          "desc": "出站前将真实值替换为 [EMAIL_1]、[OTP_1] 等占位符；映射表使用 AES-256-GCM 加密保存在 Valkey（privacy:sess:*，24 小时自动过期），流式返回时本地还原。"
+        },
+        {
+          "label": "语义检索向量索引（pgvector）",
+          "desc": "支持在隔离内网自部署向量引擎（如无公网端口的本地 bge-m3 Sidecar，邮件分片不出私有网络），也可使用管理员配置的服务，受 embedding_mode（high_risk_only / full / off）约束。"
+        },
+        {
+          "label": "自带 API Key（BYOK）",
+          "desc": "个人密钥以 AES-256-GCM 加密落库，出站锁定严格公网拨号（ForcePublicOnly）防 SSRF，保持本地 PII 脱敏开启且不扣平台点数；外部模型端隐私适用对应服务商条款。"
+        },
+        {
+          "label": "无原文 AI 用量统计",
+          "desc": "ai_usage_logs 仅记录模型名、Token 数、耗时、脱敏分类计数与错误码，不记录邮件正文或聊天提示词。"
+        }
+      ]
+    },
+    "mcp": {
+      "id": "mcp",
+      "title": "4. 外部 AI Agent 与 MCP 权限护栏",
+      "intro": "MCP（/mcp）接入默认关闭，仅在你主动创建 Bearer Token 后启用（每分钟限流 120 次）：",
+      "items": [
+        "每个令牌可绑定 read_only（只读）、draft_only（仅草稿）、confirm_write（写操作需确认）或 full 权限，并可限制 allowed_account_ids 邮箱范围。",
+        "在 confirm_write 模式下，发信与删信请求会暂停在待审批队列（mcp_pending_actions，15 分钟超时），需你在收件箱亲自确认后执行。",
+        "返回给 Agent 的邮件正文会套上 <untrusted_email_content> 注入隔离标签，启用 apply_privacy_filter 后工具输出也会在出站前自动脱敏。"
+      ]
+    },
+    "storageEncryption": {
+      "id": "storage-encryption",
+      "title": "5. 静态加密、沙盒隔离与子处理方",
+      "intro": "所有密钥凭据与附件缓存严格遵守加密与访问边界：",
+      "items": [
+        {
+          "label": "KeyRing 多版本密钥轮换",
+          "desc": "使用 AES-256-GCM 保护 5 张核心 PostgreSQL 加密表及在线 Valkey 隐私会话，支持通过 bryfo rotate-keys 无停机轮换主密钥。"
+        },
+        {
+          "label": "页面与附件沙盒",
+          "desc": "外部 HTML 邮件在禁用脚本的沙盒框架中展示，附件/BIMI/收据启用 SandboxMediaCSP，PDF 通过同源流由 PDF.js Web Worker 在 <canvas> 内绘制。"
+        },
+        {
+          "label": "SHA-256 去重存储与安全清理",
+          "desc": "大对象保存在本地磁盘或 S3 兼容存储中。云端按需拉取缓存保留 7 天；删号释放的对象经过 1 小时墓碑宽限期后由 GC 物理清除。"
+        },
+        {
+          "label": "第三方子处理方（按需触发）",
+          "desc": "仅在你连接外部邮箱提供商、调用外部 AI/向量端点、在注册/重置密码时触发 Cloudflare Turnstile 人机验证，或在云端发起 Stripe / 支付宝 / 微信支付订单时发生必要的外部请求。"
+        }
+      ]
+    },
+    "deploymentModes": {
+      "id": "deployment-modes",
+      "title": "6. 自托管与云端托管模式对比",
+      "selfHosted": {
+        "badge": "自托管（self_hosted · MIT）",
+        "title": "数据与基础设施完全自主",
+        "points": [
+          "数据库、Valkey、附件对象、加密密钥与本地向量推理容器全部部署在自管服务器与私网内。",
+          "{{appName}} 不包含任何回传遥测、埋点或授权校验，零主动外联请求。",
+          "运维方自主管理加密备份（scripts/backup.sh）与可选的外部模型接入。"
+        ]
+      },
+      "cloud": {
+        "badge": "云端托管（cloud）",
+        "title": "多租户隔离与合规加固",
+        "points": [
+          "全链路按租户严格隔离数据，导出、令牌签发与删号强制经过 Step-Up 二次验证。",
+          "强制限制私网访问，用户 BYOK 请求锁定仅限公网地址防 SSRF。",
+          "数据库触发器确保 security_audit_logs 只增不删改，防静默篡改。"
+        ]
+      }
+    },
+    "retentionDeletion": {
+      "id": "retention-deletion",
+      "title": "7. 保留期限、导出与永久删除（GDPR）",
+      "intro": "短期安全凭据到期自动销毁，长期邮件与向量数据由你随时控制去留：",
+      "columns": {
+        "record": "数据类型",
+        "retention": "保留周期 / 有效期",
+        "control": "清理与控制方式"
+      },
+      "rows": [
+        {
+          "record": "Valkey 隐私替换映射表",
+          "retention": "24 小时",
+          "control": "到期自动删除，并支持随密钥轮换重加密。"
+        },
+        {
+          "record": "网页登录会话（bryfo_session）",
+          "retention": "7 天",
+          "control": "可在「设置 → 安全」查看设备并随时注销。"
+        },
+        {
+          "record": "发送撤回缓冲令牌",
+          "retention": "不超过 60 秒",
+          "control": "撤回或正式投递后立即移除。"
+        },
+        {
+          "record": "MCP 写操作待审批与 Step-Up 令牌",
+          "retention": "15 分钟（MCP）/ 10 分钟（Step-Up）",
+          "control": "超时自动失效，或随拒绝/退出登录清空。"
+        },
+        {
+          "record": "邮件、向量与附件缓存",
+          "retention": "至断开邮箱或注销账号",
+          "control": "云端按需缓存 7 天淘汰；删号后对象经 1 小时宽限期后物理抹除。"
+        },
+        {
+          "record": "安全审计与 AI 用量统计",
+          "retention": "删号后自动去标识化",
+          "control": "不含邮件正文；删号时用户外键自动置空（ON DELETE SET NULL）。"
+        }
+      ],
+      "gdprActions": [
+        {
+          "label": "一键导出全部数据（设置 → 安全）",
+          "desc": "完成二次验证后调用 GET /api/v1/account/export 流式下载含 mail.mbox、messages_metadata.json、contacts.json 与 manifest.json 的 .zip 压缩包。"
+        },
+        {
+          "label": "永久级联注销账号（设置 → 安全）",
+          "desc": "完成二次验证并确认后，DeleteUserCascade 在单一事务内清除账号、邮箱凭据、邮件、附件与原文引用、向量索引、草稿、备注、规则、AI 对话、个人隐私配置及 MCP 令牌。"
+        }
+      ]
+    },
+    "verification": {
+      "id": "verification",
+      "title": "8. 版本、源码验证与联系渠道",
+      "items": [
+        "策略版本：v2026-11（与注册条款确认版本 TOS_VERSION 2026-11 一致）。",
+        "完整技术细节与模块路径见开源仓库 docs/PRIVACY.md 与 docs/SECURITY.md。",
+        "如发现安全或隐私漏洞，请通过 GitHub Security Advisories 私密提交；如需处理具体部署实例的导出或注销，请联系实例管理员或直接使用「设置 → 安全」内的自助工具。"
+      ]
+    }
+  }
+}

@@ -1,0 +1,232 @@
+{
+  "meta": {
+    "title": "Privacy & Data Handling — Bryfo"
+  },
+  "nav": {
+    "backToMail": "Back",
+    "signIn": "Sign in",
+    "tocLabel": "Sections",
+    "openFullSite": "Official site overview"
+  },
+  "hero": {
+    "eyebrow": "Privacy & Data Handling",
+    "version": "Policy v2026-11 · Effective November 2026",
+    "title": "How {{appName}} handles and protects your privacy data",
+    "subtitle": "{{appName}} keeps your mailbox credentials, message bodies, and personal identifiers under your control—whether hosted on cloud infrastructure or self-hosted under the MIT license."
+  },
+  "highlights": [
+    {
+      "key": "noTraining",
+      "title": "No ads or AI training",
+      "desc": "No ad trackers, no selling of user profiles, and no training AI models on your emails."
+    },
+    {
+      "key": "encryption",
+      "title": "Envelope encryption at rest",
+      "desc": "Passwords use Argon2id hashing; OAuth tokens, IMAP/SMTP secrets, and API keys use AES-256-GCM."
+    },
+    {
+      "key": "redaction",
+      "title": "Local PII redaction",
+      "desc": "Sensitive fields are replaced with placeholders before external AI calls and restored on stream return."
+    },
+    {
+      "key": "control",
+      "title": "Export & permanent deletion",
+      "desc": "Download a portable .zip archive (.mbox + JSON) or permanently delete your account anytime."
+    }
+  ],
+  "sections": {
+    "commitments": {
+      "id": "commitments",
+      "title": "1. Core Privacy Commitments",
+      "intro": "Privacy boundaries in {{appName}} are enforced in code rather than left to policy promises alone:",
+      "items": [
+        "No ad tracking, behavioral profiling, or selling of user data.",
+        "Remote tracking images are blocked by default for untrusted senders and proxied via /api/v1/proxy/image with netguard SSRF protection so senders cannot learn your IP address.",
+        "MIT open-source core lets anyone audit our encryption, redaction, and cascading deletion code.",
+        "High-risk operations—data exports, recovery code regeneration, MCP token issuance, and account deletion—require Step-Up authentication (X-Bryfo-Step-Up)."
+      ]
+    },
+    "dataProcessed": {
+      "id": "data-processed",
+      "title": "2. Data Processed and Purposes",
+      "intro": "Each data category is stored only to power features you actively use:",
+      "columns": {
+        "category": "Category",
+        "details": "Stored data",
+        "purpose": "Purpose & protection"
+      },
+      "rows": [
+        {
+          "category": "Account & auth",
+          "details": "Email address, display name, Argon2id password hash (t=3, m=64 MiB, p=2), optional TOTP 2FA seed, and session IP / User-Agent / activity.",
+          "purpose": "Sign-in security, session management (HttpOnly bryfo_session cookie, 7-day TTL), and per-device revocation."
+        },
+        {
+          "category": "Mailboxes & content",
+          "details": "Google/Microsoft XOAUTH2 tokens or IMAP/SMTP secrets, synced headers, bodies, attachments, folders, drafts, contacts, and filter rules.",
+          "purpose": "Unified inbox sync and delivery. Mailbox credentials use AES-256-GCM encryption and are never returned after write."
+        },
+        {
+          "category": "Tracking & sandboxing",
+          "details": "Trusted remote-image sender allowlist and cached attachment objects.",
+          "purpose": "Protects client IP via /api/v1/proxy/image; PDFs render inside a PDF.js Web Worker <canvas> with SandboxMediaCSP."
+        },
+        {
+          "category": "Billing (Cloud mode)",
+          "details": "Subscription plan, credit ledger, order IDs, and payment callback status (Stripe, Alipay, WeChat Pay V3).",
+          "purpose": "Maintains quotas and idempotent fulfillment. Full card numbers and payment passwords are never stored by {{appName}}."
+        },
+        {
+          "category": "Optional push & hosted mail",
+          "details": "VAPID browser push endpoints (only when enabled) and managed mailbox quota records (when host operator enables mailserver).",
+          "purpose": "Sends notifications and provisions hosted mailboxes without storing extra personal logs."
+        }
+      ]
+    },
+    "aiPrivacy": {
+      "id": "ai-privacy",
+      "title": "3. AI Processing, PII Redaction & Search",
+      "intro": "You control when email content interacts with AI models and how sensitive values are masked:",
+      "items": [
+        {
+          "label": "7 built-in PII detectors + personal overlay",
+          "desc": "RE2 + mathematical validators cover EMAIL, PHONE, GB 11643-1999 ID_CARD, Luhn BANK_CARD, context-gated OTP, SECRET tokens/PEM/DB URIs, and IP. Layer custom rules and allowlists in Settings → Personal Privacy."
+        },
+        {
+          "label": "Encrypted Valkey surrogate maps",
+          "desc": "Real values swap for placeholders ([EMAIL_1], [OTP_1], etc.) before leaving the server. Mapping tables live encrypted (AES-256-GCM) in Valkey (privacy:sess:*, 24h TTL) and restore inline during streaming."
+        },
+        {
+          "label": "Semantic search embeddings (pgvector)",
+          "desc": "Supports isolated internal embedding sidecars (such as local bge-m3 inside an internal container network with zero public ports) or operator endpoints governed by embedding_mode (high_risk_only, full, or off)."
+        },
+        {
+          "label": "Bring Your Own Key (BYOK)",
+          "desc": "User API keys encrypt at rest with AES-256-GCM, force strict public-only dialing (ForcePublicOnly) against SSRF, keep PII redaction active, and use zero platform credits. External providers follow their own privacy terms."
+        },
+        {
+          "label": "Privacy-safe AI telemetry",
+          "desc": "ai_usage_logs records only model ID, token counts, latency, redacted category counts, and error codes—never raw email bodies or prompts."
+        }
+      ]
+    },
+    "mcp": {
+      "id": "mcp",
+      "title": "4. External AI Agents (/mcp Guardrails)",
+      "intro": "MCP access (/mcp) remains off until you create a personal Bearer token (120 req/min limit):",
+      "items": [
+        "Bind each token to one scope (read_only, draft_only, confirm_write, or full) and optionally restrict allowed_account_ids.",
+        "Under confirm_write, send and delete requests pause in mcp_pending_actions (15-minute TTL) until you approve them inside the web inbox.",
+        "Email content is wrapped in <untrusted_email_content> markers against indirect prompt injection, and per-token apply_privacy_filter masks PII in tool outputs."
+      ]
+    },
+    "storageEncryption": {
+      "id": "storage-encryption",
+      "title": "5. Encryption, Storage & Sub-Processors",
+      "intro": "Stored credentials and cached objects follow strict cryptographic and isolation controls:",
+      "items": [
+        {
+          "label": "Multi-key KeyRing rotation",
+          "desc": "AES-256-GCM KeyRing protects 5 PostgreSQL secret tables and active Valkey privacy sessions, supporting zero-downtime key rotation via bryfo rotate-keys."
+        },
+        {
+          "label": "Sandboxed rendering",
+          "desc": "HTML emails render in scriptless sandbox frames, attachments enforce SandboxMediaCSP, and PDF previews stream same-origin into PDF.js Web Worker <canvas>."
+        },
+        {
+          "label": "Deduplicated blobs & GC",
+          "desc": "SHA-256 content-addressable blobs live on local disk or S3-compatible storage. Cloud on-demand IMAP cache expires after 7 days; deleted blobs clear after a 1-hour tombstone grace period."
+        },
+        {
+          "label": "Sub-processors (only when used)",
+          "desc": "External transfers occur only when you connect your mail provider, invoke external AI/embedding endpoints, complete Cloudflare Turnstile on signup/reset (if configured), or place paid Cloud orders via Stripe / Alipay / WeChat Pay."
+        }
+      ]
+    },
+    "deploymentModes": {
+      "id": "deployment-modes",
+      "title": "6. Self-Hosted vs. Cloud Deployment",
+      "selfHosted": {
+        "badge": "Self-Hosted (self_hosted · MIT)",
+        "title": "Full operator infrastructure control",
+        "points": [
+          "Database, Valkey, blobs, encryption keys, and local embedding containers stay 100% on your own host or private network.",
+          "{{appName}} sends zero telemetry or license checks to upstream project servers.",
+          "Instance operators control backups (scripts/backup.sh with optional age encryption) and any external model integrations."
+        ]
+      },
+      "cloud": {
+        "badge": "Cloud Mode (cloud)",
+        "title": "Multi-tenant isolation & hardened controls",
+        "points": [
+          "Tenant scoping across queries plus Step-Up 2FA protection on sensitive exports, tokens, and deletion.",
+          "Outbound SSRF rules clamp private networks and lock user BYOK endpoints to public-only hosts.",
+          "Database triggers enforce append-only immutability on security_audit_logs."
+        ]
+      }
+    },
+    "retentionDeletion": {
+      "id": "retention-deletion",
+      "title": "7. Retention, Export & Permanent Erasure",
+      "intro": "Short-lived security tokens expire automatically, and your stored mailbox archive remains under your direct control:",
+      "columns": {
+        "record": "Data / Artifact",
+        "retention": "Retention / TTL",
+        "control": "Removal mechanism"
+      },
+      "rows": [
+        {
+          "record": "Valkey PII surrogate maps",
+          "retention": "24 hours",
+          "control": "Expires automatically or rotates with KeyRing."
+        },
+        {
+          "record": "Web login sessions (bryfo_session)",
+          "retention": "7 days",
+          "control": "Revoke any device anytime in Settings → Security."
+        },
+        {
+          "record": "Undo-send delay tokens",
+          "retention": "Up to 60 seconds",
+          "control": "Removed when delivered or cancelled."
+        },
+        {
+          "record": "MCP approvals & Step-Up tokens",
+          "retention": "15m (MCP) / 10m (Step-Up)",
+          "control": "Auto-expires or clears on rejection / logout."
+        },
+        {
+          "record": "Messages, vectors & attachments",
+          "retention": "Until disconnected or deleted",
+          "control": "Cloud 7d ephemeral cache; 1h tombstone GC after removal."
+        },
+        {
+          "record": "Security & AI usage logs",
+          "retention": "De-identified after erasure",
+          "control": "Contains no mail bodies; foreign keys nullify (ON DELETE SET NULL)."
+        }
+      ],
+      "gdprActions": [
+        {
+          "label": "Portable archive export (Settings → Security)",
+          "desc": "Step-Up protected GET /api/v1/account/export streams a .zip with mail.mbox, messages_metadata.json, contacts.json, and manifest.json."
+        },
+        {
+          "label": "Permanent account erasure (Settings → Security)",
+          "desc": "Step-Up protected POST /api/v1/auth/account/delete executes DeleteUserCascade across mail accounts, messages, blobs, embeddings, drafts, notes, rules, AI chats, privacy configs, and MCP tokens."
+        }
+      ]
+    },
+    "verification": {
+      "id": "verification",
+      "title": "8. Version, Source Code & Reporting",
+      "items": [
+        "Policy version: v2026-11 (aligned with registration consent TOS_VERSION 2026-11).",
+        "Full implementation references live in docs/PRIVACY.md and docs/SECURITY.md in the Bryfo repository.",
+        "Report security or privacy vulnerabilities privately via GitHub Security Advisories. For hosted account or compliance inquiries, contact your instance administrator or use the export/deletion tools in Settings → Security."
+      ]
+    }
+  }
+}

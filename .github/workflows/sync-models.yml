@@ -1,0 +1,78 @@
+name: Sync Pi Model Catalog
+
+on:
+  schedule:
+    # Check @earendil-works/pi-ai model catalog updates on the 1st of each month at 02:00 UTC
+    - cron: "0 2 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync-models:
+    name: Sync embedded pi_models.json
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run sync-pi-models.mjs
+        run: node scripts/sync-pi-models.mjs
+
+      - name: Check for catalog changes
+        id: diff
+        run: |
+          if git diff --quiet backend/internal/ai/catalog/pi_models.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No changes in pi_models.json."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            node -e '
+              const fs = require("node:fs");
+              const cat = JSON.parse(fs.readFileSync("backend/internal/ai/catalog/pi_models.json", "utf8"));
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${cat.version || "unknown"}\n`);
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `providers=${cat.provider_count || 0}\n`);
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `models=${cat.model_count || 0}\n`);
+            '
+          fi
+
+      - name: Setup Go to validate catalog tests
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Verify embedded catalog formatting, vet, and race tests
+        if: steps.diff.outputs.changed == 'true'
+        working-directory: backend
+        run: |
+          test -z "$(gofmt -l ./internal/ai/catalog)"
+          go vet ./internal/ai/catalog/...
+          go test -race -count=1 -v ./internal/ai/catalog/...
+
+      - name: Create Pull Request
+        if: steps.diff.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          # Provide optional secrets.AUTOMATION_PAT if on: pull_request CI checks should auto-trigger
+          token: ${{ secrets.AUTOMATION_PAT || secrets.GITHUB_TOKEN }}
+          branch: chore/sync-pi-models
+          delete-branch: true
+          commit-message: "chore(ai): sync pi-ai model catalog (${{ steps.diff.outputs.version }})"
+          title: "chore(ai): sync pi-ai model catalog to ${{ steps.diff.outputs.version }}"
+          body: |
+            Automated monthly synchronization of `backend/internal/ai/catalog/pi_models.json` via `node scripts/sync-pi-models.mjs`.
+
+            - **Source**: `@earendil-works/pi-ai`
+            - **Version**: `${{ steps.diff.outputs.version }}`
+            - **Providers**: `${{ steps.diff.outputs.providers }}`
+            - **Models**: `${{ steps.diff.outputs.models }}`
+            - **Validation**: `go test ./internal/ai/catalog/...` passed.

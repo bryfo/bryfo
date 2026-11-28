@@ -1,0 +1,145 @@
+groups:
+  - name: bryfo.availability
+    rules:
+      - alert: BryfoServiceDown
+        expr: up{job="bryfo"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Bryfo instance {{ $labels.instance }} is down"
+          description: "Prometheus failed to scrape Bryfo /metrics on {{ $labels.instance }} for more than 1 minute."
+
+      - alert: BryfoPostgresDown
+        expr: bryfo_db_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Bryfo PostgreSQL dependency is unreachable"
+          description: "Bryfo reports bryfo_db_up == 0 on {{ $labels.instance }} for 1 minute."
+
+      - alert: BryfoValkeyDown
+        expr: bryfo_valkey_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Bryfo Valkey dependency is unreachable"
+          description: "Bryfo reports bryfo_valkey_up == 0 on {{ $labels.instance }} for 1 minute."
+
+      - alert: BryfoWorkerNotRunning
+        expr: bryfo_worker_running == 0 and bryfo_idle_active_accounts > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Bryfo background worker heartbeat missing"
+          description: "{{ $value }} active mail accounts exist, but no worker is reporting running status."
+
+  - name: bryfo.capacity_and_queues
+    rules:
+      - alert: BryfoValkeyMemoryHigh
+        expr: bryfo_valkey_memory_usage_ratio > 0.80
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Valkey memory usage above 80% ({{ $value | humanizePercentage }})"
+          description: "Valkey maxmemory policy is noeviction; investigate Asynq queues or raise memory limits."
+
+      - alert: BryfoValkeyMemoryCritical
+        expr: bryfo_valkey_memory_usage_ratio > 0.92
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Valkey memory usage critical ({{ $value | humanizePercentage }})"
+          description: "Valkey is close to OOM; logins and background jobs will fail when maxmemory is reached."
+
+      - alert: BryfoAsynqArchivedTasksPresent
+        expr: sum by (queue) (bryfo_asynq_queue_tasks{state="archived"}) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Asynq queue {{ $labels.queue }} has {{ $value }} archived failed tasks"
+          description: "Background tasks exhausted retries in queue {{ $labels.queue }}. Inspect /api/v1/admin/system/status."
+
+      - alert: BryfoAsynqQueueLatencyHigh
+        expr: bryfo_asynq_queue_latency_seconds > 60
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Asynq queue {{ $labels.queue }} latency is {{ $value }}s"
+          description: "Oldest pending task in queue {{ $labels.queue }} has waited over 60s. Consider raising WORKER_CONCURRENCY."
+
+      - alert: BryfoDBPoolNearExhaustion
+        expr: bryfo_db_pool_connections{state="acquired"} / clamp_min(bryfo_db_pool_connections{state="max"}, 1) > 0.85
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PostgreSQL pool acquired connections > 85%"
+          description: "Consider tuning DB_MAX_CONNS or inspecting slow queries."
+
+      - alert: BryfoBlobDiskSpaceLow
+        expr: bryfo_blob_fs_total_bytes > 0 and (bryfo_blob_fs_available_bytes / bryfo_blob_fs_total_bytes) < 0.15
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Local blob storage filesystem below 15% free space"
+          description: "Available space on /data/blobs mount is critically low."
+
+      - alert: BryfoMailserverCleanupFailed
+        expr: bryfo_mailserver_cleanup_tasks{status="failed"} > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} managed mailserver cleanup task(s) in failed dead-letter state"
+          description: "Managed mailbox or domain cleanup tasks exhausted retries. Inspect /admin/mailserver cleanup queue."
+
+  - name: bryfo.http_mail_and_billing
+    rules:
+      - alert: BryfoHTTP5xxErrorRateHigh
+        expr: |
+          sum(rate(bryfo_http_requests_total{status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(bryfo_http_requests_total[5m])), 1e-9) > 0.05
+          and sum(rate(bryfo_http_requests_total[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Bryfo HTTP 5xx error ratio above 5%"
+          description: "HTTP 5xx error ratio exceeded 5% over the last 5 minutes."
+
+      - alert: BryfoHTTPLatencyP95High
+        expr: histogram_quantile(0.95, sum by (le) (rate(bryfo_http_request_duration_seconds_bucket{route!="/api/v1/events"}[5m]))) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Bryfo HTTP P95 latency > 2s"
+          description: "Non-SSE HTTP request P95 latency exceeded 2 seconds for 5 minutes."
+
+      - alert: BryfoMailAccountSyncErrors
+        expr: bryfo_mail_accounts_with_errors > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} mail account(s) reporting sync errors"
+          description: "One or more mail accounts are in error or auth_required state."
+
+      - alert: BryfoPaymentCallbackFailures
+        expr: sum by (provider) (increase(bryfo_payment_callbacks_total{status!="paid"}[15m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Payment callback failures detected for {{ $labels.provider }}"
+          description: "Investigate signature verification, merchant configuration, or late callbacks for {{ $labels.provider }}."

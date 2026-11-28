@@ -1,0 +1,265 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "description": "",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
+  ],
+  "__requires": [
+    {
+      "type": "grafana",
+      "id": "grafana",
+      "name": "Grafana",
+      "version": "10.0.0"
+    },
+    {
+      "type": "datasource",
+      "id": "prometheus",
+      "name": "Prometheus",
+      "version": "1.0.0"
+    }
+  ],
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 100,
+      "title": "Service Health & Mail Sync Overview",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "options": { "0": { "color": "red", "text": "DOWN" }, "1": { "color": "green", "text": "UP" } }, "type": "value" }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        }
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
+      "id": 1,
+      "targets": [{ "expr": "max(bryfo_db_up)", "legendFormat": "PostgreSQL", "refId": "A" }],
+      "title": "PostgreSQL",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "options": { "0": { "color": "red", "text": "DOWN" }, "1": { "color": "green", "text": "UP" } }, "type": "value" }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        }
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 1 },
+      "id": 2,
+      "targets": [{ "expr": "max(bryfo_valkey_up)", "legendFormat": "Valkey", "refId": "A" }],
+      "title": "Valkey",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "options": { "0": { "color": "orange", "text": "STOPPED" }, "1": { "color": "green", "text": "RUNNING" } }, "type": "value" }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "orange", "value": null }, { "color": "green", "value": 1 }] }
+        }
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
+      "id": 3,
+      "targets": [{ "expr": "max(bryfo_worker_running)", "legendFormat": "Worker", "refId": "A" }],
+      "title": "Worker Status",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": { "unit": "short" }
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 1 },
+      "id": 4,
+      "targets": [
+        { "expr": "max(bryfo_imap_idle_connections)", "legendFormat": "IDLE Connections", "refId": "A" },
+        { "expr": "max(bryfo_idle_active_accounts)", "legendFormat": "Active Accounts", "refId": "B" }
+      ],
+      "title": "IMAP IDLE vs Active Accounts",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }
+        }
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 1 },
+      "id": 5,
+      "targets": [{ "expr": "max(bryfo_mail_accounts_with_errors)", "legendFormat": "Error Accounts", "refId": "A" }],
+      "title": "Mail Accounts With Errors",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": { "unit": "s" }
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
+      "id": 6,
+      "targets": [{ "expr": "max(bryfo_uptime_seconds)", "legendFormat": "Uptime", "refId": "A" }],
+      "title": "Process Uptime",
+      "type": "stat"
+    },
+    {
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 },
+      "id": 101,
+      "title": "HTTP Traffic & Latency",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "reqps" } },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 6 },
+      "id": 10,
+      "targets": [
+        { "expr": "sum by (status) (rate(bryfo_http_requests_total[5m]))", "legendFormat": "HTTP {{status}}", "refId": "A" },
+        { "expr": "sum(bryfo_http_requests_in_flight)", "legendFormat": "In-Flight", "refId": "B" }
+      ],
+      "title": "HTTP Request Rate by Status",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 6 },
+      "id": 11,
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(bryfo_http_request_duration_seconds_bucket{route!=\"/api/v1/events\"}[5m])))", "legendFormat": "p50", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(bryfo_http_request_duration_seconds_bucket{route!=\"/api/v1/events\"}[5m])))", "legendFormat": "p95", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(bryfo_http_request_duration_seconds_bucket{route!=\"/api/v1/events\"}[5m])))", "legendFormat": "p99", "refId": "C" }
+      ],
+      "title": "HTTP Latency Quantiles (excl. SSE)",
+      "type": "timeseries"
+    },
+    {
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 13 },
+      "id": 102,
+      "title": "Asynq Queues, Valkey & PostgreSQL",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 14 },
+      "id": 20,
+      "targets": [
+        { "expr": "sum by (queue, state) (bryfo_asynq_queue_tasks)", "legendFormat": "{{queue}}/{{state}}", "refId": "A" }
+      ],
+      "title": "Asynq Queue Depth by State",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 14 },
+      "id": 21,
+      "targets": [
+        { "expr": "bryfo_valkey_memory_used_bytes", "legendFormat": "Used Memory", "refId": "A" },
+        { "expr": "bryfo_valkey_memory_max_bytes", "legendFormat": "Max Memory", "refId": "B" }
+      ],
+      "title": "Valkey Memory Usage",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 14 },
+      "id": 22,
+      "targets": [
+        { "expr": "bryfo_db_pool_connections", "legendFormat": "pool:{{state}}", "refId": "A" },
+        { "expr": "bryfo_db_active_connections", "legendFormat": "pg_stat_activity:active", "refId": "B" }
+      ],
+      "title": "PostgreSQL Connections",
+      "type": "timeseries"
+    },
+    {
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 21 },
+      "id": 103,
+      "title": "Storage, AI, Billing & Go Runtime",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 22 },
+      "id": 30,
+      "targets": [
+        { "expr": "bryfo_blob_disk_usage_bytes", "legendFormat": "Blob Bytes", "refId": "A" },
+        { "expr": "bryfo_db_size_bytes", "legendFormat": "PostgreSQL Bytes", "refId": "B" }
+      ],
+      "title": "Storage & Database Size",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 22 },
+      "id": 31,
+      "targets": [
+        { "expr": "sum by (mode, kind, status) (rate(bryfo_ai_requests_total[5m]))", "legendFormat": "{{mode}}/{{kind}}/{{status}}", "refId": "A" },
+        { "expr": "sum by (provider, currency) (bryfo_payment_revenue_currency_cents_total) / 100", "legendFormat": "Revenue ({{provider}} {{currency}})", "refId": "B" }
+      ],
+      "title": "AI Request Rate & Confirmed Revenue",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 22 },
+      "id": 32,
+      "targets": [
+        { "expr": "go_memstats_heap_alloc_bytes", "legendFormat": "Heap Alloc", "refId": "A" },
+        { "expr": "go_memstats_heap_inuse_bytes", "legendFormat": "Heap Inuse", "refId": "B" },
+        { "expr": "go_memstats_sys_bytes", "legendFormat": "Sys Bytes", "refId": "C" }
+      ],
+      "title": "Go Runtime Memory",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["bryfo", "mail", "ops"],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "hide": 0,
+        "includeAll": false,
+        "name": "DS_PROMETHEUS",
+        "options": [],
+        "query": "prometheus",
+        "refresh": 1,
+        "type": "datasource"
+      }
+    ]
+  },
+  "time": { "from": "now-6h", "to": "now" },
+  "title": "Bryfo Operations & Mail Platform",
+  "uid": "bryfo-ops-overview",
+  "version": 1
+}

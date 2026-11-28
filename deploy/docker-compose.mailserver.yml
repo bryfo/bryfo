@@ -1,0 +1,63 @@
+# Optional Bryfo Self-Hosted Mail Server Sidecar Overlay (Stalwart Mail Server v1.2.1)
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.mailserver.yml up -d
+#
+# License boundary:
+#   - Bryfo itself remains 100% MIT licensed and communicates with Stalwart solely over
+#     standard HTTP/JMAP, IMAP, and SMTP network protocols.
+#   - The upstream `stalwartlabs/stalwart` container image is distributed separately under
+#     AGPLv3 / SELv2 terms (see https://github.com/stalwartlabs/stalwart#license).
+#
+# Network isolation:
+#   - `stalwart` is attached ONLY to the dedicated `mailserver-internal` bridge network shared
+#     with `app`; `postgres` and `valkey` stay on the default backend network unreachable from Stalwart.
+#   - Host ports 80 and 443 are intentionally NOT bound so existing Caddy/Nginx reverse proxies
+#     do not collide. Forward `/.well-known/acme-challenge/` to `127.0.0.1:${BRYFO_STALWART_HTTP_PORT:-18095}`
+#     or use DNS-01 ACME / mounted certificates (see docs/DEPLOYMENT.md).
+
+services:
+  app:
+    networks:
+      - default
+      - mailserver-internal
+
+  stalwart:
+    image: stalwartlabs/stalwart:v1.2.1-alpine@sha256:df0f4ce1e2b500b8e83b93198676503182f083e66120dcfc1b483182e9ab57c7
+    restart: unless-stopped
+    mem_limit: ${BRYFO_STALWART_MEM_LIMIT:-384m}
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - mailserver-internal
+    ports:
+      # Inbound MTA (SMTP) — public MX receiver (SMTP AUTH disabled on port 25)
+      - "${BRYFO_MAIL_BIND_IP:-0.0.0.0}:25:25"
+      # External client IMAP/SMTP submission ports default to loopback-only (safe for cloud mode).
+      # Set BRYFO_MAIL_CLIENT_BIND_IP=0.0.0.0 in deploy/.env ONLY on self_hosted instances with external clients.
+      # Stalwart v1.2.1 enables RFC 8314 implicit TLS on 465 (SMTPS) and 993 (IMAPS) by default;
+      # uncomment 587 below only after adding an explicit STARTTLS submission listener in Stalwart.
+      - "${BRYFO_MAIL_CLIENT_BIND_IP:-127.0.0.1}:465:465"
+      # - "${BRYFO_MAIL_CLIENT_BIND_IP:-127.0.0.1}:587:587"
+      - "${BRYFO_MAIL_CLIENT_BIND_IP:-127.0.0.1}:993:993"
+      # Loopback-only HTTP management / ACME HTTP-01 challenge endpoint (never exposed publicly directly)
+      - "127.0.0.1:${BRYFO_STALWART_HTTP_PORT:-18095}:8080"
+    volumes:
+      # Stalwart v1.2.1 Alpine runs as UID/GID 2000 and persists config & state across these two paths:
+      - stalwart-etc:/etc/stalwart
+      - stalwart-data:/var/lib/stalwart
+
+networks:
+  mailserver-internal:
+    driver: bridge
+
+volumes:
+  stalwart-etc:
+  stalwart-data:

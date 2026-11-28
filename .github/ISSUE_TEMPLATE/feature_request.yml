@@ -1,0 +1,43 @@
+name: Feature Request
+description: Propose a new feature, mail protocol integration, or UX improvement
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        We welcome feature proposals! Describing real-world workflows helps us evaluate priority and compatibility across `self_hosted` and `cloud` modes.
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Area
+      options:
+        - Mail Delivery & IMAP/SMTP Sync
+        - AI Assistant / PII Privacy / MCP
+        - Frontend UX / Mobile / Theme Skins
+        - Commercial Billing / Storage / Admin Console
+        - Deployment, Operations & Observability
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem or workflow gap are you solving?
+      placeholder: Describe the friction or missing capability in your current workflow...
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      placeholder: Describe the interaction, configuration, or API behavior you envision...
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered (Optional)

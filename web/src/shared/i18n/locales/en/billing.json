@@ -1,0 +1,180 @@
+{
+  "title": "Credits & Plans",
+  "subtitle": "Manage your subscription plan, dual-pool AI credits, storage quota, orders, and redeem codes.",
+  "selfHostedNotice": "Running in self-hosted mode without commercial billing enabled. All features are unrestricted.",
+  "backToMail": "Back to Mail",
+  "modeCloud": "Cloud",
+  "modeSelfHosted": "Self-Hosted",
+  "currency": {
+    "regionLabel": "Billing Region & Currency",
+    "domesticCny": "Domestic Pay (CNY ¥)",
+    "globalUsd": "International Card (USD $)",
+    "stripeUsdHint": "Settled in USD ($) via Stripe Checkout — Visa, Mastercard, Apple Pay & Google Pay",
+    "cnyBadge": "CNY ¥",
+    "usdBadge": "USD $"
+  },
+  "gracePeriod": {
+    "title": "Subscription in Read-Only Grace Period",
+    "description": "Your paid subscription has expired and entered a temporary read-only grace period. Renew now to restore full sending/syncing and prevent automatic downgrade to Free.",
+    "endsAt": "Grace period ends: {{time}}"
+  },
+  "scheduledDowngrade": {
+    "title": "Scheduled Plan Change",
+    "description": "Your subscription will switch to {{plan}} at the end of the current period ({{time}}). You retain your current benefits until then.",
+    "cancelButton": "Cancel Scheduled Downgrade",
+    "cancelSuccess": "Scheduled downgrade cancelled"
+  },
+  "wallet": {
+    "totalCredits": "Available Credits",
+    "paidCredits": "Permanent Paid Pool",
+    "bonusCredits": "Bonus / Monthly Pool",
+    "bucketsTitle": "Expiring Bonus Credits",
+    "expiresAt": "Expires: {{time}}",
+    "noBuckets": "No expiring bonus credits",
+    "welcomeCreditsLocked": "Connect your first mailbox to unlock 200 welcome credits automatically.",
+    "welcomeCreditsUnlocked": "First mailbox connected — Cloud welcome bonus credits unlocked (bonus pool is consumed first)."
+  },
+  "storage": {
+    "title": "Cloud Storage Quota",
+    "usedOf": "Used {{used}} of {{quota}}",
+    "unlimited": "Unlimited",
+    "onDemandHint": "Attachments larger than {{threshold}} are fetched on-demand from IMAP with zero cloud storage usage"
+  },
+  "subscription": {
+    "title": "Current Plan",
+    "plansTitle": "Plans",
+    "freeFallback": "Free",
+    "perMonth": "/ mo",
+    "monthlyCreditsBonus": "+{{credits}} credits / mo",
+    "expiresAt": "Renews / Expires: {{time}}",
+    "freeClassify": "Monthly free AI classifications: {{used}} / {{total}}",
+    "maxAccounts": "Up to {{count}} mail accounts",
+    "connectedCount": "{{count}} connected",
+    "byokAllowed": "BYOK enabled (0 credits)",
+    "byokLocked": "BYOK unavailable",
+    "mcpAllowed": "MCP access enabled",
+    "upgradeMonthly": "Monthly {{price}}",
+    "upgradeYearly": "Yearly {{price}}",
+    "switchToFree": "Switch to Free",
+    "nonStripeDowngradeHint": "Non-Stripe subscription: only end-of-period return to Free can be scheduled (you can purchase any lower tier after expiry).",
+    "currentPlan": "Current Plan",
+    "manageStripePortal": "Manage Subscription / Stripe Portal"
+  },
+  "planPreview": {
+    "title": "Confirm Plan Change",
+    "cycleMonthly": "Monthly",
+    "cycleYearly": "Yearly",
+    "changeType": {
+      "new": "New Subscription",
+      "renew": "Renew Plan",
+      "upgrade": "Prorated Upgrade",
+      "downgrade": "End-of-Period Downgrade",
+      "same": "Current Plan"
+    },
+    "targetPlan": "Target Plan",
+    "billingCycle": "Billing Cycle",
+    "settlementCurrency": "Settlement Currency",
+    "basePrice": "Base Price",
+    "prorationCredit": "Proration Credit",
+    "remainingDays": "Remaining Days",
+    "targetPlanDays": "Total Validity After Change",
+    "daysCount": "{{days}} days",
+    "payableAmount": "Payable Amount",
+    "effectiveAt": "Effective At",
+    "minPayableHint": "Locked at the gateway minimum payable amount of {{minAmount}}",
+    "extendedDaysNotice": "Your remaining proration value exceeds the cycle base price (charged at the gateway minimum of {{minAmount}}). Excess value is automatically extended to {{days}} total days of validity!",
+    "crossCurrencyProrationNote": "Your active subscription was paid in {{fromCurrency}}; cross-currency changes to {{toCurrency}} do not deduct cash across currencies.",
+    "downgradeNotice": "Downgrades take effect when your current billing period ends so you keep all remaining paid days.",
+    "nonStripeDowngradeRule": "Non-Stripe subscriptions do not auto-charge at renewal, so only an end-of-period return to the Free plan can be scheduled. You keep all remaining paid days and may subscribe to any tier afterward.",
+    "nonStripeFreeDowngradeNote": "Non-Stripe subscriptions return to Free at period end while preserving full current-plan benefits until expiry.",
+    "confirmDowngrade": "Schedule Downgrade",
+    "confirmDowngradeToFree": "Schedule Return to Free",
+    "downgradeScheduled": "Scheduled downgrade to {{plan}}",
+    "payWithGateway": "Pay with Gateway",
+    "payWithStripe": "Pay with Stripe"
+  },
+  "topup": {
+    "title": "Top-up Credit Packs",
+    "channelLabel": "Payment method",
+    "channelAlipay": "Alipay",
+    "channelWxpay": "WeChat Pay",
+    "providerLabel": "Gateway",
+    "buyNow": "Purchase",
+    "payWithStripe": "Pay with Stripe",
+    "creditsCount": "{{credits}} credits",
+    "checkoutTitle": "Complete Payment",
+    "orderNo": "Order No: {{orderNo}}",
+    "amount": "Amount: {{amount}}",
+    "scanQrHint": "Scan the QR code below to pay. Credits/plan are granted automatically upon confirmation.",
+    "openPayLink": "Open Payment Page",
+    "waitingPayment": "Waiting for payment confirmation…",
+    "paidSuccess": "Payment confirmed! Your balance has been updated.",
+    "stripeSuccess": "Stripe checkout submitted. Updating your billing entitlements.",
+    "stripeCancelled": "Stripe checkout was cancelled."
+  },
+  "redeem": {
+    "title": "Redeem Code",
+    "placeholder": "Enter redeem code (e.g. BRYFO-XXXX-XXXX)",
+    "submit": "Redeem",
+    "successCredits": "Redeemed! Added {{credits}} credits.",
+    "successPlan": "Redeemed! Plan {{plan}} extended by {{days}} days."
+  },
+  "orders": {
+    "title": "Order History & Receipts",
+    "orderNo": "Order No",
+    "invoiceNo": "Invoice No",
+    "product": "Product",
+    "amount": "Amount",
+    "prorationNote": "Proration credit {{credit}}",
+    "status": "Status",
+    "paidAt": "Paid / Created At",
+    "receipt": "Receipt",
+    "viewReceipt": "Receipt",
+    "productTypes": {
+      "credits_pack": "Credits Pack",
+      "plan_monthly": "Monthly Plan",
+      "plan_yearly": "Yearly Plan"
+    },
+    "statuses": {
+      "paid": "Paid",
+      "pending": "Pending",
+      "expired": "Expired",
+      "refunded": "Refunded"
+    }
+  },
+  "ledger": {
+    "title": "Credit Ledger",
+    "time": "Time",
+    "reason": "Reason",
+    "pool": "Pool",
+    "delta": "Delta",
+    "balanceAfter": "Balance After",
+    "poolPaid": "Paid",
+    "poolBonus": "Bonus"
+  },
+  "pagination": {
+    "prev": "Previous",
+    "next": "Next"
+  },
+  "catalog": {
+    "plans": {
+      "free": "For personal multi-account mail — 5 mailboxes, 1 GiB storage, zero-fee BYOK, and monthly AI allowance",
+      "pro": "For daily heavy mail — 15 mailboxes, 10 GiB storage, BYOK, MCP access, and monthly AI credits",
+      "ultra": "For high-volume workflows — 50 mailboxes, 50 GiB storage, BYOK, MCP, and higher AI limits"
+    },
+    "packages": {
+      "pack_starter": {
+        "name": "1,000 Credits",
+        "description": "One-time credit top-up · Never expires"
+      },
+      "pack_plus": {
+        "name": "6,000 Credits",
+        "description": "Standard top-up · 20% lower per-credit rate"
+      },
+      "pack_max": {
+        "name": "28,000 Credits",
+        "description": "Large top-up · 40% lower per-credit rate"
+      }
+    }
+  }
+}

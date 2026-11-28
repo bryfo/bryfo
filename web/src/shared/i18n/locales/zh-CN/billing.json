@@ -1,0 +1,180 @@
+{
+  "title": "点数与套餐中心",
+  "subtitle": "管理你的订阅套餐、双池 AI 点数余额、存储配额、充值订单与卡密兑换。",
+  "selfHostedNotice": "当前为自托管模式（self_hosted），未启用商业计费，所有额度与功能默认免费开放。",
+  "backToMail": "返回邮箱",
+  "modeCloud": "云端版",
+  "modeSelfHosted": "自托管",
+  "currency": {
+    "regionLabel": "结算区域与币种",
+    "domesticCny": "国内支付 (CNY ¥)",
+    "globalUsd": "国际卡支付 (USD $)",
+    "stripeUsdHint": "通过 Stripe 国际收银台按美元 (USD $) 结算，支持 Visa / Mastercard / Apple Pay / Google Pay",
+    "cnyBadge": "人民币 CNY ¥",
+    "usdBadge": "美元 USD $"
+  },
+  "gracePeriod": {
+    "title": "订阅已进入只读宽限期",
+    "description": "当前付费订阅已到期，账号处于只读宽限期（可继续浏览历史邮件，暂停部分同步与发信写入能力）。请及时续费以避免自动降级至免费方案。",
+    "endsAt": "宽限期截止：{{time}}"
+  },
+  "scheduledDowngrade": {
+    "title": "已预约周期末变更套餐",
+    "description": "当前周期结束后，订阅将自动切换为 {{plan}}（生效时间：{{time}}）。在此之前你仍保留当前套餐全部权益。",
+    "cancelButton": "取消预约降级",
+    "cancelSuccess": "已取消周期末降级预约"
+  },
+  "wallet": {
+    "totalCredits": "可用总点数",
+    "paidCredits": "永久充值池",
+    "bonusCredits": "赠送/月度池",
+    "bucketsTitle": "按期赠送点数明细",
+    "expiresAt": "到期时间：{{time}}",
+    "noBuckets": "暂无带有效期的赠送点数",
+    "welcomeCreditsLocked": "首次连接邮箱账号后，将自动解锁 200 点初始额度。",
+    "welcomeCreditsUnlocked": "已绑定邮箱账号，云端新手赠送点数已解锁（按月/有效期优先消耗赠送池）。"
+  },
+  "storage": {
+    "title": "云端存储配额",
+    "usedOf": "已用 {{used}} / {{quota}}",
+    "unlimited": "不限配额",
+    "onDemandHint": "超过 {{threshold}} 的大附件默认按需实时拉取，不占云端配额"
+  },
+  "subscription": {
+    "title": "当前套餐",
+    "plansTitle": "订阅方案",
+    "freeFallback": "Free",
+    "perMonth": "/ 月",
+    "monthlyCreditsBonus": "+{{credits}} 点 / 月",
+    "expiresAt": "周期到期：{{time}}",
+    "freeClassify": "本月免费 AI 分类：{{used}} / {{total}} 封",
+    "maxAccounts": "最多绑定 {{count}} 个邮箱",
+    "connectedCount": "已绑 {{count}} 个",
+    "byokAllowed": "支持自带 AI Key（BYOK）",
+    "byokLocked": "不支持 BYOK",
+    "mcpAllowed": "支持 MCP 接入",
+    "upgradeMonthly": "按月订阅 {{price}}",
+    "upgradeYearly": "按年订阅 {{price}}",
+    "switchToFree": "降级为免费方案",
+    "nonStripeDowngradeHint": "当前为非自动续费订阅：周期内仅支持预约期末回到免费方案（到期后可按需新购任意低档套餐）。",
+    "currentPlan": "当前方案",
+    "manageStripePortal": "管理订阅 / Stripe 账单门户"
+  },
+  "planPreview": {
+    "title": "确认套餐变更",
+    "cycleMonthly": "按月计费",
+    "cycleYearly": "按年计费",
+    "changeType": {
+      "new": "新购订阅",
+      "renew": "续期当前套餐",
+      "upgrade": "按比例折算升级",
+      "downgrade": "周期末降级",
+      "same": "当前方案"
+    },
+    "targetPlan": "目标套餐",
+    "billingCycle": "计费周期",
+    "settlementCurrency": "结算币种",
+    "basePrice": "套餐原价",
+    "prorationCredit": "剩余周期折算抵扣",
+    "remainingDays": "当前周期剩余天数",
+    "targetPlanDays": "变更后总有效天数",
+    "daysCount": "{{days}} 天",
+    "payableAmount": "本次实付金额",
+    "effectiveAt": "预计生效时间",
+    "minPayableHint": "已按当前支付渠道最低应付额 {{minAmount}} 锁定实付",
+    "extendedDaysNotice": "剩余折算价值超出本周期标价（按渠道最低应付额 {{minAmount}} 结算），剩余折算价值已自动顺延至共 {{days}} 天有效期！",
+    "crossCurrencyProrationNote": "当前生效订阅以 {{fromCurrency}} 实付，跨币种切换至 {{toCurrency}} 时不跨汇直接现金相减。",
+    "downgradeNotice": "降级将在当前计费周期结束后生效，你已付费的剩余天数完整保留。",
+    "nonStripeDowngradeRule": "当前订阅非 Stripe 自动续费，期末不会自动扣款续订低档付费方案，因此仅支持预约在当前周期结束后回到免费方案（Free），剩余已付费天数完整保留。",
+    "nonStripeFreeDowngradeNote": "非自动续费订阅仅支持预约期末回到免费方案（Free），到期切换前你仍享有当前套餐完整权益。",
+    "confirmDowngrade": "确认预约周期末降级",
+    "confirmDowngradeToFree": "预约期末回到免费方案",
+    "downgradeScheduled": "已预约周期末降级至 {{plan}}",
+    "payWithGateway": "使用国内网关支付",
+    "payWithStripe": "使用 Stripe 支付"
+  },
+  "topup": {
+    "title": "充值点数包",
+    "channelLabel": "支付方式",
+    "channelAlipay": "支付宝",
+    "channelWxpay": "微信支付",
+    "providerLabel": "收款通道",
+    "buyNow": "立即购买",
+    "payWithStripe": "Stripe 支付",
+    "creditsCount": "{{credits}} 点",
+    "checkoutTitle": "完成支付",
+    "orderNo": "订单号：{{orderNo}}",
+    "amount": "实付金额：{{amount}}",
+    "scanQrHint": "请使用对应 App 扫描下方二维码完成支付，支付完成后自动到账",
+    "openPayLink": "前往收银台支付",
+    "waitingPayment": "等待支付回调确认中…",
+    "paidSuccess": "支付成功，权益已自动到账！",
+    "stripeSuccess": "Stripe 支付已提交，订单权益正在确认更新。",
+    "stripeCancelled": "已取消本次 Stripe 支付。"
+  },
+  "redeem": {
+    "title": "卡密 / 兑换码",
+    "placeholder": "输入兑换码（如 BRYFO-XXXX-XXXX）",
+    "submit": "立即兑换",
+    "successCredits": "兑换成功！已到账 {{credits}} 点数",
+    "successPlan": "兑换成功！已开通/续期套餐 {{plan}}（{{days}} 天）"
+  },
+  "orders": {
+    "title": "订单历史与电子收据",
+    "orderNo": "订单号",
+    "invoiceNo": "发票号",
+    "product": "商品 / 方案",
+    "amount": "实付金额",
+    "prorationNote": "含折算抵扣 {{credit}}",
+    "status": "状态",
+    "paidAt": "支付 / 创建时间",
+    "receipt": "收据",
+    "viewReceipt": "查看收据",
+    "productTypes": {
+      "credits_pack": "点数包",
+      "plan_monthly": "月度套餐",
+      "plan_yearly": "年度套餐"
+    },
+    "statuses": {
+      "paid": "已支付",
+      "pending": "待支付",
+      "expired": "已过期",
+      "refunded": "已退款"
+    }
+  },
+  "ledger": {
+    "title": "点数流水明细",
+    "time": "时间",
+    "reason": "类型",
+    "pool": "点数池",
+    "delta": "变动",
+    "balanceAfter": "变动后余额",
+    "poolPaid": "充值池",
+    "poolBonus": "赠送池"
+  },
+  "pagination": {
+    "prev": "上一页",
+    "next": "下一页"
+  },
+  "catalog": {
+    "plans": {
+      "free": "满足个人日常收发：支持 5 个邮箱、1 GiB 存储、自带 API Key（BYOK）与基础 AI 额度",
+      "pro": "适合高频邮件处理：支持 15 个邮箱、10 GiB 存储、自带 API Key（BYOK）与 MCP 接入",
+      "ultra": "适合重度邮件归档：支持 50 个邮箱、50 GiB 存储、自带 API Key、MCP 与更高 AI 额度"
+    },
+    "packages": {
+      "pack_starter": {
+        "name": "1,000 点额度",
+        "description": "按需补充 · 长期有效不过期"
+      },
+      "pack_plus": {
+        "name": "6,000 点额度",
+        "description": "常用补充额度 · 较基础单价优惠 20%"
+      },
+      "pack_max": {
+        "name": "28,000 点额度",
+        "description": "大额补充额度 · 较基础单价优惠 40%"
+      }
+    }
+  }
+}

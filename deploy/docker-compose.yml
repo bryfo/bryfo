@@ -1,0 +1,142 @@
+# Set COMPOSE_PROJECT_NAME=deploy in deploy/.env only when attaching to legacy pre-v1 `deploy_*` volumes.
+name: ${COMPOSE_PROJECT_NAME:-bryfo}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  app:
+    # To pull the pre-built multi-arch image from GHCR instead of building locally,
+    # uncomment the image line below and comment out the build block:
+    # image: ghcr.io/bryfo/bryfo:latest
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: ${BRYFO_APP_MEM_LIMIT:-1g}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    logging: *default-logging
+    ports:
+      - "${BRYFO_LISTEN_HOST:-127.0.0.1}:${BRYFO_HTTP_PORT:-8080}:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_MODE: "${APP_MODE:-all}"
+      LISTEN_ADDR: ":8080"
+      WEB_DIST_DIR: "/srv/web"
+      # Pass database credentials via separate PG* variables so the backend safely URL-encodes
+      # special characters (/, +, @, #) when assembling the DSN.
+      # If DATABASE_URL is explicitly set in .env, the backend takes precedence with DATABASE_URL.
+      PGHOST: "postgres"
+      PGPORT: "5432"
+      PGUSER: "${POSTGRES_USER:-bryfo}"
+      PGPASSWORD: "${POSTGRES_PASSWORD}"
+      PGDATABASE: "${POSTGRES_DB:-bryfo}"
+      PGSSLMODE: "disable"
+      DB_MAX_CONNS: "${DB_MAX_CONNS:-16}"
+      AUTO_MIGRATE: "${AUTO_MIGRATE:-true}"
+      LOG_FORMAT: "${LOG_FORMAT:-text}"
+      REDIS_ADDR: "valkey:6379"
+      BLOB_DIR: "/data/blobs"
+      WORKER_CONCURRENCY: "${WORKER_CONCURRENCY:-4}"
+      # Retention period for completed/archived Asynq tasks in Valkey (see .env.example)
+      ASYNQ_TASK_RETENTION: "${ASYNQ_TASK_RETENTION:-24h}"
+    volumes:
+      - mail-blobs:/data/blobs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          addr="$${LISTEN_ADDR:-:8080}"
+          if [ "$${APP_MODE:-all}" = "worker" ] && [ -n "$${WORKER_METRICS_ADDR:-}" ]; then
+            addr="$$WORKER_METRICS_ADDR"
+          fi
+          port="$${addr##*:}"
+          wget -qO- "http://127.0.0.1:$${port:-8080}/readyz" >/dev/null
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  postgres:
+    build:
+      context: ./postgres
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${BRYFO_PG_MEM_LIMIT:-1536m}
+    shm_size: 256m
+    logging: *default-logging
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bryfo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-bryfo}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-bryfo} -d $${POSTGRES_DB:-bryfo}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${BRYFO_VALKEY_MEM_LIMIT:-512m}
+    logging: *default-logging
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+    command:
+      - sh
+      - -ec
+      - |
+        set -- valkey-server \
+          --appendonly yes \
+          --appendfsync everysec \
+          --auto-aof-rewrite-percentage 100 \
+          --auto-aof-rewrite-min-size 64mb \
+          --maxmemory 384mb \
+          --maxmemory-policy noeviction
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          set -- "$$@" --requirepass "$$REDIS_PASSWORD"
+        fi
+        exec "$$@"
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          if [ -n "$$REDIS_PASSWORD" ]; then
+            REDISCLI_AUTH="$$REDIS_PASSWORD" valkey-cli ping | grep -q PONG
+          else
+            valkey-cli ping | grep -q PONG
+          fi
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  mail-blobs:
+  pg-data:
+  valkey-data:

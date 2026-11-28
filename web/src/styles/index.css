@@ -1,0 +1,906 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+@theme {
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  :root {
+    --tooltip-delay: 250ms;
+    --tooltip-close-delay: 120ms;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+  }
+}
+
+/* ============================================================
+ * 多套开源主题皮肤（参考 HeroUI Pro v3 语义变量：Glass / Mouve / Brutalism）
+ * 通过 html[data-skin="..."] 与 .light / .dark 组合生效
+ * ============================================================ */
+
+/* 1. Glass 毛玻璃皮肤 */
+html[data-skin="glass"].light {
+  --glass-blur: 18px;
+  --accent: oklch(34% 0.04 250);
+  --field-border: oklch(0% 0 0 / 0.06);
+  --separator: oklch(0% 0 0 / 0.09);
+  --surface: oklch(100% 0 0 / 0.78);
+  --surface-secondary: oklch(97% 0.004 250 / 0.6);
+  --surface-tertiary: oklch(95% 0.006 250 / 0.7);
+  --overlay: oklch(100% 0 0 / 0.84);
+  --default: oklch(0% 0 0 / 0.06);
+  --field-background: oklch(14% 0.05 255 / 0.05);
+  --background: oklch(96.8% 0.004 258);
+  --bryfo-ambient-gradient: radial-gradient(1100px 560px at 12% -10%, oklch(68% 0.14 255 / 0.16), transparent 65%),
+    radial-gradient(900px 520px at 90% 8%, oklch(78% 0.11 200 / 0.14), transparent 65%);
+  --overlay-shadow: 0 2px 8px 0 #0000000f, 0 -6px 12px 0 #00000008, 0 14px 28px 0 #00000014;
+}
+
+html[data-skin="glass"].dark {
+  --glass-blur: 28px;
+  --accent: oklch(86% 0.06 235);
+  --accent-foreground: oklch(16% 0.01 240);
+  --field-border: oklch(100% 0 0 / 0.08);
+  --separator: oklch(100% 0 0 / 0.11);
+  --surface: oklch(100% 0 0 / 0.055);
+  --surface-secondary: oklch(100% 0 0 / 0.085);
+  --surface-tertiary: oklch(100% 0 0 / 0.11);
+  --overlay: oklch(20% 0.008 245 / 0.82);
+  --default: oklch(100% 0 0 / 0.08);
+  --field-background: oklch(100% 0 0 / 0.07);
+  --background: oklch(14.5% 0.005 245);
+  --bryfo-ambient-gradient: radial-gradient(1000px 540px at 12% -8%, oklch(46% 0.14 250 / 0.22), transparent 65%),
+    radial-gradient(880px 520px at 88% 4%, oklch(45% 0.1 190 / 0.16), transparent 65%);
+}
+
+html[data-skin="glass"] body {
+  background-image: var(--bryfo-ambient-gradient);
+  background-attachment: fixed;
+}
+
+html[data-skin="glass"] :is(.card, .alert, .popover, .tooltip, .dropdown__popover, .combo-box__popover, .select__popover, .sheet__dialog, .bryfo-hover-card, .bryfo-context-menu, .bryfo-glass-pane) {
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+}
+
+/* 2. Mouve 柔紫微立体皮肤 */
+html[data-skin="mouve"].light {
+  --background: oklch(95.5% 0.012 300);
+  --foreground: oklch(25% 0.02 300);
+  --surface: oklch(97.8% 0.008 300);
+  --surface-secondary: oklch(95% 0.012 300);
+  --surface-tertiary: oklch(93.5% 0.016 300);
+  --overlay: oklch(98% 0.008 300);
+  --muted: oklch(54% 0.03 300);
+  --default: oklch(91.5% 0.014 300);
+  --accent: oklch(55% 0.18 300);
+  --accent-foreground: oklch(99% 0 0);
+  --field-background: oklch(97.2% 0.006 300);
+  --field-border: oklch(87.5% 0.02 300);
+  --border: oklch(88% 0.016 300);
+  --separator: oklch(91.5% 0.012 300);
+  --focus: var(--accent);
+  --surface-shadow: 0 0 5px 0 #00000005, 0 2px 10px 0 #0000000f, 0 0 1px 0 #0003;
+  --mouve-raised-shadow: inset 0 1px 2px -0.5px #ffffff24, inset 0 0.5px 0.5px #ffffff2e, inset 0 8px 20px -4px #ffffff24, 0 4px 10px -2px #00000014, 0 1px 2px -0.5px #00000012;
+  --mouve-pressed-shadow: inset 0 1px 2px 0 #00000018, inset 0 0 4px 0 #00000010;
+}
+
+html[data-skin="mouve"].dark {
+  --background: oklch(16% 0.02 300);
+  --foreground: oklch(98.5% 0.003 300);
+  --surface: oklch(20.5% 0.02 300);
+  --surface-secondary: oklch(24% 0.02 300);
+  --surface-tertiary: oklch(27% 0.02 300);
+  --overlay: oklch(21% 0.022 300);
+  --muted: oklch(68% 0.022 300);
+  --default: oklch(26% 0.022 300);
+  --accent: oklch(70% 0.16 300);
+  --accent-foreground: oklch(15% 0.02 300);
+  --field-background: oklch(22.5% 0.018 300);
+  --field-border: oklch(33% 0.025 300);
+  --border: oklch(30% 0.022 300);
+  --separator: oklch(28% 0.018 300);
+  --focus: var(--accent);
+  --surface-shadow: inset 0 1px 0 0 #ffffff0a, inset 0 0 0 1px #ffffff0a, 0 6px 14px -4px #00000040;
+  --mouve-raised-shadow: inset 0 1px 0 0 #fff3, inset 0 1px 2px -0.5px #ffffff24, 0 4px 12px -3px #00000050;
+  --mouve-pressed-shadow: inset 0 1px 2px 0 #ffffff0d, inset 0 1px 1px 0 #ffffff18;
+}
+
+html[data-skin="mouve"] :is(.button--primary, .button--danger) {
+  box-shadow: var(--mouve-raised-shadow);
+}
+
+html[data-skin="mouve"] :is(.button--secondary, .button--tertiary, .button--ghost):active {
+  box-shadow: var(--mouve-pressed-shadow);
+}
+
+/* 3. Brutalism 粗野零圆角高对比皮肤 */
+html[data-skin="brutalism"] {
+  --radius: 0px;
+  --field-radius: 0px;
+  --field-border-width: 1px;
+  --surface-shadow: none;
+  --field-shadow: none;
+}
+
+html[data-skin="brutalism"].light {
+  --surface-secondary: #f4f4f0;
+  --accent: oklch(14% 0 0);
+  --accent-foreground: oklch(99% 0 0);
+  --border: oklch(20% 0 0 / 0.25);
+  --field-border: var(--border);
+  --separator: oklch(20% 0 0 / 0.2);
+  --overlay-shadow: 4px 4px 0 0 oklch(14% 0 0 / 0.85);
+}
+
+html[data-skin="brutalism"].dark {
+  --surface-secondary: #1f1f23;
+  --accent: oklch(98% 0 0);
+  --accent-foreground: oklch(12% 0 0);
+  --border: oklch(95% 0 0 / 0.28);
+  --field-border: var(--border);
+  --separator: oklch(95% 0 0 / 0.22);
+  --overlay-shadow: 4px 4px 0 0 oklch(96% 0 0 / 0.28);
+}
+
+html[data-skin="brutalism"] :is(.rounded-lg, .rounded-xl, .rounded-2xl, .rounded-3xl) {
+  border-radius: 0px !important;
+}
+
+html[data-skin="brutalism"] ::-webkit-scrollbar-thumb {
+  border-radius: 0px;
+}
+
+/* 4. High Contrast 高对比无障碍皮肤（WCAG AAA >= 7:1 对比度 + 1.5px 清晰边界） */
+html[data-skin="contrast"] {
+  --surface-shadow: none;
+  --field-shadow: none;
+  --border-width: 1.5px;
+  --field-border-width: 1.5px;
+  --field-border-hover: var(--foreground);
+  --field-border-focus: var(--focus);
+}
+
+html[data-skin="contrast"].light {
+  --background: #ffffff;
+  --foreground: #000000;
+  --surface: #ffffff;
+  --surface-secondary: #f4f4f6;
+  --surface-tertiary: #e8e8ed;
+  --overlay: #ffffff;
+  --muted: #3f3f46;
+  --default: #e4e4e7;
+  --accent: #0038a8;
+  --accent-foreground: #ffffff;
+  --accent-soft-foreground: #002b80;
+  --danger: #a8001a;
+  --danger-foreground: #ffffff;
+  --danger-soft-foreground: #8a0014;
+  --success: #005a2b;
+  --success-foreground: #ffffff;
+  --success-soft-foreground: #004d24;
+  --warning: #7a4100;
+  --warning-foreground: #ffffff;
+  --warning-soft-foreground: #663600;
+  --field-background: #ffffff;
+  --field-border: #18181b;
+  --border: #18181b;
+  --separator: #3f3f46;
+  --focus: #0038a8;
+  --overlay-shadow: 0 0 0 2px #000000;
+}
+
+html[data-skin="contrast"].dark {
+  --background: #000000;
+  --foreground: #ffffff;
+  --surface: #09090b;
+  --surface-secondary: #141418;
+  --surface-tertiary: #1f1f26;
+  --overlay: #09090b;
+  --muted: #d4d4d8;
+  --default: #27272a;
+  --accent: #7ab8ff;
+  --accent-foreground: #000000;
+  --accent-soft-foreground: #bae0ff;
+  --danger: #ff7a8a;
+  --danger-foreground: #000000;
+  --danger-soft-foreground: #ffb3bc;
+  --success: #4ade80;
+  --success-foreground: #000000;
+  --success-soft-foreground: #bbf7d0;
+  --warning: #fbbf24;
+  --warning-foreground: #000000;
+  --warning-soft-foreground: #fde68a;
+  --field-background: #09090b;
+  --field-border: #f4f4f5;
+  --border: #e4e4e7;
+  --separator: #a1a1aa;
+  --focus: #7ab8ff;
+  --overlay-shadow: 0 0 0 2px #ffffff;
+}
+
+html[data-skin="contrast"] :is(.card, .alert, .surface, .button, .input, .textarea, .search-field__group, .input-group, .select__trigger, .number-field__group, .date-input-group, .checkbox__control, .radio__control, .popover, .tooltip, .dropdown__popover, .combo-box__popover, .select__popover, .sheet__dialog, .modal__dialog, .bryfo-hover-card, .bryfo-context-menu, .border) {
+  border-width: 1.5px;
+}
+
+html[data-skin="contrast"] .border-t {
+  border-top-width: 1.5px;
+}
+
+html[data-skin="contrast"] .border-b {
+  border-bottom-width: 1.5px;
+}
+
+html[data-skin="contrast"] .border-l {
+  border-left-width: 1.5px;
+}
+
+html[data-skin="contrast"] .border-r {
+  border-right-width: 1.5px;
+}
+
+html[data-skin="contrast"] :is(.surface, .alert, .card, .modal__dialog, .sheet__dialog, .popover, .dropdown__popover, .combo-box__popover, .select__popover) {
+  border-style: solid;
+  border-color: var(--border);
+}
+
+:is(.search-field__group, .input-group, .number-field__group, .date-input-group, [data-slot="command-palette-search"], [data-slot="address-chip-group"]) input {
+  border-width: 0 !important;
+  outline: none !important;
+}
+
+html[data-skin="contrast"] :is(.search-field__group, .input-group, .number-field__group, .date-input-group, [data-slot="address-chip-group"]):focus-within {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--focus);
+}
+
+/* 键盘焦点可见轮廓（全皮肤无障碍保障） */
+@layer base {
+  :where(a, button, input, textarea, select, summary, [tabindex], [role="button"], [role="menuitem"], [role="option"], [role="radio"], [role="switch"], [role="checkbox"], [role="tab"]):focus-visible {
+    outline: 2px solid var(--focus, var(--accent));
+    outline-offset: 2px;
+  }
+
+  html[data-skin="contrast"] :where(a, button, input, textarea, select, summary, [tabindex], [role="button"], [role="menuitem"], [role="option"], [role="radio"], [role="switch"], [role="checkbox"], [role="tab"]):focus-visible {
+    outline: 3px solid var(--focus, var(--accent));
+    outline-offset: 2px;
+  }
+}
+
+/* 细滚动条：自适应亮/暗语义色 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--foreground) 16%, transparent);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, var(--foreground) 28%, transparent);
+}
+
+/* 横向标签条隐藏滚动条（保留触控/滚轮横向滑动，避免窄栏出现难看的底条） */
+.bryfo-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.bryfo-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* TipTap 富文本编辑器（亮/暗主题自适应） */
+.tiptap {
+  outline: none;
+  min-height: 160px;
+  font-size: 0.875rem;
+  line-height: 1.65;
+  color: var(--foreground);
+}
+.tiptap p.is-editor-empty:first-child::before {
+  color: var(--muted);
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+.tiptap blockquote {
+  border-left: 2px solid var(--border);
+  padding-left: 0.75rem;
+  color: var(--muted);
+}
+.tiptap pre {
+  background: var(--default);
+  border-radius: 0.75rem;
+  padding: 0.75rem;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+.tiptap ul {
+  list-style-type: disc;
+  padding-left: 1.25rem;
+}
+.tiptap ol {
+  list-style-type: decimal;
+  padding-left: 1.25rem;
+}
+
+/* ============================================================
+ * 开源动效原语样式（Resizable / HoldConfirm / Pressable / TextShimmer / ChatMask）
+ * ============================================================ */
+
+/* Resizable Handle（1px 细线 + 8px 隐形热区 + 居中胶囊指示条） */
+.bryfo-resizable-handle {
+  position: relative;
+  flex: none;
+  width: 1px;
+  background-color: color-mix(in oklab, var(--border) 65%, transparent);
+  cursor: col-resize;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.14s ease;
+  z-index: 15;
+}
+
+.bryfo-resizable-handle::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: -4px;
+  right: -4px;
+}
+
+.bryfo-resizable-handle__pill {
+  width: 4px;
+  height: 30px;
+  border-radius: 9999px;
+  background-color: var(--border);
+  opacity: 0;
+  transform: scaleY(0.7);
+  transition: opacity 0.14s ease, transform 0.14s ease, background-color 0.14s ease;
+  pointer-events: none;
+}
+
+.bryfo-resizable-handle:hover,
+.bryfo-resizable-handle[data-separator="hover"] {
+  background-color: color-mix(in oklab, var(--foreground) 22%, transparent);
+}
+
+.bryfo-resizable-handle:hover .bryfo-resizable-handle__pill,
+.bryfo-resizable-handle[data-separator="hover"] .bryfo-resizable-handle__pill {
+  opacity: 1;
+  transform: scaleY(1);
+  background-color: color-mix(in oklab, var(--muted) 70%, transparent);
+}
+
+.bryfo-resizable-handle:focus-visible,
+.bryfo-resizable-handle[data-separator="active"] {
+  background-color: var(--accent);
+}
+
+.bryfo-resizable-handle:focus-visible .bryfo-resizable-handle__pill,
+.bryfo-resizable-handle[data-separator="active"] .bryfo-resizable-handle__pill {
+  opacity: 1;
+  transform: scaleY(1.1);
+  background-color: var(--accent);
+}
+
+/* HoldConfirm 长按水平扫光确认条 */
+.bryfo-hold-confirm__fill {
+  position: absolute;
+  inset: 0;
+  background-color: var(--danger);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
+  pointer-events: none;
+}
+
+.bryfo-hold-confirm--holding .bryfo-hold-confirm__fill {
+  transform: scaleX(1);
+  transition: transform var(--hold-duration, 1200ms) linear;
+}
+
+/* PressableSurface 高光 + 扩散波纹 */
+.bryfo-pressable__highlight {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-color: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.bryfo-pressable:hover > .bryfo-pressable__highlight {
+  opacity: 0.06;
+}
+
+.bryfo-pressable:active > .bryfo-pressable__highlight {
+  opacity: 0.11;
+}
+
+@keyframes bryfo-ripple-expand {
+  0% {
+    transform: scale(0);
+    opacity: 0.24;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+.bryfo-pressable__ripple {
+  position: absolute;
+  border-radius: 9999px;
+  background-color: currentColor;
+  pointer-events: none;
+  animation: bryfo-ripple-expand 520ms cubic-bezier(0.23, 1, 0.32, 1) forwards;
+}
+
+/* AI 思考流光动效（开源纯 CSS 复原 TextShimmer） */
+@keyframes bryfo-text-shimmer {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.bryfo-shimmer-text {
+  background-image: linear-gradient(
+    90deg,
+    var(--muted) 0%,
+    var(--muted) 35%,
+    var(--foreground) 50%,
+    var(--muted) 65%,
+    var(--muted) 100%
+  );
+  background-size: 250% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: bryfo-text-shimmer 1.8s linear infinite;
+}
+
+/* AI 对话滚动上下羽化渐变遮罩 */
+.bryfo-chat-scroll-mask {
+  mask-image: linear-gradient(to bottom, transparent 0, black 14px, black calc(100% - 14px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, black 14px, black calc(100% - 14px), transparent 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bryfo-shimmer-text {
+    animation: none;
+    background-image: none;
+    color: var(--muted);
+  }
+  .bryfo-pressable__ripple {
+    animation: none;
+    display: none;
+  }
+}
+
+/* ============================================================
+ * AI Markdown 完整排版系统（对齐 HeroUI Pro markdown.css）
+ * ============================================================ */
+.bryfo-markdown {
+  width: 100%;
+  font-size: 0.8125rem;
+  line-height: 1.65;
+  color: var(--foreground);
+  word-break: break-word;
+}
+
+.bryfo-markdown--compact {
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+
+.bryfo-markdown h1,
+.bryfo-markdown h2,
+.bryfo-markdown h3,
+.bryfo-markdown h4 {
+  margin-top: 0.9rem;
+  margin-bottom: 0.4rem;
+  font-weight: 600;
+  color: var(--foreground);
+  letter-spacing: -0.01em;
+}
+
+.bryfo-markdown > :first-child {
+  margin-top: 0;
+}
+
+.bryfo-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.bryfo-markdown h1 {
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.bryfo-markdown h2 {
+  font-size: 0.875rem;
+  line-height: 1.45;
+  padding-bottom: 0.2rem;
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
+}
+
+.bryfo-markdown h3 {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.bryfo-markdown p {
+  margin: 0.4rem 0;
+}
+
+.bryfo-markdown strong {
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.bryfo-markdown ul,
+.bryfo-markdown ol {
+  margin: 0.4rem 0;
+  padding-left: 1.25rem;
+}
+
+.bryfo-markdown ul {
+  list-style-type: disc;
+}
+
+.bryfo-markdown ul li::marker {
+  color: color-mix(in oklab, var(--muted) 65%, transparent);
+}
+
+.bryfo-markdown ol {
+  list-style-type: decimal;
+}
+
+.bryfo-markdown li {
+  margin: 0.2rem 0;
+}
+
+.bryfo-markdown blockquote {
+  margin: 0.6rem 0;
+  border-left: 2px solid var(--border);
+  padding-left: 0.75rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.bryfo-markdown hr {
+  margin: 0.75rem 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.bryfo-markdown table {
+  margin: 0.6rem 0;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+
+.bryfo-markdown th,
+.bryfo-markdown td {
+  border: 1px solid var(--border);
+  padding: 0.35rem 0.6rem;
+  text-align: left;
+}
+
+.bryfo-markdown th {
+  background-color: var(--surface-secondary);
+  font-weight: 600;
+}
+
+.bryfo-markdown :not(pre) > code {
+  border-radius: 0.375rem;
+  background: var(--default);
+  padding: 0.1rem 0.35rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.bryfo-markdown pre code {
+  background: transparent;
+  padding: 0;
+  font-size: 0.75rem;
+}
+
+.bryfo-markdown a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ============================================================
+ * 语义化 Alert & Toast 状态配色（红/黄/蓝/绿背景、边框、文字分层清晰）
+ * HeroUI v3 默认 .alert / .toast 均为统一 bg-surface，此处用官方语义 token 做柔和着色
+ * ============================================================ */
+.alert {
+  border: 1px solid var(--border);
+  border-radius: 0.875rem;
+}
+
+.alert--danger,
+.toast--danger {
+  background-color: color-mix(in oklab, var(--danger) 10%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--danger) 32%, transparent);
+}
+.dark .alert--danger,
+.dark .toast--danger {
+  background-color: color-mix(in oklab, var(--danger) 16%, var(--surface));
+  border-color: color-mix(in oklab, var(--danger) 38%, transparent);
+}
+.alert--danger .alert__description,
+.toast--danger .toast__description {
+  color: color-mix(in oklab, var(--danger-soft-foreground) 86%, var(--foreground));
+}
+
+.alert--warning,
+.toast--warning {
+  background-color: color-mix(in oklab, var(--warning) 13%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--warning) 40%, transparent);
+}
+.dark .alert--warning,
+.dark .toast--warning {
+  background-color: color-mix(in oklab, var(--warning) 18%, var(--surface));
+  border-color: color-mix(in oklab, var(--warning) 42%, transparent);
+}
+.alert--warning .alert__description,
+.toast--warning .toast__description {
+  color: color-mix(in oklab, var(--warning-soft-foreground) 85%, var(--foreground));
+}
+
+.alert--accent,
+.toast--accent {
+  background-color: color-mix(in oklab, var(--accent) 10%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--accent) 30%, transparent);
+}
+.dark .alert--accent,
+.dark .toast--accent {
+  background-color: color-mix(in oklab, var(--accent) 16%, var(--surface));
+  border-color: color-mix(in oklab, var(--accent) 36%, transparent);
+}
+.alert--accent .alert__description,
+.toast--accent .toast__description {
+  color: color-mix(in oklab, var(--accent-soft-foreground) 82%, var(--foreground));
+}
+.toast--accent .toast__indicator {
+  color: var(--accent-soft-foreground);
+}
+
+.alert--success,
+.toast--success {
+  background-color: color-mix(in oklab, var(--success) 11%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--success) 34%, transparent);
+}
+.dark .alert--success,
+.dark .toast--success {
+  background-color: color-mix(in oklab, var(--success) 16%, var(--surface));
+  border-color: color-mix(in oklab, var(--success) 38%, transparent);
+}
+.alert--success .alert__description,
+.toast--success .toast__description {
+  color: color-mix(in oklab, var(--success-soft-foreground) 84%, var(--foreground));
+}
+
+/* ============================================================
+ * HeroUI Pro v3 风格开源动效样式（TextShimmer / ChatLoaderDots / ChatLoaderPulse）
+ * 严格遵循 prefers-reduced-motion 降级
+ * ============================================================ */
+@keyframes bryfo-text-shimmer-sweep {
+  0% {
+    translate: -100%;
+  }
+  100% {
+    translate: 100%;
+  }
+}
+
+.bryfo-text-shimmer {
+  --spread: 4ch;
+  position: relative;
+  display: inline-block;
+  width: fit-content;
+}
+
+.bryfo-text-shimmer__text {
+  display: inherit;
+  align-items: inherit;
+  gap: inherit;
+  color: color-mix(in oklab, currentColor 48%, transparent);
+}
+
+.bryfo-text-shimmer__highlight {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  display: inherit;
+  align-items: inherit;
+  gap: inherit;
+  overflow: clip;
+  -webkit-text-fill-color: transparent;
+}
+
+@supports (-webkit-mask-clip: text) {
+  .bryfo-text-shimmer__highlight {
+    -webkit-mask-image: linear-gradient(#fff, #fff);
+    mask-image: linear-gradient(#fff, #fff);
+    -webkit-mask-clip: text;
+  }
+}
+
+.bryfo-text-shimmer__highlight::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent calc(50% - var(--spread)),
+    currentColor 50%,
+    transparent calc(50% + var(--spread))
+  );
+  will-change: transform;
+  animation: 2.2s linear infinite bryfo-text-shimmer-sweep;
+}
+
+@keyframes bryfo-chat-loader-bounce {
+  0%,
+  80%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes bryfo-chat-loader-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.bryfo-chat-loader-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.bryfo-chat-loader-dot {
+  width: 0.3125rem;
+  height: 0.3125rem;
+  border-radius: 9999px;
+  background-color: var(--muted);
+  animation: 1.2s ease-in-out infinite both bryfo-chat-loader-bounce;
+}
+
+.bryfo-chat-loader-dot:first-child {
+  animation-delay: -0.24s;
+}
+
+.bryfo-chat-loader-dot:nth-child(2) {
+  animation-delay: -0.12s;
+}
+
+.bryfo-chat-loader-pulse {
+  display: inline-block;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: 9999px;
+  background-color: var(--accent);
+  animation: 1.4s ease-in-out infinite bryfo-chat-loader-pulse;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bryfo-text-shimmer__highlight {
+    display: none;
+  }
+  .bryfo-text-shimmer__text {
+    color: currentColor;
+  }
+  .bryfo-chat-loader-dot,
+  .bryfo-chat-loader-pulse {
+    animation: none;
+    opacity: 0.75;
+    transform: none;
+  }
+}
+
+/* ============================================================
+ * 打印模式样式：隐藏导航/列表/侧栏等非正文界面并解除滚动截断
+ * ============================================================ */
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
+  body,
+  #root,
+  #main-content {
+    height: auto !important;
+    min-height: 0 !important;
+    width: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #000000 !important;
+  }
+
+  .no-print,
+  aside,
+  [role="toolbar"],
+  .bryfo-resizable-handle,
+  #thread-list,
+  #ai-sidebar,
+  [data-panel-id="thread-list"],
+  [data-panel-id="ai-sidebar"] {
+    display: none !important;
+  }
+
+  .h-dvh,
+  .h-screen,
+  .h-full,
+  .min-h-0,
+  .overflow-hidden,
+  .overflow-y-auto,
+  .overflow-auto,
+  #thread-view,
+  [data-panel-id="thread-view"],
+  [data-slot="scroll-shadow"] {
+    height: auto !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    position: static !important;
+  }
+
+  #thread-view,
+  [data-panel-id="thread-view"] {
+    width: 100% !important;
+    max-width: 100% !important;
+    flex: none !important;
+  }
+
+  .surface,
+  .card,
+  .alert {
+    box-shadow: none !important;
+  }
+}

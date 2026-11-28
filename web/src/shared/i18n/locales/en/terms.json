@@ -1,0 +1,65 @@
+{
+  "meta": {
+    "title": "Terms of Service — Bryfo"
+  },
+  "nav": {
+    "backToMail": "Back",
+    "privacyLink": "Privacy & Data Handling"
+  },
+  "hero": {
+    "eyebrow": "Terms of Service",
+    "version": "Terms v2026-11 · Effective November 2026",
+    "title": "{{appName}} Terms of Service",
+    "subtitle": "Clear rules for using {{appName}} cloud-hosted workspaces and self-hosted MIT open-source deployments."
+  },
+  "sections": [
+    {
+      "id": "scope",
+      "title": "1. Scope & Open-Source License",
+      "items": [
+        "{{appName}} software source code is licensed under the MIT License. Self-hosted operators run their own infrastructure and govern their own instances.",
+        "These Terms govern your account registration, mailbox synchronization, AI features, and subscription billing when using a hosted {{appName}} service (TOS_VERSION 2026-11)."
+      ]
+    },
+    {
+      "id": "accounts",
+      "title": "2. Account Security & Step-Up Verification",
+      "items": [
+        "You are responsible for safeguarding your password, TOTP 2FA authenticator, one-time recovery codes, and personal MCP API tokens.",
+        "Sensitive operations—including full archive export, recovery code regeneration, MCP token creation, and permanent account deletion—require Step-Up verification (X-Bryfo-Step-Up)."
+      ]
+    },
+    {
+      "id": "acceptable-use",
+      "title": "3. Acceptable Use & Anti-Abuse",
+      "items": [
+        "Do not use {{appName}} or hosted mailboxes to send unsolicited bulk spam, phishing, malware, spoofed sender headers, or unlawful content.",
+        "Do not probe private internal networks or bypass netguard SSRF protections, rate limits, or storage/send quotas. Accounts violating anti-abuse rules may be suspended via 5-way containment."
+      ]
+    },
+    {
+      "id": "ai-byok-mcp",
+      "title": "4. AI Features, BYOK & External MCP Agents",
+      "items": [
+        "AI summaries, drafts, and classifications are assistive outputs and may contain inaccuracies; verify important content before sending.",
+        "When using Bring Your Own Key (BYOK) or external /mcp agents, outbound requests to your chosen provider are governed by that provider's terms while {{appName}} enforces local PII masking and write-approval guardrails."
+      ]
+    },
+    {
+      "id": "billing",
+      "title": "5. Subscriptions, Credits & Proration (Cloud Mode)",
+      "items": [
+        "Hosted plans (Free, Pro, Ultra) and credit packs are billed in integer minor units (USD or CNY) and fulfilled strictly upon verified payment gateway webhooks.",
+        "Monthly bonus credits expire per billing cycle and are consumed before permanent paid top-up credits. Plan upgrades apply currency-matched proration; scheduled downgrades take effect at period end."
+      ]
+    },
+    {
+      "id": "portability",
+      "title": "6. Data Ownership, Portability & Termination",
+      "items": [
+        "You retain full ownership of your emails, attachments, contacts, and notes.",
+        "You may export a portable .zip archive (.mbox + JSON metadata) or permanently erase your account and associated data at any time in Settings → Security."
+      ]
+    }
+  ]
+}
