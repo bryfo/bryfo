@@ -21,7 +21,7 @@ function resolvePiDir(argPath) {
   if (argPath) {
     return { dir: path.resolve(argPath), cleanup: () => {} };
   }
-  const tmpBase = process.env.TMPDIR || path.join(os.homedir(), '.cache', 'agent-tmp');
+  const tmpBase = process.env.TMPDIR || os.tmpdir();
   fs.mkdirSync(tmpBase, { recursive: true });
   const workDir = fs.mkdtempSync(path.join(tmpBase, 'bryfo-pi-sync-'));
   console.log(`Downloading @earendil-works/pi-ai into ${workDir} ...`);

@@ -10,6 +10,9 @@ updates:
       go-dependencies:
         patterns:
           - "*"
+        update-types:
+          - "minor"
+          - "patch"
     labels:
       - "dependencies"
 
@@ -22,6 +25,9 @@ updates:
       web-dependencies:
         patterns:
           - "*"
+        update-types:
+          - "minor"
+          - "patch"
     labels:
       - "dependencies"
 
@@ -40,6 +46,7 @@ updates:
   - package-ecosystem: "docker"
     directories:
       - "/"
+      - "/deploy/postgres"
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 1

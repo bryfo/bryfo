@@ -23,7 +23,7 @@ body:
     id: version
     attributes:
       label: Version or Commit Hash
-      placeholder: e.g., v0.1.0 or main@c701dac
+      placeholder: e.g., v0.1.0 or main@2fc20c7
     validations:
       required: true
 
