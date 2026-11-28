@@ -8,6 +8,7 @@ export const BROADCAST_CHANNEL_NAME = 'bryfo-pwa';
 const PROBE_THROTTLE_MS = 15_000;
 const STALE_RELOAD_WINDOW_MS = 60_000;
 const SW_ACTIVATION_TIMEOUT_MS = 2_000;
+const SW_INSTALL_WAIT_MS = 4_000;
 
 const STALE_ASSET_PATTERNS = [
   'Failed to fetch dynamically imported module',
@@ -283,6 +284,19 @@ async function clearWorkboxPrecacheOnly(): Promise<void> {
   }
 }
 
+async function warmFreshDocumentCache(): Promise<void> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return;
+  try {
+    await fetch(window.location.href, {
+      cache: 'reload',
+      credentials: 'same-origin',
+      headers: { Accept: 'text/html' },
+    });
+  } catch {
+    // Ignore offline or transient network errors before reload
+  }
+}
+
 function activateWaitingWorkerAndReload(
   worker: ServiceWorker,
   reloadFn: () => void,
@@ -360,7 +374,7 @@ export async function reloadPageWithSwHandling(options?: {
           const timeoutId = window.setTimeout(() => {
             installing.removeEventListener('statechange', onStateChange);
             resolve();
-          }, 2_500);
+          }, SW_INSTALL_WAIT_MS);
           const onStateChange = () => {
             if (installing.state === 'installed' || installing.state === 'redundant') {
               installing.removeEventListener('statechange', onStateChange);
@@ -378,12 +392,15 @@ export async function reloadPageWithSwHandling(options?: {
       }
     }
 
-    // Preserve the SW registration (and any Web Push subscription) while dropping stale precache entries.
+    // Preserve the SW registration (and any Web Push subscription) while dropping stale precache entries
+    // and forcing a fresh HTML revalidation into the browser cache before reloading.
     await clearWorkboxPrecacheOnly();
+    await warmFreshDocumentCache();
     reload();
     return;
   }
 
+  await warmFreshDocumentCache();
   reload();
 }
 

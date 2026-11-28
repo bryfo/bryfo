@@ -60,7 +60,7 @@ export function PwaUpdatePrompt({ onReload }: PwaUpdatePromptProps) {
   const offerKey = snap.staleAssets
     ? `stale:${snap.targetBuild ?? '1'}`
     : hasOffer
-      ? `${snap.targetBuild ?? ''}|${snap.swNeedRefresh ? 'sw' : ''}`
+      ? `update:${snap.targetBuild ?? 'sw'}`
       : null;
 
   const offerRef = useRef(hasOffer);
@@ -85,8 +85,36 @@ export function PwaUpdatePrompt({ onReload }: PwaUpdatePromptProps) {
         if (cancelled) return;
         updateSwRef.current = registerSW({
           immediate: true,
+          // Prevent vite-plugin-pwa's internal 'controlling' listener from firing duplicate or
+          // unsolicited window.location.reload() calls across tabs; reloadPageWithSwHandling owns reload.
+          onNeedReload() {},
           onNeedRefresh() {
-            webBuildMonitor.markSwNeedRefresh(true);
+            void (async () => {
+              await webBuildMonitor.probe({ force: true });
+              if (cancelled) return;
+              const current = webBuildMonitor.getSnapshot();
+              if (
+                current.runningBuild !== null &&
+                current.targetBuild !== null &&
+                current.runningBuild === current.targetBuild &&
+                !current.staleAssets
+              ) {
+                // Page DOM & JS are already running the latest server build (e.g. user clicked refresh
+                // before the new SW finished precaching). Silently promote the waiting SW without
+                // prompting or reloading a second time.
+                const reg =
+                  swRegRef.current ??
+                  (await navigator.serviceWorker.getRegistration().catch(() => undefined));
+                if (reg?.waiting) {
+                  reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+                } else {
+                  void updateSwRef.current?.(false);
+                }
+                webBuildMonitor.markSwNeedRefresh(false);
+                return;
+              }
+              webBuildMonitor.markSwNeedRefresh(true);
+            })();
           },
           onOfflineReady() {
             if (!offerRef.current) {

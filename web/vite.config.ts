@@ -50,6 +50,7 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'prompt',
+      includeManifestIcons: false,
       manifest: {
         name: 'Bryfo Mail',
         short_name: 'Bryfo',
@@ -68,6 +69,8 @@ export default defineConfig({
         ],
       },
       workbox: {
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
         importScripts: ['/push-sw.js'],
         globPatterns: ['**/*.{js,css,html,svg,woff2}'],
         globIgnores: [

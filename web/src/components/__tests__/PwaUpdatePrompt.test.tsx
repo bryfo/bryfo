@@ -83,24 +83,28 @@ describe('PwaUpdatePrompt & stale preload recovery', () => {
     const prompt = await screen.findByTestId('pwa-update-prompt');
     expect(prompt.textContent).toContain('发现新版本');
 
-    fireEvent.click(screen.getByRole('button', { name: '稍后' }));
-    await waitFor(() => {
+      fireEvent.click(screen.getByRole('button', { name: '稍后' }));
+      await waitFor(() => {
+        expect(screen.queryByTestId('pwa-update-prompt')).toBeNull();
+      });
+
+      // Late Service Worker precache completion for the SAME build must NOT re-open a dismissed prompt
+      webBuildMonitor.markSwNeedRefresh(true);
       expect(screen.queryByTestId('pwa-update-prompt')).toBeNull();
-    });
 
-    webBuildMonitor.observeHeaders(
-      new Headers({
-        'X-Bryfo-Web-Build': '3333333333333333',
-        'X-Bryfo-Web-Target-Since': '3000',
-      }),
-    );
+      webBuildMonitor.observeHeaders(
+        new Headers({
+          'X-Bryfo-Web-Build': '3333333333333333',
+          'X-Bryfo-Web-Target-Since': '3000',
+        }),
+      );
 
-    await screen.findByTestId('pwa-update-prompt');
-    fireEvent.click(screen.getByRole('button', { name: '立即刷新' }));
-    await waitFor(() => {
-      expect(onReload).toHaveBeenCalledTimes(1);
+      await screen.findByTestId('pwa-update-prompt');
+      fireEvent.click(screen.getByRole('button', { name: '立即刷新' }));
+      await waitFor(() => {
+        expect(onReload).toHaveBeenCalledTimes(1);
+      });
     });
-  });
 
   it('asks for confirmation before reloading when a dirty guard is active', async () => {
     const unregister = registerDirtyGuard(() => true);
@@ -163,6 +167,64 @@ describe('PwaUpdatePrompt & stale preload recovery', () => {
       expect(onReload).not.toHaveBeenCalled();
     } finally {
       uninstall();
+    }
+  });
+
+  it('silently promotes a catch-up waiting Service Worker without re-prompting when runningBuild already matches targetBuild', async () => {
+    const postMessage = vi.fn();
+    const origSW = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
+    const origProd = import.meta.env.PROD;
+    import.meta.env.PROD = true;
+
+    let capturedOptions: {
+      onNeedRefresh?: () => void;
+      onNeedReload?: () => void;
+      onRegisteredSW?: (url: string, reg: ServiceWorkerRegistration) => void;
+    } | null = null;
+
+    const { loadRegisterSW } = await import('@/lib/pwa/swRegister');
+    vi.mocked(loadRegisterSW).mockResolvedValueOnce({
+      registerSW: vi.fn((opts) => {
+        capturedOptions = opts ?? null;
+        return vi.fn(async () => {});
+      }),
+    });
+
+    const fakeReg = {
+      waiting: { postMessage },
+      update: vi.fn(async () => {}),
+    } as unknown as ServiceWorkerRegistration;
+
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        getRegistration: vi.fn(async () => fakeReg),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+    });
+
+    try {
+      const { onReload } = renderPrompt();
+      await waitFor(() => {
+        expect(capturedOptions).not.toBeNull();
+      });
+
+      capturedOptions!.onRegisteredSW?.('/sw.js', fakeReg);
+      capturedOptions!.onNeedRefresh?.();
+
+      await waitFor(() => {
+        expect(postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
+      });
+      expect(screen.queryByTestId('pwa-update-prompt')).toBeNull();
+      expect(onReload).not.toHaveBeenCalled();
+    } finally {
+      import.meta.env.PROD = origProd;
+      if (origSW) {
+        Object.defineProperty(navigator, 'serviceWorker', origSW);
+      } else {
+        Reflect.deleteProperty(navigator, 'serviceWorker');
+      }
     }
   });
 });
