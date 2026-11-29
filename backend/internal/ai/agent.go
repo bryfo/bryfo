@@ -444,6 +444,9 @@ func (s *Service) executeChatLoopWithRoute(
 	if notice := pc.SystemPromptNotice(ctx); notice != "" {
 		sysPrompt += "\n" + notice
 	}
+	if styleBlock := s.writingStylePromptBlock(ctx, userID); styleBlock != "" {
+		sysPrompt += "\n\n" + styleBlock
+	}
 	if contextSummary != "" {
 		maskedCtx := pc.MaskText(ctx, contextSummary)
 		ctxHeader := "\n\n[Active Email Thread Context]\n"

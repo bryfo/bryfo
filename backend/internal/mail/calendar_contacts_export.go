@@ -1391,7 +1391,8 @@ func hasZipMagic(b []byte) bool {
 }
 
 // ImportUserEMLOrMBOX streams and imports a single .eml message, a multi-message .mbox archive,
-// or a .zip archive containing .eml/.mbox files into the account's INBOX.
+// or a .zip archive containing .eml/.mbox files into the account's INBOX (including bounded <= 2 MiB
+// attachment text extraction into attachments.extracted_text and messages.search_text via ingestStreamedMessageWithResult).
 func (s *Service) ImportUserEMLOrMBOX(
 	ctx context.Context,
 	userID, accountID uuid.UUID,

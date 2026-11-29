@@ -29,6 +29,7 @@ func TestTaskConstantsUniquenessAndValues(t *testing.T) {
 		"TaskSendScheduled":      TaskSendScheduled,
 		"TaskSendUndo":           TaskSendUndo,
 		"TaskSnoozeWakeup":       TaskSnoozeWakeup,
+		"TaskFollowupWakeup":     TaskFollowupWakeup,
 		"TaskIMAPWriteback":      TaskIMAPWriteback,
 		"TaskAppendSent":         TaskAppendSent,
 		"TaskFetchBIMI":          TaskFetchBIMI,
@@ -47,6 +48,7 @@ func TestTaskConstantsUniquenessAndValues(t *testing.T) {
 		"TaskSendScheduled":      "mail:send_scheduled",
 		"TaskSendUndo":           "mail:send_undo",
 		"TaskSnoozeWakeup":       "mail:snooze_wakeup",
+		"TaskFollowupWakeup":     "mail:followup_wakeup",
 		"TaskIMAPWriteback":      "mail:imap_writeback",
 		"TaskAppendSent":         "mail:append_sent",
 		"TaskFetchBIMI":          "bimi:fetch",
@@ -147,6 +149,15 @@ func TestPayloadJSONRoundTrip(t *testing.T) {
 		in := SnoozePayload{UserID: uid, ThreadID: tid}
 		raw, _ := json.Marshal(in)
 		var out SnoozePayload
+		if err := json.Unmarshal(raw, &out); err != nil || out != in {
+			t.Fatalf("roundtrip mismatch: out=%+v err=%v", out, err)
+		}
+	})
+
+	t.Run("FollowupPayload", func(t *testing.T) {
+		in := FollowupPayload{UserID: uid, ThreadID: tid}
+		raw, _ := json.Marshal(in)
+		var out FollowupPayload
 		if err := json.Unmarshal(raw, &out); err != nil || out != in {
 			t.Fatalf("roundtrip mismatch: out=%+v err=%v", out, err)
 		}
@@ -283,6 +294,7 @@ func TestWorkerMuxRegistersAllTaskHandlersAndHandlesBounds(t *testing.T) {
 		TaskSendScheduled,
 		TaskSendUndo,
 		TaskSnoozeWakeup,
+		TaskFollowupWakeup,
 		TaskIMAPWriteback,
 		TaskAppendSent,
 		TaskFetchBIMI,
@@ -318,6 +330,7 @@ func TestWorkerMuxRegistersAllTaskHandlersAndHandlesBounds(t *testing.T) {
 		payload  any
 	}{
 		{TaskSyncIncremental, SyncPayload{UserID: uuid.New(), AccountID: uuid.New()}},
+		{TaskFollowupWakeup, FollowupPayload{UserID: uuid.New(), ThreadID: uuid.New()}},
 		{TaskIMAPWriteback, IMAPWritebackPayload{UserID: uuid.New(), Action: "archive"}},
 		{TaskAppendSent, AppendSentPayload{UserID: uuid.New(), AccountID: uuid.New()}},
 		{TaskFetchBIMI, BIMIPayload{Domain: "example.com"}},
@@ -425,6 +438,8 @@ func TestClientBoundaryChecksAndNoSideEffects(t *testing.T) {
 		}},
 		{"EnqueueSnoozeWakeup_past", func() error { return cli.EnqueueSnoozeWakeup(ctx, uid, tid, time.Now().Add(-time.Minute)) }},
 		{"EnqueueSnoozeWakeup_future", func() error { return cli.EnqueueSnoozeWakeup(ctx, uid, tid, time.Now().Add(time.Hour)) }},
+		{"EnqueueFollowupWakeup_past", func() error { return cli.EnqueueFollowupWakeup(ctx, uid, tid, time.Now().Add(-time.Minute)) }},
+		{"EnqueueFollowupWakeup_future", func() error { return cli.EnqueueFollowupWakeup(ctx, uid, tid, time.Now().Add(time.Hour)) }},
 		{"EnqueueBIMI", func() error { return cli.EnqueueBIMI(ctx, "example.com") }},
 		{"EnqueueWebPush", func() error { return cli.EnqueueWebPush(ctx, uid, extras.PushPayload{Title: "Hi"}) }},
 		{"EnqueueClassify", func() error { return cli.EnqueueClassify(ctx, ClassifyPayload{UserID: uid, ThreadID: tid}) }},

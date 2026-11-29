@@ -10,12 +10,51 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"bryfo/internal/netguard"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
+
+// MaxWritingStyleProfileRunes caps stored personal writing style descriptions.
+const MaxWritingStyleProfileRunes = 1000
+
+// SanitizeWritingStyleProfile strips control characters (preserving newlines) and caps to 1,000 runes.
+func SanitizeWritingStyleProfile(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	norm := strings.ReplaceAll(raw, "\r\n", "\n")
+	norm = strings.ReplaceAll(norm, "\r", "\n")
+	var b strings.Builder
+	b.Grow(len(norm))
+	consecutiveNewlines := 0
+	for _, r := range norm {
+		if r == '\t' {
+			r = ' '
+		}
+		if r == '\n' {
+			consecutiveNewlines++
+			if consecutiveNewlines <= 2 {
+				b.WriteRune('\n')
+			}
+			continue
+		}
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
+			continue
+		}
+		consecutiveNewlines = 0
+		b.WriteRune(r)
+	}
+	clean := strings.TrimSpace(b.String())
+	if utf8.RuneCountInString(clean) > MaxWritingStyleProfileRunes {
+		clean = strings.TrimSpace(string([]rune(clean)[:MaxWritingStyleProfileRunes]))
+	}
+	return clean
+}
 
 // NormalizeEndpointOrigin 将 HTTP(S) URL 规范化为统一的 scheme://host:port 源标识（补全默认端口 80/443）。
 func NormalizeEndpointOrigin(rawURL string) (string, error) {
@@ -134,12 +173,16 @@ func (s *Service) GetUserAIConfig(ctx context.Context, userID uuid.UUID, decrypt
 	var keyEnc []byte
 	err := s.db.QueryRow(ctx, `
 		SELECT mode, site_chat_model, byok_base_url, byok_api_key_version, byok_api_key_enc,
-		       byok_chat_model, byok_classify_model, byok_user_agent, updated_at
+		       byok_chat_model, byok_classify_model, byok_user_agent,
+		       writing_style_enabled, writing_style_profile, writing_style_updated_at,
+		       updated_at
 		FROM user_ai_configs
 		WHERE user_id = $1
 	`, userID).Scan(
 		&cfg.Mode, &cfg.SiteChatModel, &cfg.BYOKBaseURL, &keyVer, &keyEnc,
-		&cfg.BYOKChatModel, &cfg.BYOKClassifyModel, &cfg.BYOKUserAgent, &cfg.UpdatedAt,
+		&cfg.BYOKChatModel, &cfg.BYOKClassifyModel, &cfg.BYOKUserAgent,
+		&cfg.WritingStyleEnabled, &cfg.WritingStyleProfile, &cfg.WritingStyleUpdatedAt,
+		&cfg.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return cfg, nil
@@ -204,6 +247,28 @@ func (s *Service) SaveUserAIConfig(ctx context.Context, userID uuid.UUID, upd Us
 		return nil, fmt.Errorf("billing.SaveUserAIConfig: database unavailable")
 	}
 	mode := strings.ToLower(strings.TrimSpace(upd.Mode))
+	if mode == "" &&
+		strings.TrimSpace(upd.SiteChatModel) == "" &&
+		strings.TrimSpace(upd.BYOKBaseURL) == "" &&
+		strings.TrimSpace(upd.BYOKAPIKey) == "" &&
+		strings.TrimSpace(upd.BYOKChatModel) == "" &&
+		strings.TrimSpace(upd.BYOKClassifyModel) == "" &&
+		strings.TrimSpace(upd.BYOKUserAgent) == "" &&
+		(upd.WritingStyleEnabled != nil || upd.WritingStyleProfile != nil) {
+		cur, err := s.GetUserAIConfig(ctx, userID, false)
+		if err != nil {
+			return nil, err
+		}
+		enabled := cur.WritingStyleEnabled
+		if upd.WritingStyleEnabled != nil {
+			enabled = *upd.WritingStyleEnabled
+		}
+		profile := cur.WritingStyleProfile
+		if upd.WritingStyleProfile != nil {
+			profile = *upd.WritingStyleProfile
+		}
+		return s.SaveUserWritingStyle(ctx, userID, enabled, profile)
+	}
 	if mode == "" {
 		mode = "site"
 	}
@@ -272,11 +337,28 @@ func (s *Service) SaveUserAIConfig(ctx context.Context, userID uuid.UUID, upd Us
 		}
 	}
 
+	hasStyleEnabled := upd.WritingStyleEnabled != nil
+	styleEnabled := false
+	if hasStyleEnabled {
+		styleEnabled = *upd.WritingStyleEnabled
+	}
+	hasStyleProfile := upd.WritingStyleProfile != nil
+	styleProfile := ""
+	if hasStyleProfile {
+		styleProfile = SanitizeWritingStyleProfile(*upd.WritingStyleProfile)
+	}
+
 	_, err := s.db.Exec(ctx, `
 		INSERT INTO user_ai_configs (
 			user_id, mode, site_chat_model, byok_base_url, byok_api_key_version, byok_api_key_enc,
-			byok_chat_model, byok_classify_model, byok_user_agent, updated_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
+			byok_chat_model, byok_classify_model, byok_user_agent,
+			writing_style_enabled, writing_style_profile, writing_style_updated_at,
+			updated_at
+		) VALUES (
+			$1,$2,$3,$4,$5,$6,$7,$8,$9,
+			$10,$11,CASE WHEN $12::boolean OR $13::boolean THEN now() ELSE NULL END,
+			now()
+		)
 		ON CONFLICT (user_id) DO UPDATE SET
 			mode = EXCLUDED.mode,
 			site_chat_model = EXCLUDED.site_chat_model,
@@ -286,11 +368,51 @@ func (s *Service) SaveUserAIConfig(ctx context.Context, userID uuid.UUID, upd Us
 			byok_chat_model = EXCLUDED.byok_chat_model,
 			byok_classify_model = EXCLUDED.byok_classify_model,
 			byok_user_agent = EXCLUDED.byok_user_agent,
+			writing_style_enabled = CASE
+				WHEN $12::boolean THEN EXCLUDED.writing_style_enabled
+				ELSE user_ai_configs.writing_style_enabled
+			END,
+			writing_style_profile = CASE
+				WHEN $13::boolean THEN EXCLUDED.writing_style_profile
+				ELSE user_ai_configs.writing_style_profile
+			END,
+			writing_style_updated_at = CASE
+				WHEN ($12::boolean AND EXCLUDED.writing_style_enabled IS DISTINCT FROM user_ai_configs.writing_style_enabled)
+				  OR ($13::boolean AND EXCLUDED.writing_style_profile IS DISTINCT FROM user_ai_configs.writing_style_profile)
+				THEN now()
+				ELSE user_ai_configs.writing_style_updated_at
+			END,
 			updated_at = now()
 	`, userID, mode, siteChatModel, baseURL, keyVer, keyEnc,
-		strings.TrimSpace(upd.BYOKChatModel), strings.TrimSpace(upd.BYOKClassifyModel), strings.TrimSpace(upd.BYOKUserAgent))
+		strings.TrimSpace(upd.BYOKChatModel), strings.TrimSpace(upd.BYOKClassifyModel), strings.TrimSpace(upd.BYOKUserAgent),
+		styleEnabled, styleProfile, hasStyleEnabled, hasStyleProfile)
 	if err != nil {
 		return nil, fmt.Errorf("billing.SaveUserAIConfig: %w", err)
+	}
+	return s.GetUserAIConfig(ctx, userID, false)
+}
+
+// SaveUserWritingStyle upserts the user's personal writing style toggle and sanitized profile.
+func (s *Service) SaveUserWritingStyle(ctx context.Context, userID uuid.UUID, enabled bool, profile string) (*UserAIConfig, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("billing.SaveUserWritingStyle: database unavailable")
+	}
+	if userID == uuid.Nil {
+		return nil, fmt.Errorf("billing.SaveUserWritingStyle: invalid user_id")
+	}
+	cleanProfile := SanitizeWritingStyleProfile(profile)
+	_, err := s.db.Exec(ctx, `
+		INSERT INTO user_ai_configs (
+			user_id, writing_style_enabled, writing_style_profile, writing_style_updated_at, updated_at
+		) VALUES ($1, $2, $3, now(), now())
+		ON CONFLICT (user_id) DO UPDATE SET
+			writing_style_enabled = EXCLUDED.writing_style_enabled,
+			writing_style_profile = EXCLUDED.writing_style_profile,
+			writing_style_updated_at = now(),
+			updated_at = now()
+	`, userID, enabled, cleanProfile)
+	if err != nil {
+		return nil, fmt.Errorf("billing.SaveUserWritingStyle: %w", err)
 	}
 	return s.GetUserAIConfig(ctx, userID, false)
 }

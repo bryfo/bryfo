@@ -7,6 +7,7 @@ export interface User {
   role: 'admin' | 'member';
   is_active: boolean;
   totp_enabled: boolean;
+  screener_enabled?: boolean;
   has_password?: boolean;
   email_verified_at?: string | null;
   created_at: string;
@@ -137,6 +138,9 @@ export interface ThreadSummary {
   primary_role: string;
   ai_category?: string;
   snoozed_until?: string;
+  followup_at?: string | null;
+  followup_triggered?: boolean;
+  screener_status?: 'approved' | 'pending' | 'blocked';
   labels?: Label[];
   last_message_at: string;
 }
@@ -342,6 +346,9 @@ export interface UnreadSummary {
   by_account: Record<string, number>;
   by_role: Record<string, number>;
   total_by_role?: Record<string, number>;
+  awaiting_count?: number;
+  followup_due_count?: number;
+  screener_count?: number;
 }
 
 export interface Draft {
@@ -583,9 +590,85 @@ export interface MCPPendingAction {
   created_at: string;
 }
 
+export interface SendEmailInput {
+  account_id: string;
+  from_alias?: string;
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject: string;
+  body_html: string;
+  body_text: string;
+  in_reply_to?: string;
+  references?: string[];
+  attachment_ids?: string[];
+  draft_id?: string;
+  scheduled_at?: string;
+  followup_at?: string | null;
+  undo_seconds?: number;
+}
+
+export interface SubscriptionItem {
+  sender_email: string;
+  sender_name: string;
+  total_messages: number;
+  unread_messages: number;
+  read_rate_pct: number;
+  latest_sent_at: string;
+  latest_thread_id: string;
+  supports_one_click: boolean;
+  unsubscribe_url: string;
+  already_unsubscribed: boolean;
+}
+
+export interface BulkUnsubscribeFailure {
+  sender_email: string;
+  error: string;
+}
+
+export interface BulkUnsubscribeManualItem {
+  sender_email: string;
+  method: 'mailto' | 'url';
+  target: string;
+}
+
+export interface BulkUnsubscribeResult {
+  unsubscribed_count: number;
+  archived_threads: number;
+  failed: BulkUnsubscribeFailure[];
+  manual_required: BulkUnsubscribeManualItem[];
+}
+
+export interface ScreenerPendingItem {
+  sender_email: string;
+  sender_name: string;
+  thread_count: number;
+  latest_subject: string;
+  latest_snippet: string;
+  latest_at: string;
+  latest_thread_id: string;
+}
+
+export interface ScreenerRuleItem {
+  id: string;
+  sender_match: string;
+  decision: 'allow' | 'block';
+  display_name: string;
+  sample_subj: string;
+  updated_at: string;
+}
+
+export interface ScreenerOverview {
+  enabled: boolean;
+  pending: ScreenerPendingItem[];
+  rules: ScreenerRuleItem[];
+}
+
 export type FolderKey =
   | 'inbox'
+  | 'screener'
   | 'snoozed'
+  | 'awaiting'
   | 'starred'
   | 'sent'
   | 'drafts'

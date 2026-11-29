@@ -685,7 +685,8 @@ func isIDORMonitoredPath(path string) bool {
 		strings.HasPrefix(path, "/api/v1/admin/") ||
 		path == "/api/v1/admin" ||
 		strings.HasPrefix(path, "/api/v1/drafts/") ||
-		strings.HasPrefix(path, "/api/v1/notes/")
+		strings.HasPrefix(path, "/api/v1/notes/") ||
+		strings.HasPrefix(path, "/api/v1/screener/senders/")
 }
 
 func (s *Server) accessLogAndIDORMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {

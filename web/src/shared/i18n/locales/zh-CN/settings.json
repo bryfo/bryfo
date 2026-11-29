@@ -164,6 +164,7 @@
   "rules": {
     "ariaLabel": "分拣规则与反追踪",
     "tabRules": "自动分拣规则 ({{count}})",
+    "tabScreener": "来信审核 ({{count}})",
     "tabTrusted": "反追踪信任发件人 ({{count}})",
     "bannerTitle": "服务端确定性自动分拣",
     "bannerDesc": "新邮件入库时按优先级从小到大自动执行规则，支持归档、标已读、打标签、回收站或跳过 AI 分类。",
@@ -245,7 +246,28 @@
       "actAddLabel": "添加指定标签（不存在时自动创建）",
       "actLabelPlaceholder": "输入标签名或点选下方已有标签",
       "enableOnSave": "保存后立即启用",
-      "saveRule": "保存规则"
+      "saveRule": "保存规则",
+      "aiTitle": "一句话生成规则",
+      "aiPlaceholder": "例：把 billing@vendor.example 发来的发票标为已读并归档",
+      "aiGenerateBtn": "生成",
+      "aiPrivacyHint": "输入的邮箱与关键词受双向隐私脱敏保护。",
+      "aiGeneratedToast": "已自动填充条件与动作，请核对后保存"
+    },
+    "screener": {
+      "title": "陌生来信审核",
+      "desc": "将从未往来过的首次发件人来信暂存待审，准入后再进入收件箱。",
+      "enableSwitch": "对收件箱启用陌生来信审核",
+      "enabledToast": "已开启陌生来信审核",
+      "disabledToast": "已关闭陌生来信审核",
+      "filterAll": "全部 ({{count}})",
+      "filterAllow": "已准入 ({{count}})",
+      "filterBlock": "已屏蔽 ({{count}})",
+      "decisionAllow": "已准入",
+      "decisionBlock": "已屏蔽",
+      "empty": "暂无已保存的准入或屏蔽记录。",
+      "removeAria": "移除审核规则 {{match}}",
+      "removedToast": "已移除审核记录",
+      "removeFailed": "移除审核记录失败"
     },
     "validation": {
       "nameRequired": "请填写规则名称",
@@ -378,7 +400,18 @@
     "probeFillTargetLabel": "点击模型填入：",
     "clearKeyButton": "清除已存 BYOK 密钥",
     "keyCleared": "已清除已保存的 BYOK 密钥并切回站点托管 AI",
-    "saved": "个人 AI 配置已保存"
+    "saved": "个人 AI 配置已保存",
+    "writingStyle": {
+      "title": "个人写作风格",
+      "desc": "让 AI 起草和润色邮件时贴合你的语气与段落习惯。",
+      "enableLabel": "在 AI 起草中启用个人风格",
+      "learnButton": "从已发邮件学习",
+      "learnedToast": "已从 {{count}} 封已发邮件提炼写作风格",
+      "privacyNote": "分析前已在本地剥离姓名、邮箱、电话与凭据，仅提炼句式与语气特征。",
+      "profileLabel": "风格描述（可手动微调）",
+      "profilePlaceholder": "例：语气平实简练，直奔主题，待办事项习惯分点列出，结尾简短礼貌。",
+      "updatedAt": "更新于 {{time}}"
+    }
   },
   "personalPrivacy": {
     "title": "个人出站隐私过滤",

@@ -7,6 +7,7 @@ import {
   ArrowsRotateRight,
   Bars,
   Clock,
+  ClockArrowRotateLeft,
   Envelope,
   EnvelopeOpen,
   FolderArrowRight,
@@ -60,6 +61,7 @@ import {
 import { ActionBar } from './ActionBar';
 import { ErrorBoundary } from './ErrorBoundary';
 import { OnboardingCard } from './OnboardingCard';
+import { ScreenerBannerAndView, ScreenerInboxBanner } from './ScreenerBannerAndView';
 import { SenderAvatar } from './SenderAvatar';
 
 const AddAccountModal = lazy(() =>
@@ -84,6 +86,8 @@ const QUICK_FILTERS = [
 
 const FOLDER_BACKFILL_ROLE: Record<FolderKey, { role: string; labelKey: string }> = {
   inbox: { role: 'inbox', labelKey: 'mail:threadList.backfillFolders.inbox' },
+  screener: { role: 'inbox', labelKey: 'mail:threadList.backfillFolders.screener' },
+  awaiting: { role: 'sent', labelKey: 'mail:threadList.backfillFolders.awaiting' },
   sent: { role: 'sent', labelKey: 'mail:threadList.backfillFolders.sent' },
   archive: { role: 'archive', labelKey: 'mail:threadList.backfillFolders.archive' },
   spam: { role: 'spam', labelKey: 'mail:threadList.backfillFolders.spam' },
@@ -161,6 +165,9 @@ interface ThreadListProps {
   onCompose: () => void;
   onAddAccount?: () => void;
   onOpenSettings?: () => void;
+  screenerCount?: number;
+  onOpenScreener?: () => void;
+  onOpenRulesSettings?: () => void;
 }
 
 function toggleQueryToken(current: string, token: string, isPrefix: boolean): string {
@@ -241,6 +248,9 @@ export function ThreadList({
   onCompose,
   onAddAccount,
   onOpenSettings,
+  screenerCount = 0,
+  onOpenScreener,
+  onOpenRulesSettings,
 }: ThreadListProps) {
   const { t, i18n } = useTranslation(['mail', 'common']);
   const reduced = useReducedMotion();
@@ -767,6 +777,11 @@ export function ThreadList({
         </div>
       )}
 
+      {/* 收件箱顶部陌生发件人待审提示条 */}
+      {!semanticMode && !folderId && activeFolder === 'inbox' && screenerCount > 0 && onOpenScreener && (
+        <ScreenerInboxBanner count={screenerCount} onReview={onOpenScreener} />
+      )}
+
       {/* SSE 断线重连状态指示 */}
       {sseStatus === 'reconnecting' && (
         <div className="mx-1 mb-2 flex items-center gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3 py-1.5 text-xs text-warning">
@@ -910,6 +925,12 @@ export function ThreadList({
               </Button>
             </div>
           )
+        ) : !folderId && activeFolder === 'screener' ? (
+          <ScreenerBannerAndView
+            onSelectThreadById={onSelectThreadById}
+            onOpenRulesSettings={onOpenRulesSettings}
+            onChanged={onRefresh}
+          />
         ) : activeThreads.length > 0 ? (
           <ul className="flex flex-col gap-1 pb-16">
             {useVirtual && virtualWindow.topSpacer > 0 && (
@@ -1266,6 +1287,8 @@ export function ThreadList({
 
                       {((showAccountBadge && Boolean(item.account_email)) ||
                         Boolean(item.snoozed_until) ||
+                        Boolean(item.followup_triggered) ||
+                        Boolean(item.followup_at) ||
                         Boolean(item.ai_category && item.ai_category !== 'primary') ||
                         Boolean(item.labels && item.labels.length > 0)) && (
                         <div className="mt-1 flex flex-wrap items-center gap-1 pr-6">
@@ -1297,6 +1320,19 @@ export function ThreadList({
                               {t('mail:threadList.snoozedChip')}
                             </Chip>
                           )}
+                          {item.followup_triggered ? (
+                            <Chip size="sm" color="warning" variant="soft" className="h-5 text-[10px]">
+                              <ClockArrowRotateLeft className="size-2.5" />
+                              {t('mail:threadList.followupOverdueChip')}
+                            </Chip>
+                          ) : item.followup_at ? (
+                            <Chip size="sm" variant="soft" className="h-5 text-[10px] text-muted">
+                              <Clock className="size-2.5" />
+                              {t('mail:threadList.followupScheduledChip', {
+                                time: formatRelativeTime(item.followup_at, i18n.language),
+                              })}
+                            </Chip>
+                          ) : null}
                           {item.ai_category && item.ai_category !== 'primary' && (
                             <Chip size="sm" variant="soft" className="h-5 text-[10px]">
                               {t(`mail:threadList.categories.${item.ai_category}`, { defaultValue: item.ai_category })}

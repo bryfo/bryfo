@@ -564,9 +564,9 @@ func (s *Service) RegisterOpen(ctx context.Context, rawEmail, displayName, passw
 	err = s.db.QueryRow(ctx, `
 		INSERT INTO users (email, display_name, password_hash, role, is_active, email_verified_at)
 		VALUES ($1, $2, $3, 'member', TRUE, $4)
-		RETURNING id, email, display_name, role, totp_enabled, (COALESCE(password_hash, '') <> ''), is_active, settings_json, tos_version, tos_accepted_at, created_at
+		RETURNING id, email, display_name, role, totp_enabled, (COALESCE(password_hash, '') <> ''), is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
 	`, email, name, hash, verifiedAt).Scan(
-		&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.IsActive, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt,
+		&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt,
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "duplicate key") || strings.Contains(err.Error(), "unique") {

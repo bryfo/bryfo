@@ -7,6 +7,7 @@ import {
   At,
   ChevronDown,
   Clock,
+  ClockArrowRotateLeft,
   Copy,
   FileCode,
   FloppyDisk,
@@ -41,6 +42,7 @@ import { mailUxApi } from '@/lib/api/mailUx';
 import type { Draft, MailAccount, Template, UploadedBlob } from '@/lib/api/types';
 import { plainTextToHtml, sanitizeDraftBodyHtml, sanitizeQuotedMailHtml } from '@/lib/mailPrivacy';
 import { cn, formatBytes } from '@/lib/utils';
+import { commercialApi } from '@/shared/api/commercial';
 import { AddressChipInput, mergeAddressLists } from './AddressChipInput';
 import { RichEditor } from './RichEditor';
 import type { ComposePrefill } from './ThreadView';
@@ -318,6 +320,7 @@ export function ComposeModal({
 
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduledLocal, setScheduledLocal] = useState('');
+  const [followupDays, setFollowupDays] = useState<'off' | '1' | '3' | '7'>('off');
 
   const [aiOpen, setAiOpen] = useState(false);
   const [aiInstruction, setAiInstruction] = useState('');
@@ -492,6 +495,18 @@ export function ComposeModal({
     enabled: isOpen,
   });
 
+  const myAIConfigQuery = useQuery({
+    queryKey: ['my-ai-config'],
+    queryFn: commercialApi.getMyAIConfig,
+    staleTime: 60_000,
+    enabled: isOpen,
+    retry: false,
+  });
+  const personalVoiceActive = Boolean(
+    myAIConfigQuery.data?.config.writing_style_enabled &&
+      myAIConfigQuery.data?.config.writing_style_profile?.trim(),
+  );
+
   const selectedAccount = accounts.find((a) => a.id === accountId);
   const managedMailbox = selectedAccount?.managed_mailbox ?? null;
   const managedSendDisabledReasons = managedMailbox?.send_disabled_reasons ?? [];
@@ -626,6 +641,7 @@ export function ComposeModal({
 
     setAiOpen(false);
     setAiInstruction('');
+    setFollowupDays('off');
     setError(null);
 
     const readyTimer = window.setTimeout(() => {
@@ -1037,6 +1053,15 @@ export function ComposeModal({
           : quotedText
         : bodyText;
 
+      let followupISO: string | undefined;
+      if (followupDays !== 'off') {
+        const daysNum = Number.parseInt(followupDays, 10);
+        if (Number.isFinite(daysNum) && daysNum > 0) {
+          const baseMs = scheduledISO ? new Date(scheduledISO).getTime() : Date.now();
+          followupISO = new Date(baseMs + daysNum * 86_400_000).toISOString();
+        }
+      }
+
       const res = await api.sendEmail({
         account_id: accountId,
         from_alias: fromAlias || undefined,
@@ -1051,6 +1076,7 @@ export function ComposeModal({
         attachment_ids: attachments.map((a) => a.id),
         draft_id: effectiveDraftId,
         scheduled_at: scheduledISO,
+        followup_at: followupISO,
         undo_seconds:
           !scheduleEnabled && typeof selectedAccount?.undo_send_seconds === 'number'
             ? selectedAccount.undo_send_seconds
@@ -1148,6 +1174,16 @@ export function ComposeModal({
                         </ListBox>
                       </Select.Popover>
                     </Select>
+                  )}
+                  {personalVoiceActive && (
+                    <Chip
+                      size="sm"
+                      color="accent"
+                      variant="soft"
+                      className="h-6 text-[11px]"
+                    >
+                      {t('mail:compose.personalVoiceActive')}
+                    </Chip>
                   )}
                   <Button
                     size="sm"
@@ -1669,8 +1705,8 @@ export function ComposeModal({
               </form>
             </Drawer.Body>
 
-            <Drawer.Footer className="justify-between">
-              <div className="flex items-center gap-1">
+            <Drawer.Footer className="flex-wrap justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1687,6 +1723,45 @@ export function ComposeModal({
                   {uploading ? <Spinner size="sm" color="current" /> : <Paperclip className="size-4" />}
                   {t('mail:compose.attachButton')}
                 </Button>
+
+                <Select
+                  aria-label={t('mail:compose.followupLabel')}
+                  variant="secondary"
+                  className="w-32 sm:w-36"
+                  value={followupDays}
+                  onChange={(val) => {
+                    if (val != null && !Array.isArray(val)) {
+                      setFollowupDays(String(val) as 'off' | '1' | '3' | '7');
+                    }
+                  }}
+                >
+                  <Select.Trigger className="h-8 text-xs">
+                    <ClockArrowRotateLeft
+                      className={cn(
+                        'size-3.5 shrink-0',
+                        followupDays !== 'off' ? 'text-accent' : 'text-muted',
+                      )}
+                    />
+                    <Select.Value />
+                    <Select.Indicator />
+                  </Select.Trigger>
+                  <Select.Popover className="z-[100010]">
+                    <ListBox>
+                      <ListBox.Item id="off" textValue={t('mail:compose.followupOff')}>
+                        <Label>{t('mail:compose.followupOff')}</Label>
+                      </ListBox.Item>
+                      <ListBox.Item id="1" textValue={t('mail:compose.followup1d')}>
+                        <Label>{t('mail:compose.followup1d')}</Label>
+                      </ListBox.Item>
+                      <ListBox.Item id="3" textValue={t('mail:compose.followup3d')}>
+                        <Label>{t('mail:compose.followup3d')}</Label>
+                      </ListBox.Item>
+                      <ListBox.Item id="7" textValue={t('mail:compose.followup7d')}>
+                        <Label>{t('mail:compose.followup7d')}</Label>
+                      </ListBox.Item>
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
               </div>
 
               <div className="flex items-center gap-2">

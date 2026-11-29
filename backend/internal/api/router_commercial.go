@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"bryfo/internal/ai"
 	"bryfo/internal/auth"
 	"bryfo/internal/billing"
 	"bryfo/internal/settings"
@@ -169,10 +170,12 @@ func (s *Server) registerPublicPaymentRoutes(r chi.Router) {
 func (s *Server) registerCommercialUserRoutes(r chi.Router) {
 	r.Post("/auth/step-up", s.handleStepUpVerify)
 
-	// 用户个人 AI 配置（站点模型选择 & BYOK 0 扣点 + 强公网 SSRF 防护）
+	// 用户个人 AI 配置（站点模型选择 & BYOK 0 扣点 + 强公网 SSRF 防护 + 个人写作风格 & 自然语言规则生成）
 	r.Get("/ai/my-config", s.handleGetMyAIConfig)
 	r.Put("/ai/my-config", s.handleSaveMyAIConfig)
 	r.Post("/ai/my-config/probe", s.handleProbeMyBYOKModels)
+	r.Post("/ai/my-style/learn", s.handleLearnMyWritingStyle)
+	r.Post("/ai/rules/generate", s.handleGenerateMailRule)
 
 	// 个人商业中心（self_hosted 下 /billing/summary 仍可读用于展示状态，下单/兑换受计费模式门禁控制）
 	r.Get("/billing/summary", s.handleBillingSummary)
@@ -312,8 +315,91 @@ func (s *Server) handleSaveMyAIConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.recordAudit(r, "ai.my_config.update", "user_ai_config", sess.UserID.String(), "success", map[string]any{"mode": cfg.Mode})
+	s.recordAudit(r, "ai.my_config.update", "user_ai_config", sess.UserID.String(), "success", map[string]any{
+		"mode":                  cfg.Mode,
+		"writing_style_enabled": cfg.WritingStyleEnabled,
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"config": cfg})
+}
+
+func (s *Server) handleLearnMyWritingStyle(w http.ResponseWriter, r *http.Request) {
+	if !enforceRateLimit(w, r, s.effectiveRedis(), "ai_style_learn", 10, 10*time.Minute) {
+		return
+	}
+	if s.aiSvc == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "AI service unavailable", nil)
+		return
+	}
+	sess := auth.SessionFromContext(r.Context())
+	res, err := s.aiSvc.LearnWritingStyle(r.Context(), sess.UserID)
+	if err != nil {
+		if errors.Is(err, ai.ErrInsufficientSentSamples) {
+			writeAPIError(w, http.StatusBadRequest, "INSUFFICIENT_SENT_SAMPLES", err.Error(), nil)
+			return
+		}
+		if writeAIDomainError(w, err) {
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.recordAudit(r, "ai.writing_style.learn", "user_ai_config", sess.UserID.String(), "success", map[string]any{
+		"sample_count": res.SampleCount,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"writing_style_profile": res.Profile,
+		"sample_count":          res.SampleCount,
+		"writing_style_enabled": true,
+	})
+}
+
+func (s *Server) handleGenerateMailRule(w http.ResponseWriter, r *http.Request) {
+	if !enforceRateLimit(w, r, s.effectiveRedis(), "ai_rule_gen", 30, time.Minute) {
+		return
+	}
+	if s.aiSvc == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "AI service unavailable", nil)
+		return
+	}
+	sess := auth.SessionFromContext(r.Context())
+	var req struct {
+		Prompt string `json:"prompt"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid json", nil)
+		return
+	}
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		writeAPIError(w, http.StatusBadRequest, "VALIDATION_ERROR", "prompt is required", nil)
+		return
+	}
+
+	var existingLabels []string
+	if s.mailSvc != nil {
+		if labels, lErr := s.mailSvc.ListLabels(r.Context(), sess.UserID); lErr == nil {
+			existingLabels = make([]string, 0, len(labels))
+			for _, l := range labels {
+				if name := strings.TrimSpace(l.Name); name != "" {
+					existingLabels = append(existingLabels, name)
+				}
+			}
+		}
+	}
+
+	rule, err := s.aiSvc.GenerateMailRuleFromPrompt(r.Context(), sess.UserID, prompt, existingLabels)
+	if err != nil {
+		if errors.Is(err, ai.ErrInvalidGeneratedRule) {
+			writeAPIError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error(), nil)
+			return
+		}
+		if writeAIDomainError(w, err) {
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rule": rule})
 }
 
 func (s *Server) handleProbeMyBYOKModels(w http.ResponseWriter, r *http.Request) {

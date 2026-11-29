@@ -84,17 +84,18 @@ var (
 const OIDCStateCookieName = "bryfo_oidc_state"
 
 type User struct {
-	ID            uuid.UUID       `json:"id"`
-	Email         string          `json:"email"`
-	DisplayName   string          `json:"display_name"`
-	Role          string          `json:"role"`
-	TOTPEnabled   bool            `json:"totp_enabled"`
-	HasPassword   bool            `json:"has_password"`
-	IsActive      bool            `json:"is_active"`
-	Settings      json.RawMessage `json:"settings"`
-	ToSVersion    *string         `json:"tos_version,omitempty"`
-	ToSAcceptedAt *time.Time      `json:"tos_accepted_at,omitempty"`
-	CreatedAt     time.Time       `json:"created_at"`
+	ID              uuid.UUID       `json:"id"`
+	Email           string          `json:"email"`
+	DisplayName     string          `json:"display_name"`
+	Role            string          `json:"role"`
+	TOTPEnabled     bool            `json:"totp_enabled"`
+	HasPassword     bool            `json:"has_password"`
+	IsActive        bool            `json:"is_active"`
+	ScreenerEnabled bool            `json:"screener_enabled"`
+	Settings        json.RawMessage `json:"settings"`
+	ToSVersion      *string         `json:"tos_version,omitempty"`
+	ToSAcceptedAt   *time.Time      `json:"tos_accepted_at,omitempty"`
+	CreatedAt       time.Time       `json:"created_at"`
 }
 
 type AdminUserFilter struct {
@@ -456,10 +457,10 @@ func (s *Service) Login(ctx context.Context, email, password, totpCode, clientIP
 	var passHash *string
 	var totpEnc []byte
 	err := s.db.QueryRow(ctx, `
-		SELECT id, email, display_name, role, totp_enabled, totp_secret_enc, is_active, settings_json, tos_version, tos_accepted_at, password_hash, created_at
+		SELECT id, email, display_name, role, totp_enabled, totp_secret_enc, is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, password_hash, created_at
 		FROM users
 		WHERE email = $1
-	`, email).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &totpEnc, &u.IsActive, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &passHash, &u.CreatedAt)
+	`, email).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &totpEnc, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &passHash, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		s.bumpLoginFail(ctx, clientIP, email)
 		return nil, nil, ErrInvalidCredentials
@@ -576,8 +577,8 @@ func (s *Service) RegisterWithInvite(ctx context.Context, email, displayName, pa
 	err = tx.QueryRow(ctx, `
 		INSERT INTO users (email, display_name, password_hash, role)
 		VALUES ($1, $2, $3, 'member')
-		RETURNING id, email, display_name, role, (COALESCE(password_hash, '') <> ''), is_active, settings_json, tos_version, tos_accepted_at, created_at
-	`, email, displayName, passHash).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.HasPassword, &u.IsActive, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt)
+		RETURNING id, email, display_name, role, (COALESCE(password_hash, '') <> ''), is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
+	`, email, displayName, passHash).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.HasPassword, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt)
 	if err != nil {
 		return nil, nil, fmt.Errorf("auth.RegisterWithInvite: insert user %q: %w", email, err)
 	}
@@ -599,10 +600,10 @@ func (s *Service) RegisterWithInvite(ctx context.Context, email, displayName, pa
 func (s *Service) GetUserByID(ctx context.Context, userID uuid.UUID) (*User, error) {
 	var u User
 	err := s.db.QueryRow(ctx, `
-		SELECT id, email, display_name, role, totp_enabled, (COALESCE(password_hash, '') <> ''), is_active, settings_json, tos_version, tos_accepted_at, created_at
+		SELECT id, email, display_name, role, totp_enabled, (COALESCE(password_hash, '') <> ''), is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
 		FROM users
 		WHERE id = $1
-	`, userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.IsActive, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt)
+	`, userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -886,8 +887,8 @@ func (s *Service) AdminSetUserStatus(ctx context.Context, adminID, targetUserID 
 		UPDATE users
 		SET is_active = $1, updated_at = now()
 		WHERE id = $2
-		RETURNING id, email, display_name, role, totp_enabled, (COALESCE(password_hash, '') <> ''), is_active, settings_json, tos_version, tos_accepted_at, created_at
-	`, isActive, targetUserID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.IsActive, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt)
+		RETURNING id, email, display_name, role, totp_enabled, (COALESCE(password_hash, '') <> ''), is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
+	`, isActive, targetUserID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -940,8 +941,8 @@ func (s *Service) AdminSetUserRole(ctx context.Context, adminID, targetUserID uu
 		UPDATE users
 		SET role = $1, updated_at = now()
 		WHERE id = $2
-		RETURNING id, email, display_name, role, totp_enabled, (COALESCE(password_hash, '') <> ''), is_active, settings_json, tos_version, tos_accepted_at, created_at
-	`, role, targetUserID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.IsActive, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt)
+		RETURNING id, email, display_name, role, totp_enabled, (COALESCE(password_hash, '') <> ''), is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
+	`, role, targetUserID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -1062,9 +1063,9 @@ func (s *Service) AdminCreateUser(ctx context.Context, email, displayName, passw
 	err = s.db.QueryRow(ctx, `
 		INSERT INTO users (email, display_name, password_hash, role, is_active, email_verified_at)
 		VALUES ($1, $2, $3, $4, TRUE, $5)
-		RETURNING id, email, display_name, role, totp_enabled, (COALESCE(password_hash, '') <> ''), is_active, settings_json, tos_version, tos_accepted_at, created_at
+		RETURNING id, email, display_name, role, totp_enabled, (COALESCE(password_hash, '') <> ''), is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
 	`, email, displayName, passHash, role, verifiedAt).Scan(
-		&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.IsActive, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt,
+		&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt,
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "duplicate key") || strings.Contains(err.Error(), "unique") {
@@ -1171,7 +1172,7 @@ func (s *Service) RevokeInvite(ctx context.Context, inviteID uuid.UUID) error {
 
 func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT id, email, display_name, role, totp_enabled, (COALESCE(password_hash, '') <> ''), is_active, settings_json, tos_version, tos_accepted_at, created_at
+		SELECT id, email, display_name, role, totp_enabled, (COALESCE(password_hash, '') <> ''), is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
 		FROM users
 		ORDER BY created_at ASC
 	`)
@@ -1183,7 +1184,7 @@ func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
 	out := make([]User, 0)
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.IsActive, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt); err != nil {
 			return nil, fmt.Errorf("auth.ListUsers: scan: %w", err)
 		}
 		out = append(out, u)

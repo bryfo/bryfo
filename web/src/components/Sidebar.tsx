@@ -6,7 +6,9 @@ import {
   ArrowRightFromSquare,
   ArrowsRotateRight,
   Clock,
+  ClockArrowRotateLeft,
   CreditCard,
+  EnvelopeOpenXmark,
   FileText,
   Folder,
   FolderOpen,
@@ -18,6 +20,7 @@ import {
   Pencil,
   PencilToLine,
   Plus,
+  ShieldCheck,
   ShieldExclamation,
   ShieldKeyhole,
   Sparkles,
@@ -76,22 +79,12 @@ interface SidebarProps {
   onSyncAccount: (accountId: string) => void;
   onToggleAI: () => void;
   onOpenMCPApprovals: () => void;
+  onOpenSubscriptions?: () => void;
   onOpenSettings: () => void;
   onOpenBilling?: () => void;
   onOpenAdmin?: () => void;
   onLogout: () => void;
 }
-
-const FOLDERS: { key: FolderKey; labelKey: string; icon: typeof Tray }[] = [
-  { key: 'inbox', labelKey: 'mail:folders.inbox', icon: Tray },
-  { key: 'snoozed', labelKey: 'mail:folders.snoozed', icon: Clock },
-  { key: 'starred', labelKey: 'mail:folders.starred', icon: Star },
-  { key: 'sent', labelKey: 'mail:folders.sent', icon: PaperPlane },
-  { key: 'drafts', labelKey: 'mail:folders.drafts', icon: FileText },
-  { key: 'archive', labelKey: 'mail:folders.archive', icon: Archive },
-  { key: 'spam', labelKey: 'mail:folders.spam', icon: SquareExclamation },
-  { key: 'trash', labelKey: 'mail:folders.trash', icon: TrashBin },
-];
 
 // 展开态每项高度 36px + 间距 2px = 38px；迷你栏每项 36px + 间距 4px = 40px
 const ITEM_STRIDE_EXPANDED = 38;
@@ -122,6 +115,7 @@ function SidebarInner({
   onSyncAccount,
   onToggleAI,
   onOpenMCPApprovals,
+  onOpenSubscriptions,
   onOpenSettings,
   onOpenBilling,
   onOpenAdmin,
@@ -242,10 +236,29 @@ function SidebarInner({
           return idx >= 0 ? idx + 1 : -1;
         })();
 
+  const showScreenerFolder = Boolean(user.screener_enabled || (unread?.screener_count ?? 0) > 0);
+  const visibleFolders = useMemo(
+    () => [
+      { key: 'inbox' as FolderKey, labelKey: 'mail:folders.inbox', icon: Tray },
+      ...(showScreenerFolder
+        ? [{ key: 'screener' as FolderKey, labelKey: 'mail:folders.screener', icon: ShieldCheck }]
+        : []),
+      { key: 'snoozed' as FolderKey, labelKey: 'mail:folders.snoozed', icon: Clock },
+      { key: 'awaiting' as FolderKey, labelKey: 'mail:folders.awaiting', icon: ClockArrowRotateLeft },
+      { key: 'starred' as FolderKey, labelKey: 'mail:folders.starred', icon: Star },
+      { key: 'sent' as FolderKey, labelKey: 'mail:folders.sent', icon: PaperPlane },
+      { key: 'drafts' as FolderKey, labelKey: 'mail:folders.drafts', icon: FileText },
+      { key: 'archive' as FolderKey, labelKey: 'mail:folders.archive', icon: Archive },
+      { key: 'spam' as FolderKey, labelKey: 'mail:folders.spam', icon: SquareExclamation },
+      { key: 'trash' as FolderKey, labelKey: 'mail:folders.trash', icon: TrashBin },
+    ],
+    [showScreenerFolder],
+  );
+
   const hasCustomFolderSelected = Boolean(activeFolderId);
   const activeFolderIndex =
     !activeLabelId && !hasCustomFolderSelected
-      ? FOLDERS.findIndex((f) => f.key === activeFolder)
+      ? visibleFolders.findIndex((f) => f.key === activeFolder)
       : -1;
 
   const activeCustomFolderIndex = hasCustomFolderSelected
@@ -417,12 +430,17 @@ function SidebarInner({
               />
             )}
 
-            {FOLDERS.map(({ key, labelKey, icon: Icon }) => {
+            {visibleFolders.map(({ key, labelKey, icon: Icon }) => {
               const isSelected = !activeLabelId && !hasCustomFolderSelected && activeFolder === key;
               const badge =
-                key === 'inbox' || key === 'spam'
-                  ? unread?.by_role?.[key]
-                  : unread?.total_by_role?.[key];
+                key === 'awaiting'
+                  ? unread?.awaiting_count
+                  : key === 'screener'
+                    ? unread?.screener_count
+                    : key === 'inbox' || key === 'spam'
+                      ? unread?.by_role?.[key]
+                      : unread?.total_by_role?.[key];
+              const isDueWarning = key === 'awaiting' && (unread?.followup_due_count ?? 0) > 0;
               return (
                 <Tooltip key={key} delay={250}>
                   <Tooltip.Trigger>
@@ -438,9 +456,14 @@ function SidebarInner({
                         isSelected ? 'text-foreground' : 'text-muted hover:bg-default/60 hover:text-foreground',
                       )}
                     >
-                      <Icon className="size-4" />
+                      <Icon className={cn('size-4', isDueWarning && 'text-warning')} />
                       {badge && badge > 0 ? (
-                        <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-accent" />
+                        <span
+                          className={cn(
+                            'absolute top-1.5 right-1.5 size-1.5 rounded-full',
+                            isDueWarning ? 'bg-warning' : 'bg-accent',
+                          )}
+                        />
                       ) : null}
                     </button>
                   </Tooltip.Trigger>
@@ -499,6 +522,26 @@ function SidebarInner({
         </ScrollShadow>
 
         <div className="mt-2 flex flex-col items-center gap-1 border-t border-border/70 pt-2">
+          {onOpenSubscriptions && (
+            <Tooltip delay={250}>
+              <Tooltip.Trigger>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t('mail:sidebar.subscriptions')}
+                  className="text-muted hover:text-foreground"
+                  onPress={onOpenSubscriptions}
+                >
+                  <EnvelopeOpenXmark className="size-4" />
+                </Button>
+              </Tooltip.Trigger>
+              <Tooltip.Content placement="right">
+                <p className="text-xs">{t('mail:sidebar.subscriptions')}</p>
+              </Tooltip.Content>
+            </Tooltip>
+          )}
+
           {onOpenBilling && (
             <Tooltip delay={250}>
               <Tooltip.Trigger>
@@ -824,12 +867,22 @@ function SidebarInner({
                 />
               )}
 
-              {FOLDERS.map(({ key, labelKey, icon: Icon }) => {
+              {visibleFolders.map(({ key, labelKey, icon: Icon }) => {
                 const isSelected = !activeLabelId && !hasCustomFolderSelected && activeFolder === key;
                 const badge =
-                  key === 'inbox' || key === 'spam'
-                    ? unread?.by_role?.[key]
-                    : unread?.total_by_role?.[key];
+                  key === 'awaiting'
+                    ? unread?.awaiting_count
+                    : key === 'screener'
+                      ? unread?.screener_count
+                      : key === 'inbox' || key === 'spam'
+                        ? unread?.by_role?.[key]
+                        : unread?.total_by_role?.[key];
+                const isDueWarning = key === 'awaiting' && (unread?.followup_due_count ?? 0) > 0;
+                const chipColor = isDueWarning
+                  ? 'warning'
+                  : key === 'screener' || (key === 'inbox' && isSelected)
+                    ? 'accent'
+                    : 'default';
                 return (
                   <button
                     key={key}
@@ -847,14 +900,14 @@ function SidebarInner({
                     )}
                   >
                     <span className="flex items-center gap-2.5">
-                      <Icon className="size-4 shrink-0" />
+                      <Icon className={cn('size-4 shrink-0', isDueWarning && 'text-warning')} />
                       <span>{t(labelKey)}</span>
                     </span>
                     {badge && badge > 0 ? (
                       <Chip
                         size="sm"
                         variant="soft"
-                        color={key === 'inbox' && isSelected ? 'accent' : 'default'}
+                        color={chipColor}
                         className="h-5 px-1.5 text-[11px] tabular-nums"
                       >
                         <AnimatedNumber value={badge} />
@@ -1035,6 +1088,20 @@ function SidebarInner({
           <ThemeSwitcher compact idPrefix={`${idPrefix}sidebar-theme`} />
           <ThemeSkinPicker compact idPrefix={`${idPrefix}sidebar-skin`} />
         </div>
+        {onOpenSubscriptions && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 w-full justify-start gap-2 px-2 text-xs text-muted hover:text-foreground"
+            onPress={() => {
+              onCloseMobile?.();
+              onOpenSubscriptions();
+            }}
+          >
+            <EnvelopeOpenXmark className="size-3.5 text-accent" />
+            <span className="truncate">{t('mail:sidebar.subscriptions')}</span>
+          </Button>
+        )}
         {(onOpenBilling || (onOpenAdmin && user.role === 'admin')) && (
           <div className="flex items-center gap-1">
             {onOpenBilling && (

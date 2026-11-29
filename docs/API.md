@@ -58,7 +58,9 @@ Errors return JSON using a uniform envelope:
 | `POST /api/v1/attachments` | `30 req / 1 min` |
 | `POST /api/v1/billing/redeem` | `5 req / 10 min` |
 | `POST /api/v1/billing/orders`, `/billing/stripe/checkout` | `10 req / 10 min` |
-| Expensive AI endpoints (`/ai/classify`, `/ai/summarize/*`, `/ai/compose`, `/ai/conversations/{id}/messages`) | `30 req / 1 min` |
+| `POST /api/v1/subscriptions/bulk-unsubscribe` | `10 req / 10 min` |
+| `POST /api/v1/ai/my-style/learn` | `10 req / 10 min` |
+| Expensive AI endpoints (`/ai/classify`, `/ai/summarize/*`, `/ai/compose`, `/ai/rules/generate`, `/ai/conversations/{id}/messages`) | `30 req / 1 min` |
 | `ANY /mcp` & `/mcp/*` | `120 req / 1 min` per MCP token (`rl:mcp:<tokenID>`) |
 
 ---
@@ -171,12 +173,13 @@ Errors return JSON using a uniform envelope:
 
 | Method | Path | Description |
 | :--- | :--- | :--- |
-| `GET` | `/threads` | Lists paginated threads with folder, account, label, search, and unread/starred filters. |
+| `GET` | `/threads` | Lists paginated threads with folder (`inbox`, `awaiting`, `screener`, `snoozed`, `starred`, `sent`, `drafts`, `archive`, `spam`, `trash`, `all`), account, label, search, and unread/starred filters. |
 | `GET` | `/threads/{id}` | Returns full thread with messages, attachment metadata, labels, and notes. |
 | `DELETE` | `/threads/{id}` | Permanently deletes a thread. |
 | `PATCH` | `/threads/batch` | Batch read/unread, star/unstar, archive, trash, or folder update across thread IDs. |
 | `POST` | `/threads/move-folder` | Moves threads to a target custom or system folder. |
 | `POST` | `/threads/{id}/snooze` | Snoozes a thread until a scheduled timestamp. |
+| `POST` | `/threads/{id}/followup` | Sets or clears (`followup_at: null`) a no-reply follow-up reminder on a thread. |
 | `POST` | `/threads/{id}/unsubscribe` | Executes RFC 8058 / `List-Unsubscribe` action safely through `netguard`. |
 | `POST` | `/threads/{id}/labels/{label_id}` | Attaches a label to a thread. |
 | `DELETE` | `/threads/{id}/labels/{label_id}` | Removes a label from a thread. |
@@ -194,7 +197,7 @@ Errors return JSON using a uniform envelope:
 | `PATCH` | `/drafts/{id}` | Updates a draft. |
 | `DELETE` | `/drafts/{id}` | Deletes a draft. |
 | `GET` | `/messages/scheduled` | Lists pending scheduled outgoing messages. |
-| `POST` | `/messages/send` | Sends email immediately, with `undo_seconds` (`<= 60s`), or at `scheduled_at` (rate limit `20/m`). |
+| `POST` | `/messages/send` | Sends email immediately, with `undo_seconds` (`<= 60s`), or at `scheduled_at` (optional `followup_at` schedules no-reply follow-up; rate limit `20/m`). |
 | `POST` | `/messages/{id}/cancel-schedule` | Cancels a future scheduled message before delivery. |
 | `POST` | `/send/cancel/{token}` | Aborts an in-flight undoable send (`undo_send:<token>`) before window expiration. |
 | `GET` | `/messages/{id}/raw` | Downloads raw RFC 5322 `.eml` source. |
@@ -227,6 +230,12 @@ Errors return JSON using a uniform envelope:
 | `GET` | `/aliases` | Lists generated privacy aliases. |
 | `POST` | `/aliases` | Generates a new alias via the configured provider. |
 | `PATCH` | `/aliases/{id}` | Enables/disables or updates an alias note. |
+| `GET` | `/subscriptions` | Aggregates newsletter/mailing-list senders (`list_unsubscribe_url != ''`) with message counts, read rates, one-click capability, and unsubscribed status. |
+| `POST` | `/subscriptions/bulk-unsubscribe` | Executes bounded (`<= 20` senders, `3` concurrent, `5s` timeout) RFC 8058 One-Click unsubscribes via `netguard` (`10/10m`) and optionally archives existing Inbox threads. |
+| `GET` | `/screener` | Returns `screener_enabled` state, pending first-time stranger senders, and saved `allow`/`block` sender/domain rules. |
+| `PUT` | `/screener/settings` | Enables or disables the first-time sender `Screener` gatekeeper (`users.screener_enabled`). |
+| `POST` | `/screener/decide` | Records `allow` or `block` for an exact email or `@domain` (`screener_senders`) and transitions matching pending threads. |
+| `DELETE` | `/screener/senders/{id}` | Deletes a saved Screener allow/block rule. |
 
 ---
 
@@ -248,11 +257,13 @@ Errors return JSON using a uniform envelope:
 | Method | Path | Step-Up | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/ai/status` | No | Returns active AI track (`site` vs `byok`), model availability, `ai_disabled` flag, and classification stats (accessible even when `ai_disabled=true`). |
-| `GET` | `/ai/my-config` | No | Reads user's BYOK configuration (accessible even when `ai_disabled=true`). |
-| `PUT` | `/ai/my-config` | No | Saves encrypted BYOK provider base URL, model, and API key (`user_ai_configs`; accessible even when `ai_disabled=true`). |
+| `GET` | `/ai/my-config` | No | Reads user's BYOK & personal writing style configuration (accessible even when `ai_disabled=true`). |
+| `PUT` | `/ai/my-config` | No | Saves encrypted BYOK provider base URL, model, API key, and writing style toggle/profile (`user_ai_configs`; accessible even when `ai_disabled=true`). |
 | `POST` | `/ai/my-config/probe` | No | Probes user's BYOK endpoint via `strictPublicOnlyDialer` (`ForcePublicOnly: true`). |
+| `POST` | `/ai/my-style/learn` | No | Samples recent `Sent` prose (quote/signature stripped + mandatory PII redaction) to learn and save a personal writing style profile (`10/10m`; `400 INSUFFICIENT_SENT_SAMPLES` if `< 3` samples). |
+| `POST` | `/ai/rules/generate` | No | Compiles a plain-English prompt (with bidirectional PII mask/unmask and user label context) into a validated `MailRuleInput` preview (`30/m`). |
 | `POST` | `/ai/classify` | No | Triggers AI classification on user's unclassified threads (`30/m`). |
-| `GET` | `/ai/search` | No | Hybrid search combining `pg_trgm` lexical matching + `pgvector` HNSW cosine similarity merged via RRF (`k=60`, `1.2` semantic weight). |
+| `GET` | `/ai/search` | No | Hybrid search combining `pg_trgm` lexical matching + `pgvector` HNSW cosine similarity merged via RRF (`k=60`, `1.2` semantic weight) across message bodies and bounded (`<= 2 MiB`) local attachments. |
 | `GET` | `/ai/conversations` | No | Lists AI assistant conversations. |
 | `POST` | `/ai/conversations` | No | Creates a new AI conversation. |
 | `GET` | `/ai/conversations/{id}` | No | Retrieves conversation message history. |

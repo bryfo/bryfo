@@ -4,12 +4,16 @@ import { useTranslation } from 'react-i18next';
 import {
   ArrowDown,
   ArrowUp,
+  Ban,
+  Check,
   Eye,
   FloppyDisk,
   Funnel,
+  MagicWand,
   Pencil,
   Plus,
   ShieldCheck,
+  Sparkles,
   TrashBin,
   Xmark,
 } from '@gravity-ui/icons';
@@ -47,7 +51,9 @@ import {
   type RuleConditionOperator,
 } from '@/lib/api/adminExtras';
 import type { Label } from '@/lib/api/types';
+import { mailUxApi } from '@/lib/api/mailUx';
 import { cn } from '@/lib/utils';
+import { commercialApi } from '@/shared/api/commercial';
 import { formatLocaleDateTime } from '@/shared/i18n';
 
 interface MailRulesPanelProps {
@@ -74,11 +80,16 @@ function defaultCondition(): RuleCondition {
 export function MailRulesPanel({ labels, onError, onChanged }: MailRulesPanelProps) {
   const { t } = useTranslation(['settings', 'common']);
   const qc = useQueryClient();
-  const [subTab, setSubTab] = useState<'rules' | 'trusted'>('rules');
+  const [subTab, setSubTab] = useState<'rules' | 'screener' | 'trusted'>('rules');
 
   const rulesQuery = useQuery({
     queryKey: ['mail', 'rules'],
     queryFn: listMailRules,
+  });
+
+  const screenerQuery = useQuery({
+    queryKey: ['screener'],
+    queryFn: mailUxApi.getScreener,
   });
 
   const trustedQuery = useQuery({
@@ -91,6 +102,8 @@ export function MailRulesPanel({ labels, onError, onChanged }: MailRulesPanelPro
   const [editingRule, setEditingRule] = useState<MailRule | null>(null);
   const [confirmDeleteRule, setConfirmDeleteRule] = useState<MailRule | null>(null);
   const [deletingRule, setDeletingRule] = useState(false);
+  const [aiRulePrompt, setAiRulePrompt] = useState('');
+  const [generatingRule, setGeneratingRule] = useState(false);
   const [name, setName] = useState('');
   const [priority, setPriority] = useState('100');
   const [enabled, setEnabled] = useState(true);
@@ -109,11 +122,20 @@ export function MailRulesPanel({ labels, onError, onChanged }: MailRulesPanelPro
   const [formErr, setFormErr] = useState<string | null>(null);
   const [reorderingId, setReorderingId] = useState<string | null>(null);
 
-  // Trusted senders state
+  // Trusted senders & Screener state
   const [newSender, setNewSender] = useState('');
   const [addingSender, setAddingSender] = useState(false);
+  const [screenerFilter, setScreenerFilter] = useState<'all' | 'allow' | 'block'>('all');
+  const [togglingScreener, setTogglingScreener] = useState(false);
+  const [deletingScreenerId, setDeletingScreenerId] = useState<string | null>(null);
 
   const rules = rulesQuery.data?.rules ?? [];
+  const screenerEnabled = screenerQuery.data?.enabled ?? false;
+  const screenerRules = screenerQuery.data?.rules ?? [];
+  const filteredScreenerRules =
+    screenerFilter === 'all'
+      ? screenerRules
+      : screenerRules.filter((r) => r.decision === screenerFilter);
   const trustedSenders = trustedQuery.data?.trusted_senders ?? [];
 
   function fieldLabel(field: RuleConditionField): string {
@@ -149,6 +171,7 @@ export function MailRulesPanel({ labels, onError, onChanged }: MailRulesPanelPro
 
   function openCreateModal() {
     setEditingRule(null);
+    setAiRulePrompt('');
     setName('');
     setPriority(String(rules.length > 0 ? Math.max(...rules.map((r) => r.priority)) + 10 : 100));
     setEnabled(true);
@@ -166,6 +189,7 @@ export function MailRulesPanel({ labels, onError, onChanged }: MailRulesPanelPro
 
   function openEditModal(rule: MailRule) {
     setEditingRule(rule);
+    setAiRulePrompt('');
     setName(rule.name);
     setPriority(String(rule.priority));
     setEnabled(rule.enabled);
@@ -361,16 +385,101 @@ export function MailRulesPanel({ labels, onError, onChanged }: MailRulesPanelPro
     }
   }
 
+  async function handleGenerateRuleWithAI() {
+    const prompt = aiRulePrompt.trim();
+    if (!prompt || generatingRule) return;
+    setGeneratingRule(true);
+    setFormErr(null);
+    try {
+      const res = await commercialApi.generateMailRule(prompt);
+      const gen = res.rule;
+      if (gen.name?.trim()) {
+        setName(gen.name.trim());
+      }
+      if (gen.match_mode === 'any' || gen.match_mode === 'all') {
+        setMatchMode(gen.match_mode);
+      }
+      if (Array.isArray(gen.conditions) && gen.conditions.length > 0) {
+        setConditions(
+          gen.conditions.map((c) => ({
+            field: c.field,
+            operator: c.operator,
+            value: c.field === 'has_attachment' ? '' : (c.value ?? ''),
+          })),
+        );
+      }
+      if (Array.isArray(gen.actions)) {
+        setActArchive(gen.actions.some((a) => a.type === 'archive'));
+        setActMarkRead(gen.actions.some((a) => a.type === 'mark_read'));
+        setActMoveTrash(gen.actions.some((a) => a.type === 'move_trash'));
+        setActSkipAI(gen.actions.some((a) => a.type === 'skip_ai'));
+        const lblAct = gen.actions.find((a) => a.type === 'add_label');
+        setActAddLabel(Boolean(lblAct));
+        if (lblAct?.value) {
+          setActLabelValue(resolveLabelName(lblAct.value));
+        }
+      }
+      toast.success(t('settings:rules.modal.aiGeneratedToast'));
+    } catch (err) {
+      setFormErr(err instanceof Error ? err.message : t('settings:rules.toast.saveFailed'));
+    } finally {
+      setGeneratingRule(false);
+    }
+  }
+
+  async function handleToggleScreener(next: boolean) {
+    if (togglingScreener) return;
+    setTogglingScreener(true);
+    onError(null);
+    try {
+      await mailUxApi.updateScreenerSettings(next);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['screener'] }),
+        qc.invalidateQueries({ queryKey: ['auth', 'me'] }),
+        qc.invalidateQueries({ queryKey: ['unread'] }),
+        qc.invalidateQueries({ queryKey: ['threads'] }),
+      ]);
+      toast.success(
+        next ? t('settings:rules.screener.enabledToast') : t('settings:rules.screener.disabledToast'),
+      );
+      onChanged();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : t('settings:rules.toast.saveFailed'));
+    } finally {
+      setTogglingScreener(false);
+    }
+  }
+
+  async function handleDeleteScreenerRule(id: string) {
+    if (deletingScreenerId) return;
+    setDeletingScreenerId(id);
+    onError(null);
+    try {
+      await mailUxApi.deleteScreenerSender(id);
+      await qc.invalidateQueries({ queryKey: ['screener'] });
+      toast(t('settings:rules.screener.removedToast'));
+      onChanged();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : t('settings:rules.screener.removeFailed'));
+    } finally {
+      setDeletingScreenerId(null);
+    }
+  }
+
   return (
     <div className="space-y-4 text-xs">
       <Tabs
         selectedKey={subTab}
-        onSelectionChange={(k) => setSubTab(String(k) as 'rules' | 'trusted')}
+        onSelectionChange={(k) => setSubTab(String(k) as 'rules' | 'screener' | 'trusted')}
       >
         <Tabs.ListContainer>
           <Tabs.List aria-label={t('settings:rules.ariaLabel')}>
             <Tabs.Tab id="rules" className="text-xs">
               {t('settings:rules.tabRules', { count: rules.length })}
+              <Tabs.Indicator />
+            </Tabs.Tab>
+            <Tabs.Tab id="screener" className="text-xs">
+              {t('settings:rules.tabScreener', { count: screenerRules.length })}
               <Tabs.Indicator />
             </Tabs.Tab>
             <Tabs.Tab id="trusted" className="text-xs">
@@ -524,7 +633,133 @@ export function MailRulesPanel({ labels, onError, onChanged }: MailRulesPanelPro
           )}
         </Tabs.Panel>
 
-        {/* Sub-tab 2: Trusted Senders */}
+        {/* Sub-tab 2: First-Time Sender Screener */}
+        <Tabs.Panel id="screener" className="space-y-3 pt-3">
+          <Surface variant="secondary" className="space-y-3 rounded-2xl p-4">
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent" />
+              <div>
+                <div className="font-semibold text-foreground">
+                  {t('settings:rules.screener.title')}
+                </div>
+                <p className="mt-0.5 text-muted">{t('settings:rules.screener.desc')}</p>
+              </div>
+            </div>
+
+            <div className="border-t border-border/70 pt-3">
+              <Switch
+                size="sm"
+                isSelected={screenerEnabled}
+                isDisabled={togglingScreener || screenerQuery.isLoading}
+                onChange={(val) => void handleToggleScreener(val)}
+              >
+                <Switch.Content>
+                  <Switch.Control>
+                    <Switch.Thumb />
+                  </Switch.Control>
+                  <HeroLabel className="text-xs font-medium text-foreground">
+                    {t('settings:rules.screener.enableSwitch')}
+                  </HeroLabel>
+                </Switch.Content>
+              </Switch>
+            </div>
+          </Surface>
+
+          {screenerRules.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="sm"
+                variant={screenerFilter === 'all' ? 'primary' : 'secondary'}
+                className="h-7 px-2.5 text-xs"
+                onPress={() => setScreenerFilter('all')}
+              >
+                {t('settings:rules.screener.filterAll', { count: screenerRules.length })}
+              </Button>
+              <Button
+                size="sm"
+                variant={screenerFilter === 'allow' ? 'primary' : 'secondary'}
+                className="h-7 px-2.5 text-xs"
+                onPress={() => setScreenerFilter('allow')}
+              >
+                {t('settings:rules.screener.filterAllow', {
+                  count: screenerRules.filter((r) => r.decision === 'allow').length,
+                })}
+              </Button>
+              <Button
+                size="sm"
+                variant={screenerFilter === 'block' ? 'primary' : 'secondary'}
+                className="h-7 px-2.5 text-xs"
+                onPress={() => setScreenerFilter('block')}
+              >
+                {t('settings:rules.screener.filterBlock', {
+                  count: screenerRules.filter((r) => r.decision === 'block').length,
+                })}
+              </Button>
+            </div>
+          )}
+
+          {screenerQuery.isLoading ? (
+            <div className="flex items-center justify-center gap-2 py-8 text-muted">
+              <Spinner size="sm" />
+              {t('common:loading')}
+            </div>
+          ) : filteredScreenerRules.length === 0 ? (
+            <Surface variant="secondary" className="rounded-2xl p-6 text-center text-muted">
+              {t('settings:rules.screener.empty')}
+            </Surface>
+          ) : (
+            <div className="space-y-1.5">
+              {filteredScreenerRules.map((rule) => (
+                <Surface
+                  key={rule.id}
+                  variant="secondary"
+                  className="flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5"
+                >
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <Chip
+                      size="sm"
+                      variant="soft"
+                      color={rule.decision === 'allow' ? 'success' : 'danger'}
+                    >
+                      {rule.decision === 'allow' ? (
+                        <Check className="size-3" />
+                      ) : (
+                        <Ban className="size-3" />
+                      )}
+                      {rule.decision === 'allow'
+                        ? t('settings:rules.screener.decisionAllow')
+                        : t('settings:rules.screener.decisionBlock')}
+                    </Chip>
+                    <span className="truncate font-mono font-medium text-foreground">
+                      {rule.sender_match}
+                    </span>
+                    {rule.display_name && (
+                      <span className="truncate text-[11px] text-muted">({rule.display_name})</span>
+                    )}
+                    <span className="shrink-0 text-[11px] text-muted">
+                      · {formatLocaleDateTime(rule.updated_at)}
+                    </span>
+                  </div>
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    variant="ghost"
+                    aria-label={t('settings:rules.screener.removeAria', {
+                      match: rule.sender_match,
+                    })}
+                    isPending={deletingScreenerId === rule.id}
+                    className="text-muted hover:text-danger"
+                    onPress={() => void handleDeleteScreenerRule(rule.id)}
+                  >
+                    <TrashBin className="size-3.5" />
+                  </Button>
+                </Surface>
+              ))}
+            </div>
+          )}
+        </Tabs.Panel>
+
+        {/* Sub-tab 3: Trusted Senders */}
         <Tabs.Panel id="trusted" className="space-y-3 pt-3">
           <Surface variant="secondary" className="rounded-2xl p-4 space-y-3">
             <div className="flex items-start gap-2.5">
@@ -631,6 +866,44 @@ export function MailRulesPanel({ labels, onError, onChanged }: MailRulesPanelPro
                     </Alert.Content>
                   </Alert>
                 )}
+
+                <div className="space-y-2 rounded-2xl border border-accent/25 bg-accent/5 p-3.5">
+                  <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                    <Sparkles className="size-3.5 text-accent" />
+                    <span>{t('settings:rules.modal.aiTitle')}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      fullWidth
+                      variant="primary"
+                      aria-label={t('settings:rules.modal.aiTitle')}
+                      value={aiRulePrompt}
+                      onChange={(e) => setAiRulePrompt(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (
+                          e.key === 'Enter' &&
+                          !e.nativeEvent.isComposing &&
+                          e.keyCode !== 229
+                        ) {
+                          e.preventDefault();
+                          void handleGenerateRuleWithAI();
+                        }
+                      }}
+                      placeholder={t('settings:rules.modal.aiPlaceholder')}
+                    />
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      isPending={generatingRule}
+                      isDisabled={!aiRulePrompt.trim()}
+                      onPress={() => void handleGenerateRuleWithAI()}
+                    >
+                      <MagicWand className="size-3.5" />
+                      {t('settings:rules.modal.aiGenerateBtn')}
+                    </Button>
+                  </div>
+                  <p className="text-[11px] text-muted">{t('settings:rules.modal.aiPrivacyHint')}</p>
+                </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
                   <TextField className="sm:col-span-6" value={name} onChange={setName}>

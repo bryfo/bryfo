@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { CreditCard } from '@gravity-ui/icons';
+import { CreditCard, Sparkles } from '@gravity-ui/icons';
 import {
   Alert,
   Button,
@@ -12,12 +12,15 @@ import {
   ListBox,
   Select,
   Spinner,
+  Switch,
+  TextArea,
   TextField,
   toast,
 } from '@heroui/react';
 import { apiRequest } from '@/lib/api/client';
 import { showErrorToast } from '@/lib/api/errorFeedback';
 import { commercialApi } from '@/shared/api/commercial';
+import { formatLocaleDateTime } from '@/shared/i18n';
 
 interface MyAISettingsPanelProps {
   onCloseModal?: () => void;
@@ -49,6 +52,8 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
   const [byokUserAgent, setByokUserAgent] = useState('');
   const [probedModels, setProbedModels] = useState<string[]>([]);
   const [probeFillTarget, setProbeFillTarget] = useState<'chat' | 'classify'>('chat');
+  const [writingStyleEnabled, setWritingStyleEnabled] = useState(false);
+  const [writingStyleProfile, setWritingStyleProfile] = useState('');
 
   useEffect(() => {
     const c = cfgQuery.data?.config;
@@ -59,6 +64,8 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
     setByokChatModel(c.byok_chat_model || '');
     setByokClassifyModel(c.byok_classify_model || '');
     setByokUserAgent(c.byok_user_agent || '');
+    setWritingStyleEnabled(Boolean(c.writing_style_enabled));
+    setWritingStyleProfile(c.writing_style_profile || '');
   }, [cfgQuery.data]);
 
   const saveMut = useMutation({
@@ -71,6 +78,8 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
         byok_chat_model: byokChatModel.trim(),
         byok_classify_model: byokClassifyModel.trim(),
         byok_user_agent: byokUserAgent.trim(),
+        writing_style_enabled: writingStyleEnabled,
+        writing_style_profile: writingStyleProfile.trim(),
       }),
     onSuccess: () => {
       setByokApiKey('');
@@ -91,6 +100,8 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
         byok_chat_model: '',
         byok_classify_model: '',
         byok_user_agent: '',
+        writing_style_enabled: writingStyleEnabled,
+        writing_style_profile: writingStyleProfile.trim(),
       }),
     onSuccess: () => {
       setMode('site');
@@ -122,6 +133,17 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
       const ids = (res.models || []).map((m) => m.id).slice(0, 50);
       setProbedModels(ids);
       toast.success(t('settings:myAI.probeSuccess', { count: res.total }));
+    },
+    onError: (err: Error) => showErrorToast(err),
+  });
+
+  const learnStyleMut = useMutation({
+    mutationFn: () => commercialApi.learnMyWritingStyle(),
+    onSuccess: (res) => {
+      setWritingStyleProfile(res.writing_style_profile || '');
+      setWritingStyleEnabled(res.writing_style_enabled ?? true);
+      void qc.invalidateQueries({ queryKey: ['my-ai-config'] });
+      toast.success(t('settings:myAI.writingStyle.learnedToast', { count: res.sample_count }));
     },
     onError: (err: Error) => showErrorToast(err),
   });
@@ -370,6 +392,67 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
           </TextField>
         </div>
       )}
+
+      {/* Personal Writing Style (Voice Matching) */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-border bg-default/40 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <Sparkles className="size-4 shrink-0 text-accent" />
+              <h4 className="text-sm font-semibold text-foreground">
+                {t('settings:myAI.writingStyle.title')}
+              </h4>
+            </div>
+            <p className="mt-1 text-xs text-muted">{t('settings:myAI.writingStyle.desc')}</p>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            isPending={learnStyleMut.isPending}
+            onPress={() => learnStyleMut.mutate()}
+          >
+            <Sparkles className="size-3.5 text-accent" />
+            {t('settings:myAI.writingStyle.learnButton')}
+          </Button>
+        </div>
+
+        <Switch
+          size="sm"
+          isSelected={writingStyleEnabled}
+          onChange={setWritingStyleEnabled}
+        >
+          <Switch.Content>
+            <Switch.Control>
+              <Switch.Thumb />
+            </Switch.Control>
+            <Label className="text-xs font-medium text-foreground">
+              {t('settings:myAI.writingStyle.enableLabel')}
+            </Label>
+          </Switch.Content>
+        </Switch>
+
+        <TextField value={writingStyleProfile} onChange={setWritingStyleProfile}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Label className="text-xs">{t('settings:myAI.writingStyle.profileLabel')}</Label>
+            {cfgQuery.data?.config.writing_style_updated_at && (
+              <span className="text-[11px] text-muted">
+                {t('settings:myAI.writingStyle.updatedAt', {
+                  time: formatLocaleDateTime(cfgQuery.data.config.writing_style_updated_at),
+                })}
+              </span>
+            )}
+          </div>
+          <TextArea
+            rows={3}
+            maxLength={1000}
+            variant="primary"
+            placeholder={t('settings:myAI.writingStyle.profilePlaceholder')}
+            className="text-xs"
+          />
+        </TextField>
+
+        <p className="text-[11px] text-muted">{t('settings:myAI.writingStyle.privacyNote')}</p>
+      </div>
 
       <div className="flex justify-end">
         <Button variant="primary" isPending={saveMut.isPending} onPress={() => saveMut.mutate()}>

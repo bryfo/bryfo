@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"bryfo/internal/storage"
 
@@ -86,8 +87,16 @@ type UpdateAccountInput struct {
 
 type ScheduleEnqueuer interface {
 	EnqueueSnoozeWakeup(ctx context.Context, userID, threadID uuid.UUID, wakeupAt time.Time) error
+	EnqueueFollowupWakeup(ctx context.Context, userID, threadID uuid.UUID, followupAt time.Time) error
 	EnqueueScheduledSend(ctx context.Context, userID, messageID uuid.UUID, sendAt time.Time) error
 	EnqueueBackfill(ctx context.Context, userID, accountID uuid.UUID) error
+}
+
+func (s *Service) enqueueFollowupWakeupTask(ctx context.Context, userID, threadID uuid.UUID, followupAt time.Time) error {
+	if s == nil || s.scheduler == nil || threadID == uuid.Nil || followupAt.IsZero() {
+		return nil
+	}
+	return s.scheduler.EnqueueFollowupWakeup(ctx, userID, threadID, followupAt.UTC())
 }
 
 // TokenScheduleEnqueuer is optionally implemented by queue.Client to support unique per-schedule
@@ -216,6 +225,72 @@ func (s *Service) checkOutgoingAttachmentSize(ctx context.Context, userID uuid.U
 		return ErrAttachmentTooLarge
 	}
 	return nil
+}
+
+// buildOutgoingSearchText enriches messages.search_text for drafts, undo-send, scheduled-send,
+// and instant-sent emails with uploaded attachment filenames and bounded <= 2 MiB extracted text.
+func (s *Service) buildOutgoingSearchText(
+	ctx context.Context,
+	userID uuid.UUID,
+	subject string,
+	from Address,
+	to []Address,
+	bodyText string,
+	uploadIDs []uuid.UUID,
+	extraAtts []OutgoingAttachment,
+) string {
+	if len(uploadIDs) == 0 && len(extraAtts) == 0 {
+		return buildSearchText(subject, from, to, bodyText)
+	}
+	remaining := MaxAttachmentSearchTextRunes
+	var attNames []string
+	var attTexts []string
+
+	if s.db != nil && len(uploadIDs) > 0 {
+		rows, err := s.db.Query(ctx, `
+			SELECT filename, content_type, size_bytes, blob_key
+			FROM upload_blobs
+			WHERE user_id = $1 AND id = ANY($2)
+		`, userID, uploadIDs)
+		if err == nil {
+			for rows.Next() {
+				var fname, ctype, bkey string
+				var sz int64
+				if rows.Scan(&fname, &ctype, &sz, &bkey) != nil {
+					continue
+				}
+				attNames = append(attNames, fname)
+				if s.blobs != nil && bkey != "" && ShouldExtractAttachmentText(false, false, sz) && remaining > 0 {
+					if rc, oErr := s.blobs.Open(bkey); oErr == nil {
+						data, rErr := io.ReadAll(io.LimitReader(rc, MaxExtractableAttachmentBytes+1))
+						_ = rc.Close()
+						if rErr == nil && len(data) <= MaxExtractableAttachmentBytes {
+							ext := truncateSearchRunes(ExtractAttachmentSearchText(fname, ctype, data), remaining)
+							remaining -= utf8.RuneCountInString(ext)
+							if ext != "" {
+								attTexts = append(attTexts, ext)
+							}
+						}
+					}
+				}
+			}
+			rows.Close()
+		}
+	}
+	for _, ea := range extraAtts {
+		if ea.IsInline {
+			continue
+		}
+		attNames = append(attNames, ea.Filename)
+		if ShouldExtractAttachmentText(false, false, int64(len(ea.Data))) && remaining > 0 {
+			ext := truncateSearchRunes(ExtractAttachmentSearchText(ea.Filename, ea.ContentType, ea.Data), remaining)
+			remaining -= utf8.RuneCountInString(ext)
+			if ext != "" {
+				attTexts = append(attTexts, ext)
+			}
+		}
+	}
+	return BuildSearchTextWithAttachments(subject, from, to, bodyText, attNames, attTexts)
 }
 
 func (s *Service) loadOutgoingAttachments(ctx context.Context, userID uuid.UUID, ids []uuid.UUID) ([]OutgoingAttachment, error) {
@@ -473,6 +548,7 @@ func (s *Service) CreateDraft(ctx context.Context, userID uuid.UUID, in DraftInp
 	}
 
 	searchBody := effectiveSearchBodyText(in.BodyText, cleanHTML)
+	searchText := s.buildOutgoingSearchText(ctx, userID, in.Subject, Address{Name: acc.DisplayName, Email: fromEmail}, toAddrs, searchBody, attIDs, nil)
 	var draftID uuid.UUID
 	var updatedAt time.Time
 	err = tx.QueryRow(ctx, `
@@ -495,7 +571,7 @@ func (s *Service) CreateDraft(ctx context.Context, userID uuid.UUID, in DraftInp
 		userID, acc.ID, threadID, folderID,
 		normReply, refs,
 		acc.DisplayName, fromEmail, cleanAlias, toJSON, ccJSON, bccJSON,
-		in.Subject, snippet, in.BodyText, cleanHTML, buildSearchText(in.Subject, Address{Name: acc.DisplayName, Email: fromEmail}, toAddrs, searchBody),
+		in.Subject, snippet, in.BodyText, cleanHTML, searchText,
 		attIDs,
 	).Scan(&draftID, &updatedAt)
 	if err != nil {
@@ -607,7 +683,7 @@ func (s *Service) UpdateDraft(ctx context.Context, userID, draftID uuid.UUID, in
 	}
 
 	searchBody := effectiveSearchBodyText(in.BodyText, cleanHTML)
-	searchText := buildSearchText(in.Subject, Address{Name: fromName, Email: fromEmail}, toAddrs, searchBody)
+	searchText := s.buildOutgoingSearchText(ctx, userID, in.Subject, Address{Name: fromName, Email: fromEmail}, toAddrs, searchBody, attIDs, nil)
 	var updatedAt time.Time
 	err = tx.QueryRow(ctx, `
 		UPDATE messages
@@ -984,7 +1060,7 @@ func (s *Service) ScheduleEmail(ctx context.Context, userID uuid.UUID, req SendR
 		attIDs = []uuid.UUID{}
 	}
 	searchBody := effectiveSearchBodyText(req.BodyText, cleanHTML)
-	searchText := buildSearchText(req.Subject, Address{Name: acc.DisplayName, Email: fromEmail}, toAddrs, searchBody)
+	searchText := s.buildOutgoingSearchText(ctx, userID, req.Subject, Address{Name: acc.DisplayName, Email: fromEmail}, toAddrs, searchBody, attIDs, req.ExtraAttachments)
 	scheduleToken := uuid.NewString()
 
 	tx, err := s.db.Begin(ctx)
@@ -1082,6 +1158,15 @@ func (s *Service) ScheduleEmail(ctx context.Context, userID uuid.UUID, req SendR
 			return nil, err
 		}
 	}
+	if req.FollowupAt != nil && !req.FollowupAt.IsZero() && threadID != uuid.Nil {
+		if _, err := tx.Exec(ctx, `
+			UPDATE threads
+			SET followup_at = $1, followup_triggered = FALSE, updated_at = now()
+			WHERE id = $2 AND user_id = $3
+		`, req.FollowupAt.UTC(), threadID, userID); err != nil {
+			return nil, fmt.Errorf("mail.ScheduleEmail: set followup: %w", err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
@@ -1102,6 +1187,9 @@ func (s *Service) ScheduleEmail(ctx context.Context, userID uuid.UUID, req SendR
 			`, msgID, userID, scheduleToken)
 			return nil, fmt.Errorf("mail.ScheduleEmail: enqueue scheduled send: %w", err)
 		}
+	}
+	if req.FollowupAt != nil && !req.FollowupAt.IsZero() && threadID != uuid.Nil {
+		_ = s.enqueueFollowupWakeupTask(ctx, userID, threadID, *req.FollowupAt)
 	}
 
 	tUTC := sendAt.UTC()
@@ -1171,6 +1259,17 @@ func (s *Service) CancelScheduledEmail(ctx context.Context, userID, messageID uu
 		return fmt.Errorf("mail.CancelScheduledEmail: %w", err)
 	}
 	s.cancelScheduledSendTask(ctx, prevSchedToken, messageID)
+	if threadID != uuid.Nil {
+		_, _ = s.db.Exec(ctx, `
+			UPDATE threads t
+			SET followup_at = NULL, followup_triggered = FALSE, updated_at = now()
+			WHERE t.id = $1 AND t.user_id = $2
+			  AND t.followup_at IS NOT NULL
+			  AND NOT EXISTS (
+			      SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.user_id = $2 AND m.is_draft = FALSE
+			  )
+		`, threadID, userID)
+	}
 	if s.hub != nil && threadID != uuid.Nil {
 		_ = s.hub.Publish(ctx, userID, "thread.updated", map[string]any{
 			"thread_ids": []uuid.UUID{threadID},
@@ -1274,6 +1373,9 @@ func (s *Service) handoffUploadBlobsToAttachmentsTx(
 ) (int64, error) {
 	var addedStorageBytes int64
 	partIdx := 0
+	remainingAttRunes := MaxAttachmentSearchTextRunes
+	var attNames []string
+	var attTexts []string
 
 	if len(uploadIDs) > 0 {
 		type ubMeta struct {
@@ -1328,6 +1430,7 @@ func (s *Service) handoffUploadBlobsToAttachmentsTx(
 
 			attBlobKey := ub.blobKey
 			attSHA := inferBlobSHAFromKey(ub.blobKey)
+			var rawAttBytes []byte
 			if delTag.RowsAffected() == 0 {
 				// Another draft still references this upload_blob; create an independent reference in blobs.
 				if s.blobs != nil {
@@ -1348,7 +1451,26 @@ func (s *Service) handoffUploadBlobsToAttachmentsTx(
 					attBlobKey = newKey
 					attSHA = storage.SHA256Hex(data)
 					addedStorageBytes += int64(len(data))
+					rawAttBytes = data
 				}
+			} else if s.blobs != nil && ShouldExtractAttachmentText(false, false, ub.sizeBytes) {
+				if rc, oErr := s.blobs.Open(ub.blobKey); oErr == nil {
+					data, rErr := io.ReadAll(io.LimitReader(rc, MaxExtractableAttachmentBytes+1))
+					_ = rc.Close()
+					if rErr == nil && len(data) <= MaxExtractableAttachmentBytes {
+						rawAttBytes = data
+					}
+				}
+			}
+
+			extText := ""
+			if len(rawAttBytes) > 0 && ShouldExtractAttachmentText(false, false, int64(len(rawAttBytes))) && remainingAttRunes > 0 {
+				extText = truncateSearchRunes(ExtractAttachmentSearchText(ub.filename, ub.contentType, rawAttBytes), remainingAttRunes)
+				remainingAttRunes -= utf8.RuneCountInString(extText)
+			}
+			attNames = append(attNames, ub.filename)
+			if extText != "" {
+				attTexts = append(attTexts, extText)
 			}
 
 			partSpec := fmt.Sprintf("idx:%d:%s", partIdx, ub.filename)
@@ -1356,10 +1478,10 @@ func (s *Service) handoffUploadBlobsToAttachmentsTx(
 			if _, iErr := tx.Exec(ctx, `
 				INSERT INTO attachments (
 					user_id, message_id, filename, content_type, size_bytes, content_id, is_inline,
-					blob_key, blob_sha256, stored_remotely, imap_part_spec
+					blob_key, blob_sha256, stored_remotely, imap_part_spec, extracted_text
 				)
-				VALUES ($1, $2, $3, $4, $5, '', FALSE, $6, NULLIF($7, ''), FALSE, $8)
-			`, userID, messageID, ub.filename, ub.contentType, ub.sizeBytes, attBlobKey, attSHA, partSpec); iErr != nil {
+				VALUES ($1, $2, $3, $4, $5, '', FALSE, $6, NULLIF($7, ''), FALSE, $8, $9)
+			`, userID, messageID, ub.filename, ub.contentType, ub.sizeBytes, attBlobKey, attSHA, partSpec, extText); iErr != nil {
 				return 0, fmt.Errorf("insert handed-off attachment %q: %w", ub.filename, iErr)
 			}
 		}
@@ -1388,15 +1510,48 @@ func (s *Service) handoffUploadBlobsToAttachmentsTx(
 			partSpec := fmt.Sprintf("idx:%d:%s", partIdx, fname)
 			partIdx++
 			cid := strings.Trim(strings.TrimSpace(ea.ContentID), "<>")
+			extText := ""
+			if !ea.IsInline {
+				attNames = append(attNames, fname)
+				if ShouldExtractAttachmentText(false, false, sz) && remainingAttRunes > 0 {
+					extText = truncateSearchRunes(ExtractAttachmentSearchText(fname, ctype, ea.Data), remainingAttRunes)
+					remainingAttRunes -= utf8.RuneCountInString(extText)
+					if extText != "" {
+						attTexts = append(attTexts, extText)
+					}
+				}
+			}
 			if _, iErr := tx.Exec(ctx, `
 				INSERT INTO attachments (
 					user_id, message_id, filename, content_type, size_bytes, content_id, is_inline,
-					blob_key, blob_sha256, stored_remotely, imap_part_spec
+					blob_key, blob_sha256, stored_remotely, imap_part_spec, extracted_text
 				)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, FALSE, $10)
-			`, userID, messageID, fname, ctype, sz, cid, ea.IsInline, bKey, storage.SHA256Hex(ea.Data), partSpec); iErr != nil {
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, FALSE, $10, $11)
+			`, userID, messageID, fname, ctype, sz, cid, ea.IsInline, bKey, storage.SHA256Hex(ea.Data), partSpec, extText); iErr != nil {
 				return 0, fmt.Errorf("insert extra outgoing attachment %q: %w", fname, iErr)
 			}
+		}
+	}
+
+	if len(attNames) > 0 || len(attTexts) > 0 {
+		var subj, fromName, fromEmail, bodyText, bodyHTML string
+		var toRaw []byte
+		if qErr := tx.QueryRow(ctx, `
+			SELECT subject, from_name, from_email, to_json, body_text, body_html_clean
+			FROM messages
+			WHERE id = $1 AND user_id = $2
+		`, messageID, userID).Scan(&subj, &fromName, &fromEmail, &toRaw, &bodyText, &bodyHTML); qErr == nil {
+			var toAddrs []Address
+			_ = json.Unmarshal(toRaw, &toAddrs)
+			mergedSearch := BuildSearchTextWithAttachments(
+				subj,
+				Address{Name: fromName, Email: fromEmail},
+				toAddrs,
+				effectiveSearchBodyText(bodyText, bodyHTML),
+				attNames,
+				attTexts,
+			)
+			_, _ = tx.Exec(ctx, `UPDATE messages SET search_text = $1 WHERE id = $2 AND user_id = $3`, mergedSearch, messageID, userID)
 		}
 	}
 
@@ -1531,10 +1686,19 @@ func (s *Service) finalizeDeferredSendSuccess(
 	if err := recomputeThreadTx(ctx, tx, threadID); err != nil {
 		return err
 	}
+	var pendingFollowupAt *time.Time
+	_ = tx.QueryRow(ctx, `
+		SELECT followup_at FROM threads
+		WHERE id = $1 AND user_id = $2 AND followup_at IS NOT NULL AND followup_triggered = FALSE
+	`, threadID, userID).Scan(&pendingFollowupAt)
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	committed = true
+
+	if pendingFollowupAt != nil {
+		_ = s.enqueueFollowupWakeupTask(ctx, userID, threadID, *pendingFollowupAt)
+	}
 
 	_, isDedup := s.blobs.(*storage.DedupStore)
 	if rawBlobKey != nil && oldRawKey != "" && (oldRawKey != *rawBlobKey || isDedup) {
@@ -1690,6 +1854,105 @@ func (s *Service) WakeupSnoozedThread(ctx context.Context, userID, threadID uuid
 	return subject, nil
 }
 
+// SetThreadFollowup sets or clears (nil) the no-reply follow-up reminder timestamp on threadID,
+// resetting followup_triggered to FALSE and scheduling Asynq wakeup when non-nil.
+func (s *Service) SetThreadFollowup(ctx context.Context, userID, threadID uuid.UUID, followupAt *time.Time) (*time.Time, error) {
+	if err := s.checkEmergencyReadOnly(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.ensureUserActive(ctx, userID); err != nil {
+		return nil, err
+	}
+	if s.db == nil {
+		return nil, fmt.Errorf("mail.SetThreadFollowup: database unavailable")
+	}
+
+	var saved *time.Time
+	if followupAt == nil || followupAt.IsZero() {
+		tag, err := s.db.Exec(ctx, `
+			UPDATE threads
+			SET followup_at = NULL, followup_triggered = FALSE, updated_at = now()
+			WHERE id = $1 AND user_id = $2
+		`, threadID, userID)
+		if err != nil {
+			return nil, fmt.Errorf("mail.SetThreadFollowup(clear): %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return nil, ErrNotFound
+		}
+	} else {
+		tUTC := followupAt.UTC()
+		tag, err := s.db.Exec(ctx, `
+			UPDATE threads
+			SET followup_at = $1, followup_triggered = FALSE, updated_at = now()
+			WHERE id = $2 AND user_id = $3
+		`, tUTC, threadID, userID)
+		if err != nil {
+			return nil, fmt.Errorf("mail.SetThreadFollowup(set): %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return nil, ErrNotFound
+		}
+		saved = &tUTC
+		_ = s.enqueueFollowupWakeupTask(ctx, userID, threadID, tUTC)
+	}
+
+	if s.hub != nil {
+		_ = s.hub.Publish(ctx, userID, "thread.updated", map[string]any{
+			"thread_ids": []uuid.UUID{threadID},
+			"action":     "followup",
+		})
+	}
+	return saved, nil
+}
+
+// WakeupFollowupThread marks an expired awaiting-reply thread as followup_triggered = TRUE,
+// bumps its primary_role to 'inbox' if currently in 'sent' or 'archive', refreshes last_message_at,
+// and emits SSE thread.updated. Returns the thread subject when woken (or "" when already cleared/handled).
+func (s *Service) WakeupFollowupThread(ctx context.Context, userID, threadID uuid.UUID) (string, error) {
+	if err := s.ensureUserActive(ctx, userID); err != nil {
+		return "", err
+	}
+	if s.db == nil {
+		return "", nil
+	}
+	var subject string
+	err := s.db.QueryRow(ctx, `
+		UPDATE threads
+		SET followup_triggered = TRUE,
+		    primary_role = CASE
+		        WHEN primary_role IN ('sent', 'archive') THEN 'inbox'
+		        ELSE primary_role
+		    END,
+		    snoozed_until = CASE
+		        WHEN primary_role IN ('sent', 'archive', 'inbox') THEN NULL
+		        ELSE snoozed_until
+		    END,
+		    last_message_at = GREATEST(last_message_at, now()),
+		    updated_at = now()
+		WHERE id = $1
+		  AND user_id = $2
+		  AND followup_at IS NOT NULL
+		  AND followup_at <= now() + interval '5 seconds'
+		  AND followup_triggered = FALSE
+		  AND primary_role NOT IN ('trash', 'spam')
+		RETURNING subject
+	`, threadID, userID).Scan(&subject)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("mail.WakeupFollowupThread: %w", err)
+	}
+	if s.hub != nil {
+		_ = s.hub.Publish(ctx, userID, "thread.updated", map[string]any{
+			"thread_ids": []uuid.UUID{threadID},
+			"action":     "followup_wakeup",
+		})
+	}
+	return subject, nil
+}
+
 // ReconcileScheduledWork 在 Worker 启动时扫库补投待执行的定时发信、Undo 发信、超时卡死的 sending 记录及 Snooze 唤醒（仅对活跃用户执行）。
 func (s *Service) ReconcileScheduledWork(ctx context.Context) error {
 	if s.scheduler == nil {
@@ -1789,6 +2052,27 @@ func (s *Service) ReconcileScheduledWork(ctx context.Context) error {
 					}
 					_ = s.undoEnqueuer.EnqueueUndoSend(ctx, uid, mid, tok, delay)
 				}
+			}
+		}
+	}
+
+	// 5. 补投活跃用户的未触发跟进提醒唤醒 (Follow-up Wakeup)
+	fRows, err := s.db.Query(ctx, `
+		SELECT t.user_id, t.id, t.followup_at
+		FROM threads t
+		JOIN users u ON u.id = t.user_id
+		WHERE t.followup_at IS NOT NULL
+		  AND t.followup_triggered = FALSE
+		  AND t.primary_role NOT IN ('trash', 'spam')
+		  AND u.is_active = TRUE
+	`)
+	if err == nil {
+		defer fRows.Close()
+		for fRows.Next() {
+			var uid, tid uuid.UUID
+			var at time.Time
+			if err := fRows.Scan(&uid, &tid, &at); err == nil {
+				_ = s.scheduler.EnqueueFollowupWakeup(ctx, uid, tid, at)
 			}
 		}
 	}

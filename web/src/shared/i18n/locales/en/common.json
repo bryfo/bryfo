@@ -232,6 +232,8 @@
     "UPSTREAM_TIMEOUT": "Upstream service timed out. Please try again shortly.",
     "UPSTREAM_ERROR": "Upstream service returned an unexpected error. Please try again later.",
     "CONTEXT_CANCELED": "The request was canceled before completion.",
+    "INSUFFICIENT_SENT_SAMPLES": "Send at least 3 emails first so AI can learn your writing style.",
+    "INVALID_GENERATED_RULE": "Could not build a valid filter rule from that description. Try making the condition more specific.",
     "INTERNAL_ERROR": "Internal server error. Please try again later.",
     "SERVICE_UNAVAILABLE": "Service temporarily unavailable."
   }

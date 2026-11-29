@@ -14,6 +14,7 @@ import {
   At,
   ChevronLeft,
   Clock,
+  ClockArrowRotateLeft,
   Comment,
   Copy,
   CopyCheck,
@@ -226,6 +227,7 @@ interface ThreadViewProps {
   onAction: (action: string) => void;
   onPermanentDelete?: (threadId: string) => Promise<void>;
   onSnooze: (threadId: string, until: string | null) => Promise<void>;
+  onSetFollowup?: (threadId: string, followupAt: string | null) => Promise<void>;
   onToggleLabel: (threadId: string, labelId: string, hasLabel: boolean) => Promise<void>;
   onAskAI: () => void;
   onOpenComposePrefill?: (prefill: ComposePrefill) => void;
@@ -636,6 +638,10 @@ function computeSnoozePreset(kind: 'later' | 'tomorrow' | 'next_week'): string {
   return d.toISOString();
 }
 
+function computeFollowupDays(days: 1 | 3 | 7): string {
+  return new Date(Date.now() + days * 86_400_000).toISOString();
+}
+
 export function ThreadView({
   detail,
   loading,
@@ -659,6 +665,7 @@ export function ThreadView({
   onAction,
   onPermanentDelete,
   onSnooze,
+  onSetFollowup,
   onToggleLabel,
   onAskAI,
   onOpenComposePrefill,
@@ -974,6 +981,28 @@ export function ThreadView({
       onOpenBilling();
     } else {
       window.location.assign('/billing');
+    }
+  }
+
+  async function applyThreadFollowup(followupAt: string | null) {
+    try {
+      if (onSetFollowup) {
+        await onSetFollowup(thread.id, followupAt);
+      } else {
+        await mailUxApi.setThreadFollowup(thread.id, followupAt);
+        toast.success(
+          followupAt
+            ? t('mail:threadView.followupSetToast')
+            : t('mail:threadView.followupClearedToast'),
+        );
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: ['thread', thread.id] }),
+          qc.invalidateQueries({ queryKey: ['threads'] }),
+          qc.invalidateQueries({ queryKey: ['unread'] }),
+        ]);
+      }
+    } catch (err) {
+      showErrorToast(err);
     }
   }
 
@@ -1619,6 +1648,10 @@ export function ThreadView({
                       void onSnooze(thread.id, computeSnoozePreset('next_week'));
                     } else if (k === 'unsnooze') {
                       void onSnooze(thread.id, null);
+                    } else if (k === 'followup_3d') {
+                      void applyThreadFollowup(computeFollowupDays(3));
+                    } else if (k === 'followup_clear') {
+                      void applyThreadFollowup(null);
                     } else if (k === 'notes') {
                       setNotesOpen((v) => !v);
                     } else if (k === 'summarize') {
@@ -1671,6 +1704,20 @@ export function ThreadView({
                     <Dropdown.Item id="unsnooze" textValue={t('mail:threadView.unsnooze')} variant="danger">
                       <Clock className="size-4" />
                       <HeroLabel>{t('mail:threadView.unsnooze')}</HeroLabel>
+                    </Dropdown.Item>
+                  ) : null}
+                  <Dropdown.Item id="followup_3d" textValue={t('mail:threadView.followup3d')}>
+                    <ClockArrowRotateLeft className="size-4 text-muted" />
+                    <HeroLabel>{t('mail:threadView.followup3d')}</HeroLabel>
+                  </Dropdown.Item>
+                  {thread.followup_at || thread.followup_triggered ? (
+                    <Dropdown.Item
+                      id="followup_clear"
+                      textValue={t('mail:threadView.followupClear')}
+                      variant="danger"
+                    >
+                      <ClockArrowRotateLeft className="size-4" />
+                      <HeroLabel>{t('mail:threadView.followupClear')}</HeroLabel>
                     </Dropdown.Item>
                   ) : null}
                   <Dropdown.Item id="notes" textValue={t('mail:threadView.notes')}>
@@ -1926,6 +1973,57 @@ export function ThreadView({
               </Dropdown.Popover>
             </Dropdown>
 
+            {/* Follow-up Reminder Dropdown */}
+            <Dropdown>
+              <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
+                aria-label={t('mail:threadView.followupAria')}
+                className={cn(
+                  thread.followup_triggered
+                    ? 'text-warning'
+                    : thread.followup_at
+                      ? 'text-accent'
+                      : 'text-muted hover:text-foreground',
+                )}
+              >
+                <ClockArrowRotateLeft className="size-4" />
+              </Button>
+              <Dropdown.Popover placement="bottom start">
+                <Dropdown.Menu
+                  aria-label={t('mail:threadView.followupMenuAria')}
+                  onAction={(key) => {
+                    const k = String(key);
+                    if (k === 'clear') {
+                      void applyThreadFollowup(null);
+                    } else if (k === '1d') {
+                      void applyThreadFollowup(computeFollowupDays(1));
+                    } else if (k === '3d') {
+                      void applyThreadFollowup(computeFollowupDays(3));
+                    } else if (k === '7d') {
+                      void applyThreadFollowup(computeFollowupDays(7));
+                    }
+                  }}
+                >
+                  <Dropdown.Item id="1d" textValue={t('mail:threadView.followup1d')}>
+                    <HeroLabel>{t('mail:threadView.followup1d')}</HeroLabel>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="3d" textValue={t('mail:threadView.followup3d')}>
+                    <HeroLabel>{t('mail:threadView.followup3d')}</HeroLabel>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="7d" textValue={t('mail:threadView.followup7d')}>
+                    <HeroLabel>{t('mail:threadView.followup7d')}</HeroLabel>
+                  </Dropdown.Item>
+                  {thread.followup_at || thread.followup_triggered ? (
+                    <Dropdown.Item id="clear" textValue={t('mail:threadView.followupClear')} variant="danger">
+                      <HeroLabel>{t('mail:threadView.followupClear')}</HeroLabel>
+                    </Dropdown.Item>
+                  ) : null}
+                </Dropdown.Menu>
+              </Dropdown.Popover>
+            </Dropdown>
+
             {/* 标签多选 Dropdown */}
             <Dropdown>
               <Button
@@ -2160,7 +2258,10 @@ export function ThreadView({
                 )}
               </div>
 
-              {(thread.labels?.length || thread.snoozed_until) && (
+              {(thread.labels?.length ||
+                thread.snoozed_until ||
+                thread.followup_triggered ||
+                thread.followup_at) && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   {thread.snoozed_until && (
                     <Chip size="sm" color="warning" variant="soft">
@@ -2168,6 +2269,37 @@ export function ThreadView({
                       {t('mail:threadView.snoozedUntil', { time: formatFullTime(thread.snoozed_until, i18n.language) })}
                     </Chip>
                   )}
+                  {thread.followup_triggered ? (
+                    <Chip size="sm" color="warning" variant="soft" className="gap-1.5 pr-1.5">
+                      <ClockArrowRotateLeft className="size-3" />
+                      <span>{t('mail:threadView.followupOverdueBadge')}</span>
+                      <button
+                        type="button"
+                        aria-label={t('mail:threadView.followupClear')}
+                        onClick={() => void applyThreadFollowup(null)}
+                        className="cursor-pointer rounded-full p-0.5 opacity-75 hover:opacity-100"
+                      >
+                        <Xmark className="size-3" />
+                      </button>
+                    </Chip>
+                  ) : thread.followup_at ? (
+                    <Chip size="sm" variant="soft" className="gap-1.5 pr-1.5 text-muted">
+                      <Clock className="size-3" />
+                      <span>
+                        {t('mail:threadView.followupScheduledBadge', {
+                          time: formatFullTime(thread.followup_at, i18n.language),
+                        })}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={t('mail:threadView.followupClear')}
+                        onClick={() => void applyThreadFollowup(null)}
+                        className="cursor-pointer rounded-full p-0.5 opacity-75 hover:opacity-100"
+                      >
+                        <Xmark className="size-3" />
+                      </button>
+                    </Chip>
+                  ) : null}
                   {thread.labels?.map((lb) => (
                     <span
                       key={lb.id}

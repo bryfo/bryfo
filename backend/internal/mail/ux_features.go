@@ -248,15 +248,15 @@ func (s *Service) UnsubscribeThread(ctx context.Context, userID, threadID uuid.U
 		return nil, ErrNotFound
 	}
 
-	var rawURL string
+	var rawURL, senderEmail string
 	var oneClick bool
 	err := s.db.QueryRow(ctx, `
-		SELECT COALESCE(list_unsubscribe_url, ''), list_unsubscribe_post
+		SELECT COALESCE(list_unsubscribe_url, ''), list_unsubscribe_post, LOWER(TRIM(from_email))
 		FROM messages
 		WHERE thread_id = $1 AND user_id = $2 AND COALESCE(list_unsubscribe_url, '') != ''
 		ORDER BY sent_at DESC
 		LIMIT 1
-	`, threadID, userID).Scan(&rawURL, &oneClick)
+	`, threadID, userID).Scan(&rawURL, &oneClick, &senderEmail)
 	if errors.Is(err, pgx.ErrNoRows) || rawURL == "" {
 		return nil, fmt.Errorf("no List-Unsubscribe header found for this thread")
 	}
@@ -301,6 +301,15 @@ func (s *Service) UnsubscribeThread(ctx context.Context, userID, threadID uuid.U
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return nil, fmt.Errorf("unsubscribe endpoint returned HTTP %d", resp.StatusCode)
+		}
+		if senderEmail != "" {
+			_, _ = s.db.Exec(ctx, `
+				INSERT INTO unsubscribed_senders (user_id, sender_email, method, unsubscribed_at)
+				VALUES ($1, $2, 'one_click_post', now())
+				ON CONFLICT (user_id, sender_email) DO UPDATE
+					SET method = EXCLUDED.method,
+					    unsubscribed_at = now()
+			`, userID, senderEmail)
 		}
 		msg := "Unsubscribe request completed via RFC 8058 One-Click."
 		if useZH {
@@ -384,7 +393,7 @@ func (s *Service) QueueUndoSend(ctx context.Context, userID uuid.UUID, req SendR
 		attIDs = []uuid.UUID{}
 	}
 	searchBody := effectiveSearchBodyText(req.BodyText, cleanHTML)
-	searchText := buildSearchText(req.Subject, Address{Name: acc.DisplayName, Email: fromEmail}, toAddrs, searchBody)
+	searchText := s.buildOutgoingSearchText(ctx, userID, req.Subject, Address{Name: acc.DisplayName, Email: fromEmail}, toAddrs, searchBody, attIDs, req.ExtraAttachments)
 
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -392,7 +401,7 @@ func (s *Service) QueueUndoSend(ctx context.Context, userID uuid.UUID, req SendR
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var msgID uuid.UUID
+	var msgID, resolvedThreadID uuid.UUID
 	var prevSchedToken string
 	if req.DraftID != nil && *req.DraftID != uuid.Nil {
 		var oldThreadID uuid.UUID
@@ -435,6 +444,7 @@ func (s *Service) QueueUndoSend(ctx context.Context, userID uuid.UUID, req SendR
 				return nil, fmt.Errorf("mail.QueueUndoSend: update draft: %w", err)
 			}
 			if msgID != uuid.Nil {
+				resolvedThreadID = targetThreadID
 				if oldThreadID != targetThreadID {
 					if err := cleanupOrRecomputeThreadTx(ctx, tx, userID, oldThreadID); err != nil {
 						return nil, err
@@ -452,6 +462,7 @@ func (s *Service) QueueUndoSend(ctx context.Context, userID uuid.UUID, req SendR
 		if err != nil {
 			return nil, fmt.Errorf("mail.QueueUndoSend: resolve thread: %w", err)
 		}
+		resolvedThreadID = threadID
 
 		err = tx.QueryRow(ctx, `
 			INSERT INTO messages (
@@ -484,8 +495,22 @@ func (s *Service) QueueUndoSend(ctx context.Context, userID uuid.UUID, req SendR
 		}
 	}
 
+	if req.FollowupAt != nil && !req.FollowupAt.IsZero() && resolvedThreadID != uuid.Nil {
+		if _, err := tx.Exec(ctx, `
+			UPDATE threads
+			SET followup_at = $1, followup_triggered = FALSE, updated_at = now()
+			WHERE id = $2 AND user_id = $3
+		`, req.FollowupAt.UTC(), resolvedThreadID, userID); err != nil {
+			return nil, fmt.Errorf("mail.QueueUndoSend: set followup: %w", err)
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
+	}
+
+	if req.FollowupAt != nil && !req.FollowupAt.IsZero() && resolvedThreadID != uuid.Nil {
+		_ = s.enqueueFollowupWakeupTask(ctx, userID, resolvedThreadID, *req.FollowupAt)
 	}
 
 	if prevSchedToken != "" {
@@ -543,6 +568,17 @@ func (s *Service) CancelUndoSend(ctx context.Context, userID uuid.UUID, token st
 	}
 	if s.undoEnqueuer != nil {
 		_ = s.undoEnqueuer.CancelUndoSendTask(ctx, token)
+	}
+	if threadID != uuid.Nil {
+		_, _ = s.db.Exec(ctx, `
+			UPDATE threads t
+			SET followup_at = NULL, followup_triggered = FALSE, updated_at = now()
+			WHERE t.id = $1 AND t.user_id = $2
+			  AND t.followup_at IS NOT NULL
+			  AND NOT EXISTS (
+			      SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.user_id = $2 AND m.is_draft = FALSE
+			  )
+		`, threadID, userID)
 	}
 	if s.hub != nil {
 		_ = s.hub.Publish(ctx, userID, "thread.updated", map[string]any{

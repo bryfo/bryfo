@@ -19,7 +19,9 @@ import {
   ArrowsRotateRight,
   CircleQuestion,
   Clock,
+  ClockArrowRotateLeft,
   Display,
+  EnvelopeOpenXmark,
   FileCode,
   FileText,
   Funnel,
@@ -55,6 +57,7 @@ interface CommandPaletteProps {
   onCompose: () => void;
   onToggleAI: () => void;
   onOpenMCPApprovals: () => void;
+  onOpenSubscriptions?: () => void;
   onAddAccount: () => void;
   onOpenSettings: (tab?: SettingsTab) => void;
   onOpenShortcuts?: () => void;
@@ -77,6 +80,7 @@ export function CommandPalette({
   onCompose,
   onToggleAI,
   onOpenMCPApprovals,
+  onOpenSubscriptions,
   onAddAccount,
   onOpenSettings,
   onOpenShortcuts,
@@ -93,6 +97,16 @@ export function CommandPalette({
         items: [
           { id: 'compose', label: t('mail:palette.items.compose'), hint: 'C', icon: PencilToLine, run: onCompose },
           { id: 'ai', label: t('mail:palette.items.ai'), hint: '⌘J', icon: Sparkles, run: onToggleAI },
+          ...(onOpenSubscriptions
+            ? [
+                {
+                  id: 'subscriptions',
+                  label: t('mail:palette.items.subscriptions'),
+                  icon: EnvelopeOpenXmark,
+                  run: onOpenSubscriptions,
+                },
+              ]
+            : []),
           { id: 'mcp', label: t('mail:palette.items.mcp'), icon: ShieldExclamation, run: onOpenMCPApprovals },
           { id: 'add-acc', label: t('mail:palette.items.addAccount'), icon: Plus, run: onAddAccount },
           { id: 'settings', label: t('mail:palette.items.settings'), icon: Gear, run: () => onOpenSettings('accounts') },
@@ -115,7 +129,9 @@ export function CommandPalette({
         items: [
           { id: 'scope-all', label: t('mail:palette.items.allMail'), icon: Layers, run: () => onSelectScope('all') },
           { id: 'folder-inbox', label: t('mail:folders.inbox'), icon: Tray, run: () => onSelectFolder('inbox') },
+          { id: 'folder-screener', label: t('mail:folders.screener'), icon: ShieldCheck, run: () => onSelectFolder('screener') },
           { id: 'folder-snoozed', label: t('mail:folders.snoozed'), icon: Clock, run: () => onSelectFolder('snoozed') },
+          { id: 'folder-awaiting', label: t('mail:folders.awaiting'), icon: ClockArrowRotateLeft, run: () => onSelectFolder('awaiting') },
           { id: 'folder-starred', label: t('mail:folders.starred'), icon: Star, run: () => onSelectFolder('starred') },
           { id: 'folder-sent', label: t('mail:folders.sent'), icon: PaperPlane, run: () => onSelectFolder('sent') },
           { id: 'folder-drafts', label: t('mail:folders.drafts'), icon: FileText, run: () => onSelectFolder('drafts') },
@@ -175,6 +191,7 @@ export function CommandPalette({
       onCompose,
       onToggleAI,
       onOpenMCPApprovals,
+      onOpenSubscriptions,
       onAddAccount,
       onOpenSettings,
       onOpenShortcuts,

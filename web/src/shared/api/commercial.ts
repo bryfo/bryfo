@@ -1,4 +1,4 @@
-import type { SystemStatus } from '@/lib/api/adminExtras';
+import type { MailRuleInput, SystemStatus } from '@/lib/api/adminExtras';
 import { apiRequest } from '@/lib/api/client';
 import type { MailAccount, PrivacyTryItResult, ProbeModelsResult, User } from '@/lib/api/types';
 import { getActiveLocale } from '@/shared/i18n';
@@ -217,6 +217,17 @@ export interface UserAIConfig {
   byok_classify_model: string;
   byok_user_agent: string;
   allow_byok: boolean;
+  writing_style_enabled?: boolean;
+  writing_style_profile?: string;
+  writing_style_updated_at?: string;
+}
+
+export type MyAIConfig = UserAIConfig;
+
+export interface LearnWritingStyleResult {
+  writing_style_profile: string;
+  sample_count: number;
+  writing_style_enabled: boolean;
 }
 
 export interface UserPrivacyOverlay {
@@ -486,10 +497,21 @@ export const commercialApi = {
     byok_chat_model?: string;
     byok_classify_model?: string;
     byok_user_agent?: string;
+    writing_style_enabled?: boolean;
+    writing_style_profile?: string;
   }) =>
     apiRequest<{ config: UserAIConfig }>('/ai/my-config', {
       method: 'PUT',
       body: JSON.stringify(payload),
+    }),
+  learnMyWritingStyle: () =>
+    apiRequest<LearnWritingStyleResult>('/ai/my-style/learn', {
+      method: 'POST',
+    }),
+  generateMailRule: (prompt: string) =>
+    apiRequest<{ rule: MailRuleInput }>('/ai/rules/generate', {
+      method: 'POST',
+      body: JSON.stringify({ prompt }),
     }),
   probeMyBYOKModels: (payload: { base_url?: string; api_key?: string; user_agent?: string }) =>
     apiRequest<ProbeModelsResult>('/ai/my-config/probe', {

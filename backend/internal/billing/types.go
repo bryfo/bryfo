@@ -129,28 +129,35 @@ type AIModelPricing struct {
 }
 
 type UserAIConfig struct {
-	UserID            uuid.UUID `json:"user_id"`
-	Mode              string    `json:"mode"` // "site" | "byok"
-	SiteChatModel     string    `json:"site_chat_model"`
-	BYOKBaseURL       string    `json:"byok_base_url"`
-	BYOKHasAPIKey     bool      `json:"byok_has_api_key"`
-	BYOKAPIKeyPlain   string    `json:"-"`
-	BYOKChatModel     string    `json:"byok_chat_model"`
-	BYOKClassifyModel string    `json:"byok_classify_model"`
-	BYOKUserAgent     string    `json:"byok_user_agent"`
-	AllowBYOK         bool      `json:"allow_byok"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	UserID                uuid.UUID  `json:"user_id"`
+	Mode                  string     `json:"mode"` // "site" | "byok"
+	SiteChatModel         string     `json:"site_chat_model"`
+	BYOKBaseURL           string     `json:"byok_base_url"`
+	BYOKHasAPIKey         bool       `json:"byok_has_api_key"`
+	BYOKAPIKeyPlain       string     `json:"-"`
+	BYOKChatModel         string     `json:"byok_chat_model"`
+	BYOKClassifyModel     string     `json:"byok_classify_model"`
+	BYOKUserAgent         string     `json:"byok_user_agent"`
+	AllowBYOK             bool       `json:"allow_byok"`
+	WritingStyleEnabled   bool       `json:"writing_style_enabled"`
+	WritingStyleProfile   string     `json:"writing_style_profile"`
+	WritingStyleUpdatedAt *time.Time `json:"writing_style_updated_at,omitempty"`
+	UpdatedAt             time.Time  `json:"updated_at"`
 }
 
 type UserAIConfigUpdate struct {
-	Mode              string `json:"mode"`
-	SiteChatModel     string `json:"site_chat_model"`
-	BYOKBaseURL       string `json:"byok_base_url"`
-	BYOKAPIKey        string `json:"byok_api_key"`
-	BYOKChatModel     string `json:"byok_chat_model"`
-	BYOKClassifyModel string `json:"byok_classify_model"`
-	BYOKUserAgent     string `json:"byok_user_agent"`
+	Mode                string  `json:"mode"`
+	SiteChatModel       string  `json:"site_chat_model"`
+	BYOKBaseURL         string  `json:"byok_base_url"`
+	BYOKAPIKey          string  `json:"byok_api_key"`
+	BYOKChatModel       string  `json:"byok_chat_model"`
+	BYOKClassifyModel   string  `json:"byok_classify_model"`
+	BYOKUserAgent       string  `json:"byok_user_agent"`
+	WritingStyleEnabled *bool   `json:"writing_style_enabled,omitempty"`
+	WritingStyleProfile *string `json:"writing_style_profile,omitempty"`
 }
+
+type SaveUserAIConfigInput = UserAIConfigUpdate
 
 type CreditPackage struct {
 	ID            string    `json:"id"`

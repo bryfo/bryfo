@@ -1,10 +1,23 @@
 import { ApiError, apiRequest } from './client';
 import type {
   BackfillResponse,
+  BulkUnsubscribeResult,
   PrivacyAlias,
   PrivacyAliasProviderView,
+  ScreenerOverview,
+  SubscriptionItem,
   TrustedSender,
   UnsubscribeResult,
+} from './types';
+
+export type {
+  BulkUnsubscribeFailure,
+  BulkUnsubscribeManualItem,
+  BulkUnsubscribeResult,
+  ScreenerOverview,
+  ScreenerPendingItem,
+  ScreenerRuleItem,
+  SubscriptionItem,
 } from './types';
 
 export function buildProxyImageUrl(rawUrl: string): string {
@@ -91,5 +104,45 @@ export const mailUxApi = {
     apiRequest<{ alias: PrivacyAlias }>('/aliases', {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
+    }),
+
+  // M5 Subscriptions & Bulk Unsubscriber
+  listSubscriptions: () =>
+    apiRequest<{ subscriptions: SubscriptionItem[] }>('/subscriptions'),
+
+  bulkUnsubscribe: (payload: { sender_emails: string[]; archive_existing: boolean }) =>
+    apiRequest<BulkUnsubscribeResult>('/subscriptions/bulk-unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // M5 Follow-up Reminders
+  setThreadFollowup: (threadId: string, followup_at: string | null) =>
+    apiRequest<{ ok: boolean; followup_at?: string | null }>(
+      `/threads/${encodeURIComponent(threadId)}/followup`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ followup_at }),
+      },
+    ),
+
+  // M5 The Screener Gatekeeper
+  getScreener: () => apiRequest<ScreenerOverview>('/screener'),
+
+  updateScreenerSettings: (enabled: boolean) =>
+    apiRequest<{ enabled: boolean }>('/screener/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
+
+  decideScreenerSender: (payload: { sender_match: string; decision: 'allow' | 'block' }) =>
+    apiRequest<{ ok: boolean; affected_threads: number }>('/screener/decide', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteScreenerSender: (id: string) =>
+    apiRequest<{ ok: boolean }>(`/screener/senders/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     }),
 };

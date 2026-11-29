@@ -82,6 +82,9 @@ type Service struct {
 	guardMu           sync.RWMutex
 	aiDisabledChecker func(ctx context.Context) bool
 	userActiveChecker func(ctx context.Context, userID uuid.UUID) bool
+	sentSamplesLoader func(ctx context.Context, userID uuid.UUID) ([]string, error)
+	writingStyleLoad  func(ctx context.Context, userID uuid.UUID) (bool, string, error)
+	writingStyleSave  func(ctx context.Context, userID uuid.UUID, enabled bool, profile string) error
 }
 
 func NewService(db *pgxpool.Pool, settingsStore *settings.Store, hub *sse.Hub, logger *slog.Logger) *Service {
@@ -393,6 +396,94 @@ func ChunkText(text string, maxRunes, overlap int) []string {
 		}
 	}
 	return chunks
+}
+
+const maxAttachmentEmbedRunes = 4000
+
+type attachmentEmbedSnippet struct {
+	Filename      string
+	ExtractedText string
+}
+
+func composeMessageEmbeddingText(subject, fromEmail, bodyText string, atts []attachmentEmbedSnippet) string {
+	base := strings.TrimSpace(subject + "\nFrom: " + fromEmail + "\n" + bodyText)
+	if len(atts) == 0 {
+		return base
+	}
+	var attBuilder strings.Builder
+	usedRunes := 0
+	for _, att := range atts {
+		if usedRunes >= maxAttachmentEmbedRunes {
+			break
+		}
+		text := strings.TrimSpace(att.ExtractedText)
+		if text == "" {
+			continue
+		}
+		name := strings.TrimSpace(att.Filename)
+		header := "[Attachment]"
+		if name != "" {
+			header = "[Attachment: " + name + "]"
+		}
+		remaining := maxAttachmentEmbedRunes - usedRunes
+		textRunes := []rune(text)
+		if len(textRunes) > remaining {
+			text = strings.TrimSpace(string(textRunes[:remaining]))
+			if text == "" {
+				break
+			}
+			usedRunes = maxAttachmentEmbedRunes
+		} else {
+			usedRunes += len(textRunes)
+		}
+		if attBuilder.Len() > 0 {
+			attBuilder.WriteString("\n\n")
+		}
+		attBuilder.WriteString(header)
+		attBuilder.WriteByte('\n')
+		attBuilder.WriteString(text)
+	}
+	if attBuilder.Len() == 0 {
+		return base
+	}
+	if base == "" {
+		return attBuilder.String()
+	}
+	return base + "\n\n" + attBuilder.String()
+}
+
+func (s *Service) loadAttachmentTextsForMessages(ctx context.Context, msgIDs []uuid.UUID) map[uuid.UUID][]attachmentEmbedSnippet {
+	if s == nil || s.db == nil || len(msgIDs) == 0 {
+		return nil
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT message_id, COALESCE(filename, ''), COALESCE(extracted_text, '')
+		FROM attachments
+		WHERE message_id = ANY($1)
+		  AND extracted_text <> ''
+		ORDER BY created_at ASC, id ASC
+	`, msgIDs)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Debug("ai.loadAttachmentTextsForMessages: query skipped", "err", err)
+		}
+		return nil
+	}
+	defer rows.Close()
+
+	out := make(map[uuid.UUID][]attachmentEmbedSnippet)
+	for rows.Next() {
+		var mid uuid.UUID
+		var sn attachmentEmbedSnippet
+		if err := rows.Scan(&mid, &sn.Filename, &sn.ExtractedText); err != nil {
+			continue
+		}
+		if strings.TrimSpace(sn.ExtractedText) == "" {
+			continue
+		}
+		out[mid] = append(out[mid], sn)
+	}
+	return out
 }
 
 func (s *Service) ListEmbeddingModels(ctx context.Context) ([]EmbeddingModelRecord, error) {
@@ -780,22 +871,32 @@ func (s *Service) RunReindexJob(ctx context.Context, modelID int) error {
 			return s.markReindexFailed(ctx, modelID, err)
 		}
 
-		batch := make([]msgRow, 0, batchSize)
+		type scannedMsg struct {
+			row              msgRow
+			subj, from, body string
+		}
+		scanned := make([]scannedMsg, 0, batchSize)
+		batchIDs := make([]uuid.UUID, 0, batchSize)
 		for rows.Next() {
-			var r msgRow
-			var subj, from, body string
-			if err := rows.Scan(&r.id, &r.userID, &r.accountID, &subj, &from, &body); err != nil {
+			var sm scannedMsg
+			if err := rows.Scan(&sm.row.id, &sm.row.userID, &sm.row.accountID, &sm.subj, &sm.from, &sm.body); err != nil {
 				rows.Close()
 				return s.markReindexFailed(ctx, modelID, err)
 			}
-			r.text = strings.TrimSpace(subj + "\nFrom: " + from + "\n" + body)
-			batch = append(batch, r)
-			lastID = r.id
+			scanned = append(scanned, sm)
+			batchIDs = append(batchIDs, sm.row.id)
+			lastID = sm.row.id
 		}
 		rows.Close()
 
-		if len(batch) == 0 {
+		if len(scanned) == 0 {
 			break
+		}
+		attMap := s.loadAttachmentTextsForMessages(ctx, batchIDs)
+		batch := make([]msgRow, len(scanned))
+		for i, sm := range scanned {
+			sm.row.text = composeMessageEmbeddingText(sm.subj, sm.from, sm.body, attMap[sm.row.id])
+			batch[i] = sm.row
 		}
 
 		if err := processBatch(batch); err != nil {
@@ -846,21 +947,31 @@ func (s *Service) RunReindexJob(ctx context.Context, modelID int) error {
 		if err != nil {
 			return s.markReindexFailed(ctx, modelID, err)
 		}
-		cBatch := make([]msgRow, 0, batchSize)
+		type catchupMsg struct {
+			row              msgRow
+			subj, from, body string
+		}
+		cScanned := make([]catchupMsg, 0, batchSize)
+		cBatchIDs := make([]uuid.UUID, 0, batchSize)
 		for cRows.Next() {
-			var r msgRow
-			var subj, from, body string
-			if err := cRows.Scan(&r.id, &r.userID, &r.accountID, &subj, &from, &body); err != nil {
+			var cm catchupMsg
+			if err := cRows.Scan(&cm.row.id, &cm.row.userID, &cm.row.accountID, &cm.subj, &cm.from, &cm.body); err != nil {
 				cRows.Close()
 				return s.markReindexFailed(ctx, modelID, err)
 			}
-			r.text = strings.TrimSpace(subj + "\nFrom: " + from + "\n" + body)
-			cBatch = append(cBatch, r)
-			catchupLastID = r.id
+			cScanned = append(cScanned, cm)
+			cBatchIDs = append(cBatchIDs, cm.row.id)
+			catchupLastID = cm.row.id
 		}
 		cRows.Close()
-		if len(cBatch) == 0 {
+		if len(cScanned) == 0 {
 			break
+		}
+		cAttMap := s.loadAttachmentTextsForMessages(ctx, cBatchIDs)
+		cBatch := make([]msgRow, len(cScanned))
+		for i, cm := range cScanned {
+			cm.row.text = composeMessageEmbeddingText(cm.subj, cm.from, cm.body, cAttMap[cm.row.id])
+			cBatch[i] = cm.row
 		}
 		if err := processBatch(cBatch); err != nil {
 			return s.markReindexFailed(ctx, modelID, err)
@@ -988,7 +1099,8 @@ func (s *Service) EmbedSingleMessage(ctx context.Context, messageID uuid.UUID) e
 	if !s.IsUserActive(ctx, userID) {
 		return ErrUserDisabled
 	}
-	chunks := ChunkText(strings.TrimSpace(subj+"\nFrom: "+from+"\n"+body), 800, 100)
+	attMap := s.loadAttachmentTextsForMessages(ctx, []uuid.UUID{messageID})
+	chunks := ChunkText(composeMessageEmbeddingText(subj, from, body, attMap[messageID]), 800, 100)
 	if len(chunks) == 0 {
 		return nil
 	}

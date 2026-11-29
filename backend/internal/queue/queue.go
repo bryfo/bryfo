@@ -28,6 +28,7 @@ const (
 	TaskSendScheduled      = "mail:send_scheduled"
 	TaskSendUndo           = "mail:send_undo"
 	TaskSnoozeWakeup       = "mail:snooze_wakeup"
+	TaskFollowupWakeup     = "mail:followup_wakeup"
 	TaskIMAPWriteback      = "mail:imap_writeback"
 	TaskAppendSent         = "mail:append_sent"
 	TaskFetchBIMI          = "bimi:fetch"
@@ -62,6 +63,11 @@ type UndoSendPayload struct {
 }
 
 type SnoozePayload struct {
+	UserID   uuid.UUID `json:"user_id"`
+	ThreadID uuid.UUID `json:"thread_id"`
+}
+
+type FollowupPayload struct {
 	UserID   uuid.UUID `json:"user_id"`
 	ThreadID uuid.UUID `json:"thread_id"`
 }
@@ -303,6 +309,19 @@ func (c *Client) EnqueueSnoozeWakeup(ctx context.Context, userID, threadID uuid.
 	return ignoreDup(c.enqueueTask(ctx, asynq.NewTask(TaskSnoozeWakeup, payload), opts...))
 }
 
+func (c *Client) EnqueueFollowupWakeup(ctx context.Context, userID, threadID uuid.UUID, followupAt time.Time) error {
+	payload, _ := json.Marshal(FollowupPayload{UserID: userID, ThreadID: threadID})
+	opts := []asynq.Option{
+		asynq.Queue("critical"),
+		asynq.TaskID(fmt.Sprintf("followup:%s:%d", threadID.String(), followupAt.UTC().Unix())),
+		asynq.MaxRetry(3),
+	}
+	if time.Until(followupAt) > 0 {
+		opts = append(opts, asynq.ProcessAt(followupAt.UTC()))
+	}
+	return ignoreDup(c.enqueueTask(ctx, asynq.NewTask(TaskFollowupWakeup, payload), opts...))
+}
+
 func (c *Client) EnqueueIMAPWriteback(ctx context.Context, userID uuid.UUID, action string, targets []mail.IMAPSyncTarget, destRemotePath string) error {
 	payload, _ := json.Marshal(IMAPWritebackPayload{
 		UserID:         userID,
@@ -453,6 +472,7 @@ func NewWorkerWithOptions(
 	w.mux.HandleFunc(TaskSendScheduled, w.handleSendScheduled)
 	w.mux.HandleFunc(TaskSendUndo, w.handleSendUndo)
 	w.mux.HandleFunc(TaskSnoozeWakeup, w.handleSnoozeWakeup)
+	w.mux.HandleFunc(TaskFollowupWakeup, w.handleFollowupWakeup)
 	w.mux.HandleFunc(TaskIMAPWriteback, w.handleIMAPWriteback)
 	w.mux.HandleFunc(TaskAppendSent, w.handleAppendSent)
 	w.mux.HandleFunc(TaskFetchBIMI, w.handleFetchBIMI)
@@ -757,6 +777,38 @@ func (w *Worker) handleSnoozeWakeup(ctx context.Context, t *asynq.Task) error {
 			ThreadID: p.ThreadID.String(),
 			URL:      "/mail?thread=" + p.ThreadID.String(),
 			Tag:      "snooze-" + p.ThreadID.String(),
+		})
+	}
+	return nil
+}
+
+func (w *Worker) handleFollowupWakeup(ctx context.Context, t *asynq.Task) error {
+	var p FollowupPayload
+	if err := json.Unmarshal(t.Payload(), &p); err != nil {
+		return err
+	}
+	if w.mailSvc == nil {
+		return nil
+	}
+	subject, err := w.mailSvc.WakeupFollowupThread(ctx, p.UserID, p.ThreadID)
+	if err != nil {
+		if isDeletedMailResource(err) {
+			if w.logger != nil {
+				w.logger.Info("skipping task for deleted mail resource", "task_type", TaskFollowupWakeup, "thread_id", p.ThreadID, "err", err)
+			}
+			return nil
+		}
+		return err
+	}
+	if subject != "" && w.pushSvc != nil {
+		_ = w.pushSvc.SendToUser(ctx, p.UserID, extras.PushPayload{
+			Title:    "跟进提醒：尚未收到回复",
+			TitleEN:  "Follow-up reminder: No reply yet",
+			Body:     subject,
+			BodyEN:   subject,
+			ThreadID: p.ThreadID.String(),
+			URL:      "/mail?thread=" + p.ThreadID.String(),
+			Tag:      "followup-" + p.ThreadID.String(),
 		})
 	}
 	return nil

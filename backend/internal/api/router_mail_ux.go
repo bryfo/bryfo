@@ -61,6 +61,15 @@ func (s *Server) registerMailUXRoutes(r chi.Router) {
 	r.Post("/messages/{id}/rsvp", s.handleCalendarRSVP)
 	r.Get("/push/preferences", s.handleGetPushPreferences)
 	r.Put("/push/preferences", s.handleSavePushPreferences)
+
+	// M5 全局订阅体检与一键批量退订、无人回复跟进提醒、The Screener 陌生发件人门禁
+	r.Get("/subscriptions", s.handleListSubscriptions)
+	r.Post("/subscriptions/bulk-unsubscribe", s.handleBulkUnsubscribe)
+	r.Post("/threads/{id}/followup", s.handleSetThreadFollowup)
+	r.Get("/screener", s.handleGetScreener)
+	r.Put("/screener/settings", s.handleUpdateScreenerSettings)
+	r.Post("/screener/decide", s.handleDecideScreenerSender)
+	r.Delete("/screener/senders/{id}", s.handleDeleteScreenerSender)
 }
 
 func (s *Server) handleBackfillAccountUX(w http.ResponseWriter, r *http.Request) {
@@ -851,4 +860,183 @@ func (s *Server) handleSavePushPreferences(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"preferences": saved})
+}
+
+// ============================================================
+// M5 Bulk Unsubscriber, Follow-up Reminders & The Screener
+// ============================================================
+
+func (s *Server) handleListSubscriptions(w http.ResponseWriter, r *http.Request) {
+	sess := auth.SessionFromContext(r.Context())
+	items, err := s.mailSvc.ListSubscriptions(r.Context(), sess.UserID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"subscriptions": items})
+}
+
+func (s *Server) handleBulkUnsubscribe(w http.ResponseWriter, r *http.Request) {
+	if !enforceRateLimit(w, r, s.effectiveRedis(), "bulk_unsub", 10, 10*time.Minute) {
+		return
+	}
+	sess := auth.SessionFromContext(r.Context())
+	var body mail.BulkUnsubscribeInput
+	if err := decodeJSON(r, &body); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error(), nil)
+		return
+	}
+	res, err := s.mailSvc.BulkUnsubscribe(r.Context(), sess.UserID, body)
+	if err != nil {
+		switch {
+		case errors.Is(err, mail.ErrInvalidBulkUnsubscribeCount):
+			writeAPIError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error(), nil)
+		case writeMailSendDomainError(w, err):
+			return
+		default:
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleSetThreadFollowup(w http.ResponseWriter, r *http.Request) {
+	sess := auth.SessionFromContext(r.Context())
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid thread id", nil)
+		return
+	}
+	var body struct {
+		FollowupAt *string `json:"followup_at"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error(), nil)
+		return
+	}
+
+	var parsedAt *time.Time
+	if body.FollowupAt != nil {
+		raw := strings.TrimSpace(*body.FollowupAt)
+		if raw != "" {
+			t, parseErr := time.Parse(time.RFC3339Nano, raw)
+			if parseErr != nil {
+				t, parseErr = time.Parse(time.RFC3339, raw)
+			}
+			if parseErr != nil {
+				writeAPIError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid followup_at timestamp (expected RFC3339)", nil)
+				return
+			}
+			utc := t.UTC()
+			parsedAt = &utc
+		}
+	}
+
+	saved, err := s.mailSvc.SetThreadFollowup(r.Context(), sess.UserID, id, parsedAt)
+	if err != nil {
+		switch {
+		case errors.Is(err, mail.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "thread not found")
+		case writeMailSendDomainError(w, err):
+			return
+		default:
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		OK         bool       `json:"ok"`
+		FollowupAt *time.Time `json:"followup_at"`
+	}{
+		OK:         true,
+		FollowupAt: saved,
+	})
+}
+
+func (s *Server) handleGetScreener(w http.ResponseWriter, r *http.Request) {
+	sess := auth.SessionFromContext(r.Context())
+	ov, err := s.mailSvc.GetScreenerOverview(r.Context(), sess.UserID)
+	if err != nil {
+		if errors.Is(err, mail.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "user not found")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, ov)
+}
+
+func (s *Server) handleUpdateScreenerSettings(w http.ResponseWriter, r *http.Request) {
+	sess := auth.SessionFromContext(r.Context())
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := decodeJSON(r, &body); err != nil || body.Enabled == nil {
+		writeAPIError(w, http.StatusBadRequest, "VALIDATION_ERROR", "enabled boolean is required", nil)
+		return
+	}
+	enabled, err := s.mailSvc.SetScreenerEnabled(r.Context(), sess.UserID, *body.Enabled)
+	if err != nil {
+		switch {
+		case errors.Is(err, mail.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "user not found")
+		case writeMailSendDomainError(w, err):
+			return
+		default:
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": enabled})
+}
+
+func (s *Server) handleDecideScreenerSender(w http.ResponseWriter, r *http.Request) {
+	sess := auth.SessionFromContext(r.Context())
+	var body struct {
+		SenderMatch string `json:"sender_match"`
+		Decision    string `json:"decision"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error(), nil)
+		return
+	}
+	affected, err := s.mailSvc.DecideScreenerSender(r.Context(), sess.UserID, body.SenderMatch, body.Decision)
+	if err != nil {
+		switch {
+		case errors.Is(err, mail.ErrInvalidScreenerInput):
+			writeAPIError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error(), nil)
+		case writeMailSendDomainError(w, err):
+			return
+		default:
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":               true,
+		"affected_threads": affected,
+	})
+}
+
+func (s *Server) handleDeleteScreenerSender(w http.ResponseWriter, r *http.Request) {
+	sess := auth.SessionFromContext(r.Context())
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid screener rule id", nil)
+		return
+	}
+	if err := s.mailSvc.DeleteScreenerSender(r.Context(), sess.UserID, id); err != nil {
+		switch {
+		case errors.Is(err, mail.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "screener sender rule not found")
+		case writeMailSendDomainError(w, err):
+			return
+		default:
+			writeErr(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

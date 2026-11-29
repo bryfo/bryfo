@@ -37,12 +37,17 @@ const CommandPalette = lazy(() =>
 const AddAccountModal = lazy(() =>
   import('@/components/AddAccountModal').then((mod) => ({ default: mod.AddAccountModal })),
 );
+const SubscriptionsModal = lazy(() =>
+  import('@/components/SubscriptionsModal').then((mod) => ({ default: mod.SubscriptionsModal })),
+);
 
 const THREAD_PAGE_SIZE = 50;
 
 const VALID_FOLDERS = new Set<FolderKey>([
   'inbox',
+  'screener',
   'snoozed',
+  'awaiting',
   'starred',
   'sent',
   'drafts',
@@ -174,6 +179,9 @@ export function App() {
   const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [addAccountMounted, setAddAccountMounted] = useState(false);
 
+  const [subscriptionsOpen, setSubscriptionsOpen] = useState(false);
+  const [subscriptionsMounted, setSubscriptionsMounted] = useState(false);
+
   const [commandOpen, setCommandOpen] = useState(false);
   const [commandMounted, setCommandMounted] = useState(false);
 
@@ -220,6 +228,7 @@ export function App() {
     setComposeOpen(false);
     setCommandOpen(false);
     setAddAccountOpen(false);
+    setSubscriptionsOpen(false);
     setShortcutsOpen(false);
     setDismissThreadOverlaysSignal((v) => v + 1);
   }, [closeMobileOverlays]);
@@ -249,6 +258,12 @@ export function App() {
     closeMobileOverlays();
     setAddAccountMounted(true);
     setAddAccountOpen(true);
+  }, [closeMobileOverlays]);
+
+  const openSubscriptions = useCallback(() => {
+    closeMobileOverlays();
+    setSubscriptionsMounted(true);
+    setSubscriptionsOpen(true);
   }, [closeMobileOverlays]);
 
   const toggleAISidebar = useCallback((force?: boolean) => {
@@ -574,6 +589,7 @@ export function App() {
     void qc.invalidateQueries({ queryKey: ['drafts'] });
     void qc.invalidateQueries({ queryKey: ['scheduled'] });
     void qc.invalidateQueries({ queryKey: ['mcp', 'pending'] });
+    void qc.invalidateQueries({ queryKey: ['screener'] });
     if (selectedThreadId) {
       void qc.invalidateQueries({ queryKey: ['thread', selectedThreadId] });
     }
@@ -888,6 +904,19 @@ export function App() {
     [activeFolder, refreshAll, selectedThreadId, t],
   );
 
+  const handleSetFollowup = useCallback(
+    async (threadId: string, followupAt: string | null) => {
+      await mailUxApi.setThreadFollowup(threadId, followupAt);
+      toast.success(
+        followupAt
+          ? t('mail:threadView.followupSetToast')
+          : t('mail:threadView.followupClearedToast'),
+      );
+      refreshAll();
+    },
+    [refreshAll, t],
+  );
+
   const handleToggleLabel = useCallback(
     async (threadId: string, labelId: string, hasLabel: boolean) => {
       if (hasLabel) {
@@ -1036,7 +1065,7 @@ export function App() {
       const tag = (e.target as HTMLElement | null)?.tagName;
       const editable = (e.target as HTMLElement | null)?.isContentEditable;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || editable) return;
-      if (composeOpen || addAccountOpen || commandOpen || settingsOpen || mcpModalOpen) return;
+      if (composeOpen || addAccountOpen || subscriptionsOpen || commandOpen || settingsOpen || mcpModalOpen) return;
 
       if (e.key === '?') {
         e.preventDefault();
@@ -1078,6 +1107,7 @@ export function App() {
     selectedThreadId,
     composeOpen,
     addAccountOpen,
+    subscriptionsOpen,
     commandOpen,
     settingsOpen,
     mcpModalOpen,
@@ -1320,6 +1350,9 @@ export function App() {
       onCompose={() => openCompose(null, null)}
       onAddAccount={openAddAccount}
       onOpenSettings={handleOpenSettingsAccounts}
+      screenerCount={unreadQuery.data?.screener_count ?? 0}
+      onOpenScreener={() => handleSelectFolder('screener')}
+      onOpenRulesSettings={() => openSettings('rules')}
     />
   );
 
@@ -1355,6 +1388,7 @@ export function App() {
       }}
       onPermanentDelete={handlePermanentDeleteThread}
       onSnooze={handleSnoozeThread}
+      onSetFollowup={handleSetFollowup}
       onToggleLabel={handleToggleLabel}
       onAskAI={() => toggleAISidebar(true)}
       onOpenComposePrefill={(prefill) => openCompose(null, prefill)}
@@ -1532,6 +1566,7 @@ export function App() {
           onSyncAccount={handleSyncAccount}
           onToggleAI={handleToggleAINoArg}
           onOpenMCPApprovals={handleOpenMCPApprovals}
+          onOpenSubscriptions={openSubscriptions}
           onOpenSettings={handleOpenSettingsAccounts}
           onOpenBilling={billingEnabled ? handleOpenBilling : undefined}
           onOpenAdmin={user.role === 'admin' ? handleOpenAdmin : undefined}
@@ -1630,6 +1665,29 @@ export function App() {
         </ErrorBoundary>
       )}
 
+      {subscriptionsMounted && (
+        <ErrorBoundary variant="inline" resetKey={String(subscriptionsOpen)}>
+          <Suspense fallback={null}>
+            <SubscriptionsModal
+              isOpen={subscriptionsOpen}
+              onOpenChange={setSubscriptionsOpen}
+              onChanged={refreshAll}
+              onOpenComposeMailto={(mailtoUri) => {
+                const stripped = mailtoUri.replace(/^mailto:/i, '');
+                const qIdx = stripped.indexOf('?');
+                const addr = (qIdx >= 0 ? stripped.slice(0, qIdx) : stripped).trim();
+                const sp = new URLSearchParams(qIdx >= 0 ? stripped.slice(qIdx + 1) : '');
+                openCompose(null, {
+                  to: addr ? [decodeURIComponent(addr)] : [],
+                  subject: sp.get('subject') || undefined,
+                  body_text: sp.get('body') || undefined,
+                });
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+
       {commandMounted && (
         <ErrorBoundary variant="inline" resetKey={String(commandOpen)}>
           <Suspense fallback={null}>
@@ -1642,6 +1700,7 @@ export function App() {
               onCompose={() => openCompose(null, null)}
               onToggleAI={() => toggleAISidebar()}
               onOpenMCPApprovals={openMcpModal}
+              onOpenSubscriptions={openSubscriptions}
               onAddAccount={openAddAccount}
               onOpenSettings={(tab) => openSettings(tab ?? 'accounts')}
               onOpenShortcuts={() => setShortcutsOpen(true)}

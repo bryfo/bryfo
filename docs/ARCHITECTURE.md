@@ -104,7 +104,7 @@ Bryfo compiles into one binary (`/usr/local/bin/bryfo`) configured by `APP_MODE`
 ### Key Package Map (`backend/internal/`)
 
 - **`config/`**: Loads environment variables (including optional `.env` / `../deploy/.env`), resolves PostgreSQL DSN (`DATABASE_URL` or `PG*` components with URL-encoding), and applies `DEPLOYMENT_MODE` defaults (`self_hosted` vs `cloud`).
-- **`db/`**: `pgx` connection pooling (`DB_MAX_CONNS`), embedded SQL migrations `0001`-`0017` guarded by `pg_advisory_lock(7418529630147)` and SHA-256 `schema_migrations.checksum` verification.
+- **`db/`**: `pgx` connection pooling (`DB_MAX_CONNS`), embedded SQL migrations `0001`-`0018` guarded by `pg_advisory_lock(7418529630147)` and SHA-256 `schema_migrations.checksum` verification.
 - **`crypto/`**: Multi-key AES-256-GCM `KeyRing` (`CREDENTIALS_ENCRYPTION_KEYS`) envelope encryption for database secrets and `bryfo rotate-keys` key rotation across 5 PostgreSQL tables (`mail_accounts`, `system_settings`, `users.totp_secret_enc`, `privacy_alias_configs`, `user_ai_configs`) plus live Valkey `privacy:sess:*` and `totp:pending:*` envelopes.
 - **`mailserver/`**: Managed Stalwart v1.2.1 JMAP control plane (`mailserver_domains`, `managed_mailboxes`, `mailserver_cleanup_tasks`), DNS ownership/MX/SPF/DKIM/DMARC verifier, plan entitlement sync, and graceful worker drain.
 - **`netguard/` & `mail/ssrf.go`**: Pre-dial DNS resolution, private/reserved CIDR rejection, literal-IP socket dialing, and redirect target re-validation (max 3 hops).
@@ -144,7 +144,7 @@ sequenceDiagram
 
 - **Streaming Hydration**: Messages are streamed iteratively using `fetchCmd.Next()` instead of `.Collect()` to bound per-worker memory usage even on large mailboxes.
 - **Cloud Active-Window Tiering**: When `DEPLOYMENT_MODE=cloud`, `user:active:<uid>` keys in Valkey track recently active tenants so long-lived IMAP `IDLE` connections scale within active windows instead of keeping idle sockets open indefinitely.
-- **Automated Processing & Deduplication**: Virtual `\All` / `[Gmail]/All Mail` folders (`is_all_mail`) skip redundant bulk syncs when dedicated Inbox/Sent folders exist while remaining addressable for archive moves and on-demand raw lookups. Newly synced Inbox messages evaluate Rules, auto-collect Contacts, enqueue AI classification/embeddings, and defer immediate Web Push when `primary_only` notifications are enabled so only AI-verified `primary` threads trigger push alerts (`/mail?thread=<id>`).
+- **Automated Processing, Screener, Follow-Up & Attachment Indexing**: Virtual `\All` / `[Gmail]/All Mail` folders (`is_all_mail`) skip redundant bulk syncs when dedicated Inbox/Sent folders exist while remaining addressable for archive moves and on-demand raw lookups. Non-inline local attachments `<= 2 MiB` (`.txt`, `.csv`, `.html`, `.docx`, `.xlsx`, `.pptx`, `.pdf`) undergo bounded pure-Go text extraction (`8 MiB` decompression cap, `4,000`-rune per-message ceiling) into `attachments.extracted_text` and `messages.search_text`. Incoming external replies automatically clear pending thread `followup_at` reminders (`TaskFollowupWakeup` bumps unanswered threads back to Inbox upon expiry). When `users.screener_enabled=true`, first-time external senders not in prior sent recipients, `trusted_senders`, or `screener_senders('allow')` are held in `screener_status='pending'` with Web Push and automatic AI classification suppressed until approved.
 
 ### 3.2 Outbound Send, Undo Window & Scheduled Delivery
 

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"bryfo/internal/billing"
 	"bryfo/internal/config"
@@ -131,24 +132,27 @@ type Folder struct {
 }
 
 type ThreadSummary struct {
-	ID             uuid.UUID  `json:"id"`
-	AccountID      uuid.UUID  `json:"account_id"`
-	AccountEmail   string     `json:"account_email"`
-	AccountName    string     `json:"account_name"`
-	AccountColor   string     `json:"account_color"`
-	Subject        string     `json:"subject"`
-	Snippet        string     `json:"snippet"`
-	Participants   []Address  `json:"participants"`
-	PrimarySender  string     `json:"primary_sender"`
-	MessageCount   int        `json:"message_count"`
-	UnreadCount    int        `json:"unread_count"`
-	IsStarred      bool       `json:"is_starred"`
-	HasAttachments bool       `json:"has_attachments"`
-	PrimaryRole    string     `json:"primary_role"`
-	AICategory     string     `json:"ai_category,omitempty"`
-	SnoozedUntil   *time.Time `json:"snoozed_until,omitempty"`
-	Labels         []Label    `json:"labels"`
-	LastMessageAt  time.Time  `json:"last_message_at"`
+	ID                uuid.UUID  `json:"id"`
+	AccountID         uuid.UUID  `json:"account_id"`
+	AccountEmail      string     `json:"account_email"`
+	AccountName       string     `json:"account_name"`
+	AccountColor      string     `json:"account_color"`
+	Subject           string     `json:"subject"`
+	Snippet           string     `json:"snippet"`
+	Participants      []Address  `json:"participants"`
+	PrimarySender     string     `json:"primary_sender"`
+	MessageCount      int        `json:"message_count"`
+	UnreadCount       int        `json:"unread_count"`
+	IsStarred         bool       `json:"is_starred"`
+	HasAttachments    bool       `json:"has_attachments"`
+	PrimaryRole       string     `json:"primary_role"`
+	AICategory        string     `json:"ai_category,omitempty"`
+	SnoozedUntil      *time.Time `json:"snoozed_until,omitempty"`
+	FollowupAt        *time.Time `json:"followup_at,omitempty"`
+	FollowupTriggered bool       `json:"followup_triggered"`
+	ScreenerStatus    string     `json:"screener_status"`
+	Labels            []Label    `json:"labels"`
+	LastMessageAt     time.Time  `json:"last_message_at"`
 }
 
 type AttachmentMeta struct {
@@ -210,10 +214,13 @@ type ThreadFilter struct {
 }
 
 type UnreadSummary struct {
-	TotalInbox  int            `json:"total_inbox"`
-	ByAccount   map[string]int `json:"by_account"`
-	ByRole      map[string]int `json:"by_role"`
-	TotalByRole map[string]int `json:"total_by_role"`
+	TotalInbox       int            `json:"total_inbox"`
+	ByAccount        map[string]int `json:"by_account"`
+	ByRole           map[string]int `json:"by_role"`
+	TotalByRole      map[string]int `json:"total_by_role"`
+	AwaitingCount    int            `json:"awaiting_count"`
+	FollowupDueCount int            `json:"followup_due_count"`
+	ScreenerCount    int            `json:"screener_count"`
 }
 
 type Label struct {
@@ -236,6 +243,7 @@ type SendRequest struct {
 	References       []string             `json:"references"`
 	AttachmentIDs    []uuid.UUID          `json:"attachment_ids"`
 	ScheduledAt      *time.Time           `json:"scheduled_at,omitempty"`
+	FollowupAt       *time.Time           `json:"followup_at,omitempty"`
 	DraftID          *uuid.UUID           `json:"draft_id,omitempty"`
 	UndoSeconds      *int                 `json:"undo_seconds,omitempty"`
 	ExtraAttachments []OutgoingAttachment `json:"-"`
@@ -1381,17 +1389,23 @@ func (s *Service) ingestStreamedMessageWithResult(
 					var existingAttCnt int
 					_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM attachments WHERE message_id = $1 AND user_id = $2`, existingID, acc.UserID).Scan(&existingAttCnt)
 					if existingAttCnt == 0 {
+						remainingAttRunes := MaxAttachmentSearchTextRunes
+						var bfAttNames []string
+						var bfAttTexts []string
 						for idx, att := range parsed.Attachments {
 							attSize := int64(len(att.Content))
 							partSpec := fmt.Sprintf("idx:%d:%s", idx, att.Filename)
+							if !att.IsInline {
+								bfAttNames = append(bfAttNames, att.Filename)
+							}
 							remoteOnly := s.shouldStoreRemotely(attSize) || (s.quotaChecker != nil && s.quotaChecker(ctx, acc.UserID, backfillAddedBytes+attSize) != nil)
 							if remoteOnly {
 								_, _ = tx.Exec(ctx, `
 									INSERT INTO attachments (
 										user_id, message_id, filename, content_type, size_bytes, content_id, is_inline,
-										blob_key, stored_remotely, imap_part_spec
+										blob_key, stored_remotely, imap_part_spec, extracted_text
 									)
-									VALUES ($1, $2, $3, $4, $5, $6, $7, '', TRUE, $8)
+									VALUES ($1, $2, $3, $4, $5, $6, $7, '', TRUE, $8, '')
 								`, acc.UserID, existingID, att.Filename, att.ContentType, attSize, att.ContentID, att.IsInline, partSpec)
 								continue
 							}
@@ -1401,13 +1415,32 @@ func (s *Service) ingestStreamedMessageWithResult(
 							}
 							backfillBlobs = append(backfillBlobs, bKey)
 							backfillAddedBytes += attSize
+							extText := ""
+							if ShouldExtractAttachmentText(att.IsInline, false, attSize) && remainingAttRunes > 0 {
+								extText = truncateSearchRunes(ExtractAttachmentSearchText(att.Filename, att.ContentType, att.Content), remainingAttRunes)
+								remainingAttRunes -= utf8.RuneCountInString(extText)
+								if extText != "" {
+									bfAttTexts = append(bfAttTexts, extText)
+								}
+							}
 							_, _ = tx.Exec(ctx, `
 								INSERT INTO attachments (
 									user_id, message_id, filename, content_type, size_bytes, content_id, is_inline,
-									blob_key, blob_sha256, stored_remotely, imap_part_spec
+									blob_key, blob_sha256, stored_remotely, imap_part_spec, extracted_text
 								)
-								VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, FALSE, $10)
-							`, acc.UserID, existingID, att.Filename, att.ContentType, attSize, att.ContentID, att.IsInline, bKey, storage.SHA256Hex(att.Content), partSpec)
+								VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, FALSE, $10, $11)
+							`, acc.UserID, existingID, att.Filename, att.ContentType, attSize, att.ContentID, att.IsInline, bKey, storage.SHA256Hex(att.Content), partSpec, extText)
+						}
+						if len(bfAttNames) > 0 || len(bfAttTexts) > 0 {
+							updatedSearch := BuildSearchTextWithAttachments(
+								parsed.Subject,
+								parsed.From,
+								parsed.To,
+								effectiveSearchBodyText(parsed.BodyText, parsed.BodyHTML),
+								bfAttNames,
+								bfAttTexts,
+							)
+							_, _ = tx.Exec(ctx, `UPDATE messages SET search_text = $1 WHERE id = $2 AND user_id = $3`, updatedSearch, existingID, acc.UserID)
 						}
 					}
 				}
@@ -1503,12 +1536,20 @@ func (s *Service) ingestStreamedMessageWithResult(
 		blobSHA        string
 		storedRemotely bool
 		imapPartSpec   string
+		extractedText  string
 	}
 	storedAtts := make([]storedAtt, 0, len(parsed.Attachments))
+	remainingAttRunes := MaxAttachmentSearchTextRunes
+	var attNames []string
+	var attTexts []string
+
 	if !oversized && s.blobs != nil {
 		for idx, att := range parsed.Attachments {
 			attSize := int64(len(att.Content))
 			partSpec := fmt.Sprintf("idx:%d:%s", idx, att.Filename)
+			if !att.IsInline {
+				attNames = append(attNames, att.Filename)
+			}
 			if isOfflineImport {
 				if s.quotaChecker != nil {
 					if qErr := s.quotaChecker(ctx, acc.UserID, addedStorageBytes+attSize); qErr != nil {
@@ -1521,11 +1562,20 @@ func (s *Service) ingestStreamedMessageWithResult(
 				}
 				writtenBlobs = append(writtenBlobs, bKey)
 				addedStorageBytes += attSize
+				extText := ""
+				if ShouldExtractAttachmentText(att.IsInline, false, attSize) && remainingAttRunes > 0 {
+					extText = truncateSearchRunes(ExtractAttachmentSearchText(att.Filename, att.ContentType, att.Content), remainingAttRunes)
+					remainingAttRunes -= utf8.RuneCountInString(extText)
+					if extText != "" {
+						attTexts = append(attTexts, extText)
+					}
+				}
 				storedAtts = append(storedAtts, storedAtt{
-					meta:         att,
-					blobKey:      bKey,
-					blobSHA:      storage.SHA256Hex(att.Content),
-					imapPartSpec: partSpec,
+					meta:          att,
+					blobKey:       bKey,
+					blobSHA:       storage.SHA256Hex(att.Content),
+					imapPartSpec:  partSpec,
+					extractedText: extText,
 				})
 				continue
 			}
@@ -1551,13 +1601,47 @@ func (s *Service) ingestStreamedMessageWithResult(
 			}
 			writtenBlobs = append(writtenBlobs, bKey)
 			addedStorageBytes += attSize
+			extText := ""
+			if ShouldExtractAttachmentText(att.IsInline, false, attSize) && remainingAttRunes > 0 {
+				extText = truncateSearchRunes(ExtractAttachmentSearchText(att.Filename, att.ContentType, att.Content), remainingAttRunes)
+				remainingAttRunes -= utf8.RuneCountInString(extText)
+				if extText != "" {
+					attTexts = append(attTexts, extText)
+				}
+			}
 			storedAtts = append(storedAtts, storedAtt{
-				meta:         att,
-				blobKey:      bKey,
-				blobSHA:      storage.SHA256Hex(att.Content),
-				imapPartSpec: partSpec,
+				meta:          att,
+				blobKey:       bKey,
+				blobSHA:       storage.SHA256Hex(att.Content),
+				imapPartSpec:  partSpec,
+				extractedText: extText,
 			})
 		}
+	} else if !oversized && len(parsed.Attachments) > 0 {
+		for _, att := range parsed.Attachments {
+			if att.IsInline {
+				continue
+			}
+			attNames = append(attNames, att.Filename)
+			attSize := int64(len(att.Content))
+			if ShouldExtractAttachmentText(false, false, attSize) && remainingAttRunes > 0 {
+				extText := truncateSearchRunes(ExtractAttachmentSearchText(att.Filename, att.ContentType, att.Content), remainingAttRunes)
+				remainingAttRunes -= utf8.RuneCountInString(extText)
+				if extText != "" {
+					attTexts = append(attTexts, extText)
+				}
+			}
+		}
+	}
+	if len(attNames) > 0 || len(attTexts) > 0 {
+		parsed.SearchText = BuildSearchTextWithAttachments(
+			parsed.Subject,
+			parsed.From,
+			parsed.To,
+			effectiveSearchBodyText(parsed.BodyText, parsed.BodyHTML),
+			attNames,
+			attTexts,
+		)
 	}
 
 	tx, err := s.db.Begin(ctx)
@@ -1568,6 +1652,7 @@ func (s *Service) ingestStreamedMessageWithResult(
 
 	// 解析归属线程：优先命中同账号已有消息的 Message-ID / References
 	var threadID uuid.UUID
+	threadAlreadyApproved := false
 	candidateRefs := CollectCandidateRefIDs(parsed.RFCMessageID, parsed.InReplyTo, parsed.References)
 	if len(candidateRefs) > 0 {
 		err = tx.QueryRow(ctx, `
@@ -1578,11 +1663,19 @@ func (s *Service) ingestStreamedMessageWithResult(
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return false, fmt.Errorf("lookup thread by ref: %w", err)
 		}
+		if threadID != uuid.Nil {
+			var curStatus string
+			if sErr := tx.QueryRow(ctx, `SELECT COALESCE(screener_status, 'approved') FROM threads WHERE id = $1 AND user_id = $2`, threadID, acc.UserID).Scan(&curStatus); sErr == nil && curStatus == "approved" {
+				threadAlreadyApproved = true
+			}
+		}
 	}
 
 	threadKey := DeriveThreadKey(parsed.RFCMessageID, parsed.InReplyTo, parsed.References, parsed.Subject)
 	if threadID == uuid.Nil {
 		participantsJSON, _ := json.Marshal([]Address{parsed.From})
+		var createdThread bool
+		var curStatus string
 		err = tx.QueryRow(ctx, `
 			INSERT INTO threads (
 				user_id, account_id, thread_key, subject, snippet,
@@ -1591,12 +1684,15 @@ func (s *Service) ingestStreamedMessageWithResult(
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			ON CONFLICT (account_id, thread_key) DO UPDATE
 				SET thread_key = EXCLUDED.thread_key
-			RETURNING id
+			RETURNING id, (xmax = 0) AS created_thread, COALESCE(screener_status, 'approved')
 		`, acc.UserID, acc.ID, threadKey, parsed.Subject, parsed.Snippet,
 			participantsJSON, parsed.From.Email, folderRole, parsed.SentAt,
-		).Scan(&threadID)
+		).Scan(&threadID, &createdThread, &curStatus)
 		if err != nil {
 			return false, fmt.Errorf("upsert thread: %w", err)
+		}
+		if !createdThread && curStatus == "approved" {
+			threadAlreadyApproved = true
 		}
 	}
 
@@ -1668,22 +1764,46 @@ func (s *Service) ingestStreamedMessageWithResult(
 		return false, fmt.Errorf("insert message: %w", err)
 	}
 
+	screenerStatus := "approved"
 	if inserted {
 		for _, sa := range storedAtts {
 			_, err := tx.Exec(ctx, `
 				INSERT INTO attachments (
 					user_id, message_id, filename, content_type, size_bytes, content_id, is_inline,
-					blob_key, blob_sha256, stored_remotely, imap_part_spec
+					blob_key, blob_sha256, stored_remotely, imap_part_spec, extracted_text
 				)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10, $11)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10, $11, $12)
 			`, acc.UserID, msgID, sa.meta.Filename, sa.meta.ContentType, int64(len(sa.meta.Content)), sa.meta.ContentID, sa.meta.IsInline,
-				sa.blobKey, sa.blobSHA, sa.storedRemotely, sa.imapPartSpec)
+				sa.blobKey, sa.blobSHA, sa.storedRemotely, sa.imapPartSpec, sa.extractedText)
 			if err != nil {
 				return false, fmt.Errorf("insert attachment: %w", err)
 			}
 		}
 		if addedStorageBytes > 0 {
 			_, _ = tx.Exec(ctx, `UPDATE users SET storage_used_bytes = COALESCE(storage_used_bytes, 0) + $2 WHERE id = $1`, acc.UserID, addedStorageBytes)
+		}
+
+		isOwnSender := isOwnSenderAddressTx(ctx, tx, acc, parsed.From.Email)
+		if !isDraft && !isOwnSender {
+			_, _ = tx.Exec(ctx, `
+				UPDATE threads
+				SET followup_at = NULL, followup_triggered = FALSE
+				WHERE id = $1 AND user_id = $2 AND followup_at IS NOT NULL
+			`, threadID, acc.UserID)
+		}
+
+		screenerStatus = s.evaluateScreenerOnIngestTx(
+			ctx, tx, acc, msgID, folderRole, isDraft, isOwnSender, parsed.From.Email, threadAlreadyApproved,
+		)
+		if screenerStatus == "blocked" {
+			_, _ = tx.Exec(ctx, `UPDATE messages SET is_read = TRUE WHERE id = $1 AND user_id = $2`, msgID, acc.UserID)
+			if archiveFolderID := s.resolveTargetFolderIDTx(ctx, tx, acc.UserID, acc.ID, "archive"); archiveFolderID != uuid.Nil && archiveFolderID != folderID {
+				_, _ = tx.Exec(ctx, `
+					UPDATE messages
+					SET folder_id = $1, imap_uid = NULL
+					WHERE id = $2 AND user_id = $3
+				`, archiveFolderID, msgID, acc.UserID)
+			}
 		}
 	} else {
 		// Concurrent duplicate hit: clean up newly written redundant blobs after commit.
@@ -1693,6 +1813,35 @@ func (s *Service) ingestStreamedMessageWithResult(
 	// 重算线程聚合字段
 	if err := recomputeThreadTx(ctx, tx, threadID); err != nil {
 		return false, err
+	}
+	if inserted {
+		switch screenerStatus {
+		case "blocked":
+			_, _ = tx.Exec(ctx, `
+				UPDATE threads
+				SET screener_status = 'blocked',
+				    primary_role = 'archive',
+				    unread_count = 0,
+				    updated_at = now()
+				WHERE id = $1 AND user_id = $2
+			`, threadID, acc.UserID)
+		case "pending":
+			_, _ = tx.Exec(ctx, `
+				UPDATE threads
+				SET screener_status = 'pending',
+				    updated_at = now()
+				WHERE id = $1 AND user_id = $2
+			`, threadID, acc.UserID)
+		default:
+			if !isDraft {
+				_, _ = tx.Exec(ctx, `
+					UPDATE threads
+					SET screener_status = 'approved',
+					    updated_at = now()
+					WHERE id = $1 AND user_id = $2 AND screener_status = 'pending'
+				`, threadID, acc.UserID)
+			}
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -1704,12 +1853,51 @@ func (s *Service) ingestStreamedMessageWithResult(
 		return false, nil
 	}
 
-	s.recordContactsFromParsedEmail(ctx, acc.UserID, acc.Email, parsed)
+	if screenerStatus == "blocked" {
+		if imapUID > 0 {
+			var srcRemotePath string
+			if s.db.QueryRow(ctx, `SELECT remote_path FROM folders WHERE id = $1 AND user_id = $2`, folderID, acc.UserID).Scan(&srcRemotePath) == nil && srcRemotePath != "" {
+				targets := []IMAPSyncTarget{{
+					AccountID:  acc.ID,
+					RemotePath: srcRemotePath,
+					FolderRole: folderRole,
+					UID:        imapUID,
+					MessageID:  msgID,
+				}}
+				s.dispatchIMAPWriteback(ctx, acc.UserID, "mark_read", targets, "")
+				s.dispatchIMAPWriteback(ctx, acc.UserID, "archive", targets, "")
+			}
+		}
+		if s.onIngested != nil {
+			s.onIngested(ctx, IngestEvent{
+				UserID:     acc.UserID,
+				AccountID:  acc.ID,
+				ThreadID:   threadID,
+				MessageID:  msgID,
+				FolderRole: "archive",
+				FromEmail:  parsed.From.Email,
+				Subject:    parsed.Subject,
+				Snippet:    parsed.Snippet,
+				BodyText:   parsed.BodyText,
+				IsNew:      true,
+				IsRead:     true,
+				SkipAI:     true,
+			})
+		}
+		return true, nil
+	}
+
+	if screenerStatus == "approved" {
+		s.recordContactsFromParsedEmail(ctx, acc.UserID, acc.Email, parsed)
+	}
 
 	// 新邮件入库后按优先级执行服务端分拣规则（archive / mark_read / add_label / move_trash / skip_ai）
 	ruleRes := s.applyRulesToIngestedMessage(ctx, acc.UserID, threadID, folderRole, parsed)
 	effectiveRead := isRead || ruleRes.MarkRead
 	effectiveRole := folderRole
+	if screenerStatus == "pending" {
+		effectiveRole = "screener"
+	}
 	if ruleRes.MoveTrash {
 		effectiveRole = "trash"
 	} else if ruleRes.Archive {
@@ -1729,7 +1917,7 @@ func (s *Service) ingestStreamedMessageWithResult(
 			BodyText:   parsed.BodyText,
 			IsNew:      true,
 			IsRead:     effectiveRead,
-			SkipAI:     ruleRes.SkipAI,
+			SkipAI:     ruleRes.SkipAI || screenerStatus != "approved",
 		})
 	}
 	return true, nil
@@ -1751,10 +1939,18 @@ func recomputeThreadTx(ctx context.Context, tx pgx.Tx, threadID uuid.UUID) error
 		    unread_count = sub.unread_cnt,
 		    is_starred = sub.starred,
 		    has_attachments = sub.has_att,
-		    last_message_at = COALESCE(sub.non_draft_last_at, sub.last_at),
+		    last_message_at = CASE
+		        WHEN COALESCE(t.followup_triggered, FALSE) = TRUE
+		        THEN GREATEST(t.last_message_at, COALESCE(sub.non_draft_last_at, sub.last_at))
+		        ELSE COALESCE(sub.non_draft_last_at, sub.last_at)
+		    END,
 		    snippet = COALESCE(sub.latest_snippet, t.snippet),
 		    primary_sender = COALESCE(NULLIF(sub.latest_from, ''), t.primary_sender),
 		    primary_role = CASE
+		        WHEN COALESCE(t.followup_triggered, FALSE) = TRUE
+		         AND t.primary_role = 'inbox'
+		         AND sub.best_role IN ('sent', 'archive')
+		        THEN 'inbox'
 		        WHEN t.primary_role = 'archive'
 		         AND sub.best_role = 'inbox'
 		         AND NOT EXISTS (
@@ -1923,10 +2119,20 @@ func (s *Service) ListThreads(ctx context.Context, userID uuid.UUID, f ThreadFil
 		argIdx++
 	}
 
+	orderByClause := "t.last_message_at DESC"
 	if f.Folder != "" || f.FolderID == nil || *f.FolderID == uuid.Nil {
 		switch f.Folder {
 		case "", "inbox":
-			conds = append(conds, "t.primary_role = 'inbox'", "(t.snoozed_until IS NULL OR t.snoozed_until <= now())")
+			conds = append(conds,
+				"t.primary_role = 'inbox'",
+				"COALESCE(t.screener_status, 'approved') = 'approved'",
+				"(t.snoozed_until IS NULL OR t.snoozed_until <= now())",
+			)
+		case "awaiting":
+			conds = append(conds, "t.followup_at IS NOT NULL", "t.primary_role NOT IN ('trash', 'spam')")
+			orderByClause = "t.followup_triggered DESC, t.followup_at ASC, t.last_message_at DESC"
+		case "screener":
+			conds = append(conds, "t.screener_status = 'pending'", "t.primary_role NOT IN ('trash', 'spam')")
 		case "snoozed":
 			conds = append(conds, "t.snoozed_until IS NOT NULL AND t.snoozed_until > now()")
 		case "starred":
@@ -1977,13 +2183,15 @@ func (s *Service) ListThreads(ctx context.Context, userID uuid.UUID, f ThreadFil
 		SELECT t.id, t.account_id, a.email, a.display_name, a.color_hex,
 		       t.subject, t.snippet, t.participants_json, COALESCE(t.primary_sender, ''),
 		       t.message_count, t.unread_count, t.is_starred, t.has_attachments,
-		       t.primary_role, COALESCE(t.ai_category, ''), t.snoozed_until, t.last_message_at
+		       t.primary_role, COALESCE(t.ai_category, ''), t.snoozed_until,
+		       t.followup_at, COALESCE(t.followup_triggered, FALSE), COALESCE(t.screener_status, 'approved'),
+		       t.last_message_at
 		FROM threads t
 		JOIN mail_accounts a ON a.id = t.account_id
 		WHERE %s
-		ORDER BY t.last_message_at DESC
+		ORDER BY %s
 		LIMIT $%d OFFSET $%d
-	`, strings.Join(conds, " AND "), argIdx, argIdx+1)
+	`, strings.Join(conds, " AND "), orderByClause, argIdx, argIdx+1)
 	args = append(args, f.Limit, f.Offset)
 
 	rows, err := s.db.Query(ctx, query, args...)
@@ -2001,7 +2209,9 @@ func (s *Service) ListThreads(ctx context.Context, userID uuid.UUID, f ThreadFil
 			&ts.ID, &ts.AccountID, &ts.AccountEmail, &ts.AccountName, &ts.AccountColor,
 			&ts.Subject, &ts.Snippet, &partRaw, &ts.PrimarySender,
 			&ts.MessageCount, &ts.UnreadCount, &ts.IsStarred, &ts.HasAttachments,
-			&ts.PrimaryRole, &ts.AICategory, &ts.SnoozedUntil, &ts.LastMessageAt,
+			&ts.PrimaryRole, &ts.AICategory, &ts.SnoozedUntil,
+			&ts.FollowupAt, &ts.FollowupTriggered, &ts.ScreenerStatus,
+			&ts.LastMessageAt,
 		); err != nil {
 			return nil, fmt.Errorf("mail.ListThreads: scan: %w", err)
 		}
@@ -2048,7 +2258,9 @@ func (s *Service) GetThread(ctx context.Context, userID, threadID uuid.UUID) (*T
 		SELECT t.id, t.account_id, a.email, a.display_name, a.color_hex,
 		       t.subject, t.snippet, t.participants_json, COALESCE(t.primary_sender, ''),
 		       t.message_count, t.unread_count, t.is_starred, t.has_attachments,
-		       t.primary_role, COALESCE(t.ai_category, ''), t.snoozed_until, t.last_message_at
+		       t.primary_role, COALESCE(t.ai_category, ''), t.snoozed_until,
+		       t.followup_at, COALESCE(t.followup_triggered, FALSE), COALESCE(t.screener_status, 'approved'),
+		       t.last_message_at
 		FROM threads t
 		JOIN mail_accounts a ON a.id = t.account_id
 		WHERE t.id = $1 AND t.user_id = $2
@@ -2056,7 +2268,9 @@ func (s *Service) GetThread(ctx context.Context, userID, threadID uuid.UUID) (*T
 		&ts.ID, &ts.AccountID, &ts.AccountEmail, &ts.AccountName, &ts.AccountColor,
 		&ts.Subject, &ts.Snippet, &partRaw, &ts.PrimarySender,
 		&ts.MessageCount, &ts.UnreadCount, &ts.IsStarred, &ts.HasAttachments,
-		&ts.PrimaryRole, &ts.AICategory, &ts.SnoozedUntil, &ts.LastMessageAt,
+		&ts.PrimaryRole, &ts.AICategory, &ts.SnoozedUntil,
+		&ts.FollowupAt, &ts.FollowupTriggered, &ts.ScreenerStatus,
+		&ts.LastMessageAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -2816,6 +3030,13 @@ func (s *Service) persistInstantSentMessage(
 			if uErr == nil && oldThreadID != targetThreadID {
 				_ = cleanupOrRecomputeThreadTx(ctx, tx, userID, oldThreadID)
 			}
+			if uErr == nil && req.FollowupAt != nil && !req.FollowupAt.IsZero() && targetThreadID != uuid.Nil {
+				_, uErr = tx.Exec(ctx, `
+					UPDATE threads
+					SET followup_at = $1, followup_triggered = FALSE, updated_at = now()
+					WHERE id = $2 AND user_id = $3
+				`, req.FollowupAt.UTC(), targetThreadID, userID)
+			}
 			if cErr := tx.Commit(ctx); cErr != nil {
 				return cErr
 			}
@@ -2905,10 +3126,23 @@ func (s *Service) persistInstantSentMessage(
 	if err := recomputeThreadTx(ctx, tx, threadID); err != nil {
 		return err
 	}
+	if req.FollowupAt != nil && !req.FollowupAt.IsZero() && threadID != uuid.Nil {
+		if _, err := tx.Exec(ctx, `
+			UPDATE threads
+			SET followup_at = $1, followup_triggered = FALSE, updated_at = now()
+			WHERE id = $2 AND user_id = $3
+		`, req.FollowupAt.UTC(), threadID, userID); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	committed = true
+
+	if req.FollowupAt != nil && !req.FollowupAt.IsZero() && threadID != uuid.Nil {
+		_ = s.enqueueFollowupWakeupTask(ctx, userID, threadID, *req.FollowupAt)
+	}
 
 	res.MessageID = msgID
 	res.ThreadID = threadID
@@ -3065,7 +3299,9 @@ func (s *Service) GetUnreadSummary(ctx context.Context, userID uuid.UUID, scope 
 	rows, err := s.db.Query(ctx, `
 		SELECT account_id::text, COUNT(*)::int
 		FROM threads
-		WHERE user_id = $1 AND primary_role = 'inbox' AND unread_count > 0
+		WHERE user_id = $1 AND primary_role = 'inbox'
+		  AND COALESCE(screener_status, 'approved') = 'approved'
+		  AND unread_count > 0
 		  AND (snoozed_until IS NULL OR snoozed_until <= now())
 		GROUP BY account_id
 	`, userID)
@@ -3098,25 +3334,30 @@ func (s *Service) GetUnreadSummary(ctx context.Context, userID uuid.UUID, scope 
 		inboxUnread, spamUnread                                                 int
 		inboxTotal, sentTotal, draftsTotal, archiveTotal, spamTotal, trashTotal int
 		snoozedTotal, starredTotal                                              int
+		awaitingCount, followupDueCount, screenerCount                          int
 	)
 	err = s.db.QueryRow(ctx, fmt.Sprintf(`
 		SELECT
-			COUNT(*) FILTER (WHERE primary_role = 'inbox' AND unread_count > 0 AND (snoozed_until IS NULL OR snoozed_until <= now()))::int,
+			COUNT(*) FILTER (WHERE primary_role = 'inbox' AND COALESCE(screener_status, 'approved') = 'approved' AND unread_count > 0 AND (snoozed_until IS NULL OR snoozed_until <= now()))::int,
 			COUNT(*) FILTER (WHERE primary_role = 'spam' AND unread_count > 0)::int,
-			COUNT(*) FILTER (WHERE primary_role = 'inbox' AND (snoozed_until IS NULL OR snoozed_until <= now()))::int,
+			COUNT(*) FILTER (WHERE primary_role = 'inbox' AND COALESCE(screener_status, 'approved') = 'approved' AND (snoozed_until IS NULL OR snoozed_until <= now()))::int,
 			COUNT(*) FILTER (WHERE primary_role = 'sent')::int,
 			COUNT(*) FILTER (WHERE primary_role = 'drafts')::int,
 			COUNT(*) FILTER (WHERE primary_role = 'archive')::int,
 			COUNT(*) FILTER (WHERE primary_role = 'spam')::int,
 			COUNT(*) FILTER (WHERE primary_role = 'trash')::int,
 			COUNT(*) FILTER (WHERE snoozed_until IS NOT NULL AND snoozed_until > now())::int,
-			COUNT(*) FILTER (WHERE is_starred = TRUE AND primary_role != 'trash')::int
+			COUNT(*) FILTER (WHERE is_starred = TRUE AND primary_role != 'trash')::int,
+			COUNT(*) FILTER (WHERE followup_at IS NOT NULL AND primary_role NOT IN ('trash', 'spam'))::int,
+			COUNT(*) FILTER (WHERE followup_at IS NOT NULL AND (COALESCE(followup_triggered, FALSE) = TRUE OR followup_at <= now()) AND primary_role NOT IN ('trash', 'spam'))::int,
+			COUNT(*) FILTER (WHERE screener_status = 'pending' AND primary_role NOT IN ('trash', 'spam'))::int
 		FROM threads
 		WHERE %s
 	`, whereClause), args...).Scan(
 		&inboxUnread, &spamUnread,
 		&inboxTotal, &sentTotal, &draftsTotal, &archiveTotal, &spamTotal, &trashTotal,
 		&snoozedTotal, &starredTotal,
+		&awaitingCount, &followupDueCount, &screenerCount,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("mail.GetUnreadSummary(roles): %w", err)
@@ -3124,6 +3365,8 @@ func (s *Service) GetUnreadSummary(ctx context.Context, userID uuid.UUID, scope 
 
 	summary.ByRole["inbox"] = inboxUnread
 	summary.ByRole["spam"] = spamUnread
+	summary.ByRole["awaiting"] = followupDueCount
+	summary.ByRole["screener"] = screenerCount
 	summary.TotalByRole["inbox"] = inboxTotal
 	summary.TotalByRole["sent"] = sentTotal
 	summary.TotalByRole["drafts"] = draftsTotal
@@ -3132,6 +3375,11 @@ func (s *Service) GetUnreadSummary(ctx context.Context, userID uuid.UUID, scope 
 	summary.TotalByRole["trash"] = trashTotal
 	summary.TotalByRole["snoozed"] = snoozedTotal
 	summary.TotalByRole["starred"] = starredTotal
+	summary.TotalByRole["awaiting"] = awaitingCount
+	summary.TotalByRole["screener"] = screenerCount
+	summary.AwaitingCount = awaitingCount
+	summary.FollowupDueCount = followupDueCount
+	summary.ScreenerCount = screenerCount
 	return summary, nil
 }
 

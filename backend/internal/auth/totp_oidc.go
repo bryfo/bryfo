@@ -1224,13 +1224,13 @@ func (s *Service) CompleteOIDCTOTP(ctx context.Context, challengeToken, totpCode
 		}
 		var loaded User
 		err = s.db.QueryRow(ctx, `
-			SELECT id, email, display_name, role, totp_enabled, totp_secret_enc, (COALESCE(password_hash, '') <> ''), is_active, settings_json, tos_version, tos_accepted_at, created_at
+			SELECT id, email, display_name, role, totp_enabled, totp_secret_enc, (COALESCE(password_hash, '') <> ''), is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
 			FROM users
 			WHERE id = $1
 		`, userID).Scan(
 			&loaded.ID, &loaded.Email, &loaded.DisplayName, &loaded.Role,
 			&loaded.TOTPEnabled, &totpEnc, &loaded.HasPassword, &loaded.IsActive,
-			&loaded.Settings, &loaded.ToSVersion, &loaded.ToSAcceptedAt, &loaded.CreatedAt,
+			&loaded.ScreenerEnabled, &loaded.Settings, &loaded.ToSVersion, &loaded.ToSAcceptedAt, &loaded.CreatedAt,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.discardOIDCTOTPChallenge(ctx, challengeToken)

@@ -232,6 +232,8 @@
     "UPSTREAM_TIMEOUT": "上游服务响应超时，请稍后重试",
     "UPSTREAM_ERROR": "上游服务返回异常错误，请稍后重试",
     "CONTEXT_CANCELED": "请求已在完成前取消",
+    "INSUFFICIENT_SENT_SAMPLES": "至少需要先发送 3 封邮件，AI 才能总结你的写作风格",
+    "INVALID_GENERATED_RULE": "未能从这句话生成有效规则，请把筛选条件写得更具体一些",
     "INTERNAL_ERROR": "服务器内部异常，请稍后重试",
     "SERVICE_UNAVAILABLE": "服务暂不可用，请稍后重试"
   }

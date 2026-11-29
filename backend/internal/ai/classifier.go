@@ -702,6 +702,9 @@ func (s *Service) ComposeAssist(ctx context.Context, instruction, draftText, con
 	if notice := pc.SystemPromptNotice(ctx); notice != "" {
 		composeSysPrompt += "\n" + notice
 	}
+	if styleBlock := s.writingStylePromptBlock(ctx, uid); styleBlock != "" {
+		composeSysPrompt += "\n\n" + styleBlock
+	}
 	reqParams := openai.ChatCompletionNewParams{
 		Model: shared.ChatModel(route.Model),
 		Messages: []openai.ChatCompletionMessageParamUnion{

@@ -164,6 +164,7 @@
   "rules": {
     "ariaLabel": "Mail Rules & Anti-Tracking",
     "tabRules": "Auto-Filter Rules ({{count}})",
+    "tabScreener": "Screener ({{count}})",
     "tabTrusted": "Trusted Senders ({{count}})",
     "bannerTitle": "Deterministic Server-Side Mail Rules",
     "bannerDesc": "Rules run in ascending priority order as new mail arrives: archive, mark read, apply label, move to trash, or skip AI.",
@@ -245,7 +246,28 @@
       "actAddLabel": "Apply label (auto-creates if missing)",
       "actLabelPlaceholder": "Enter label name or pick below",
       "enableOnSave": "Enable immediately after saving",
-      "saveRule": "Save Rule"
+      "saveRule": "Save Rule",
+      "aiTitle": "Create with AI",
+      "aiPlaceholder": "e.g. Archive invoices from billing@vendor.example and mark as read",
+      "aiGenerateBtn": "Generate",
+      "aiPrivacyHint": "Addresses and keywords are protected by outbound privacy redaction.",
+      "aiGeneratedToast": "Rule fields filled — review below and save"
+    },
+    "screener": {
+      "title": "First-Time Sender Screener",
+      "desc": "Hold incoming emails from people you have never written to until you allow or block them.",
+      "enableSwitch": "Enable Screener for incoming inbox mail",
+      "enabledToast": "Screener enabled",
+      "disabledToast": "Screener disabled",
+      "filterAll": "All ({{count}})",
+      "filterAllow": "Allowed ({{count}})",
+      "filterBlock": "Blocked ({{count}})",
+      "decisionAllow": "Allowed",
+      "decisionBlock": "Blocked",
+      "empty": "No saved allow or block rules yet.",
+      "removeAria": "Remove screener rule {{match}}",
+      "removedToast": "Screener rule removed",
+      "removeFailed": "Failed to remove screener rule"
     },
     "validation": {
       "nameRequired": "Please enter a rule name",
@@ -378,7 +400,18 @@
     "probeFillTargetLabel": "Click model to fill:",
     "clearKeyButton": "Clear Saved BYOK Key",
     "keyCleared": "Cleared saved BYOK API key and switched to site AI",
-    "saved": "Personal AI settings saved"
+    "saved": "Personal AI settings saved",
+    "writingStyle": {
+      "title": "Personal Writing Style",
+      "desc": "Match your tone and phrasing when AI drafts or polishes emails.",
+      "enableLabel": "Use personal writing style in AI drafts",
+      "learnButton": "Learn from Sent Mail",
+      "learnedToast": "Learned writing style from {{count}} sent email(s)",
+      "privacyNote": "Names, email addresses, phone numbers, and credentials are redacted before style analysis.",
+      "profileLabel": "Style profile (editable)",
+      "profilePlaceholder": "e.g. Concise and direct paragraphs, brief greeting, bullet points for action items, sign off with Best.",
+      "updatedAt": "Updated {{time}}"
+    }
   },
   "personalPrivacy": {
     "title": "Personal Outbound Privacy",

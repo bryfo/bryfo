@@ -384,11 +384,16 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ thread_ids, action }),
     }),
-  snoozeThread: (id: string, until: string | null) =>
-    request<{ ok: boolean }>(`/threads/${id}/snooze`, {
-      method: 'POST',
-      body: JSON.stringify({ until }),
-    }),
+    snoozeThread: (id: string, until: string | null) =>
+      request<{ ok: boolean }>(`/threads/${id}/snooze`, {
+        method: 'POST',
+        body: JSON.stringify({ until }),
+      }),
+    setThreadFollowup: (id: string, followup_at: string | null) =>
+      request<{ ok: boolean; followup_at?: string | null }>(`/threads/${id}/followup`, {
+        method: 'POST',
+        body: JSON.stringify({ followup_at }),
+      }),
   addThreadLabel: (threadId: string, labelId: string) =>
     request<{ ok: boolean }>(`/threads/${threadId}/labels/${labelId}`, { method: 'POST' }),
   removeThreadLabel: (threadId: string, labelId: string) =>
@@ -453,6 +458,7 @@ export const api = {
     attachment_ids?: string[];
     draft_id?: string;
     scheduled_at?: string;
+    followup_at?: string | null;
     undo_seconds?: number;
   }) =>
     request<SendEmailResponse>('/messages/send', {
