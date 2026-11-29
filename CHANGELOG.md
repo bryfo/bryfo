@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-11-29
+
+### Added
+- **Calm Reading & Proactive AI Assistance (M6, Migration `0019`)**:
+  - **Newsletter Magazine Stream (`The Feed`)**: `GET /api/v1/feed` aggregates approved newsletter and `List-Unsubscribe` threads across accounts with rewritten `cid:` inline image URLs, `unread_only` filtering, and pagination, rendered in a continuous scrollable stream inside CSP-sandboxed auto-resizing `<iframe sandbox="allow-same-origin">` cards with inline mark-read, archive, and RFC 8058 unsubscribe.
+  - **Twice-Daily & On-Demand AI Briefs (`AI Briefs`)**: Hourly Asynq sweep (`morning` `08–09` / `evening` `18–19` windows with Valkey 36-hour idempotency dedup) plus `POST /api/v1/ai/digests/generate` manual generation, bidirectional PII redaction, clickable `Needs Action` vs. `Updates & Reads` highlights, `ai.digest_ready` SSE live refresh, and `POST /api/v1/ai/digests/{id}/archive-low-priority` one-click batch archiving.
+  - **Opt-In Auto Pre-Drafting (`is_ai_predraft`)**: User-controlled `auto_predraft_enabled` gate (default `false`) pre-drafts voice-matched, PII-redacted replies to actionable primary Inbox threads strictly as unsent drafts (`is_draft = TRUE, is_ai_predraft = TRUE`, never auto-sent), with dedicated `ThreadView` review/edit and discard actions.
+- **Triage Workflows, Personal Voice & Attachment Hybrid Search (M5, Migration `0018`)**:
+  - **First-Time Sender `Screener`**: Optional gatekeeper (`users.screener_enabled`, `screener_senders`) holds first-time strangers outside `Inbox` until explicitly allowed or blocked by exact address or `@domain`.
+  - **Subscription Audit & Bulk RFC 8058 Unsubscribe**: `GET /api/v1/subscriptions` and `POST /api/v1/subscriptions/bulk-unsubscribe` (`<= 20` senders, `3` concurrent via `netguard`) with optional historical Inbox batch archive.
+  - **No-Reply Follow-Up Reminders (`Awaiting Reply`)**: Per-thread and outbound send `followup_at` (`1d` / `3d` / `7d`) reminders that auto-clear upon external replies and bump overdue threads back to `Inbox` via `TaskFollowupWakeup`.
+  - **PII-Redacted Personal Writing Style & Plain-English Rule Compiler**: `POST /api/v1/ai/my-style/learn` strips quotes/signatures from `Sent` mail and passes text through mandatory PII redaction before extracting user voice preferences; `POST /api/v1/ai/rules/generate` compiles plain-English prompts into validated `MailRuleInput` filter rules.
+  - **Bounded Local Attachment Hybrid Search (`<= 2 MiB`)**: Pure-Go streaming text extraction (`8 MiB` zip-bomb guard, `4,000`-rune cap) for `.txt`, `.csv`, `.html`, `.docx`, `.xlsx`, `.pptx`, and `.pdf` attachments into `pg_trgm` lexical and `pgvector` HNSW semantic search.
+
 ## [0.1.0] - 2026-11-28
 
 ### Changed

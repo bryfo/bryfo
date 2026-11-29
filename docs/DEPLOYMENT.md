@@ -63,9 +63,9 @@ The production compose configuration applies defense-in-depth container restrict
 - `APP_MODE=api`: Runs stateless HTTP API + SSE + MCP frontend only (scales behind L7 proxy).
 - `APP_MODE=worker`: Runs Asynq consumers, periodic GC (`0 */6 * * *`), and background sync/AI tasks, plus a lightweight health/Prometheus listener on `WORKER_METRICS_ADDR` (automatically falling back to `LISTEN_ADDR` / `:8080` when unset so container `HEALTHCHECK` succeeds out of the box).
 
-### Database Migrations (`0001`-`0017`)
+### Database Migrations (`0001`-`0019`)
 
-Bryfo embeds all 17 SQL migrations (`0001_init.sql` through `0017_deep_audit_hardening.sql`, initializing `pgcrypto`, `vector`, `pg_trgm`, forensic session/blocklist tables in `0013`, immutable `DELETE`/`TRUNCATE` audit triggers + CNY/USD dual-currency pricing in `0014`, Stalwart managed mailserver control-plane tables in `0015`, Route B plan alignment + custom plan slug constraints + UTC push defaults in `0016`, and `messages.from_alias` `NOT NULL DEFAULT ''` schema alignment in `0017`) directly in the binary.
+Bryfo embeds all 19 SQL migrations (`0001_init.sql` through `0019_proactive_ai_digests_and_feed.sql`, initializing `pgcrypto`, `vector`, `pg_trgm`, forensic session/blocklist tables in `0013`, immutable `DELETE`/`TRUNCATE` audit triggers + CNY/USD dual-currency pricing in `0014`, Stalwart managed mailserver control-plane tables in `0015`, Route B plan alignment + custom plan slug constraints + UTC push defaults in `0016`, `messages.from_alias` `NOT NULL DEFAULT ''` schema alignment in `0017`, Screener/follow-up/writing-style/attachment-search columns in `0018`, and `ai_digests` / `is_ai_predraft` / `idx_threads_feed` in `0019`) directly in the binary.
 
 - **Automatic vs Manual**: Set `AUTO_MIGRATE=true` for zero-step container startups, or `AUTO_MIGRATE=false` for controlled production rollouts using the CLI:
   ```bash
