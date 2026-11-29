@@ -945,7 +945,17 @@ export function ThreadView({
     }
     for (const d of threadDrafts) {
       const existing = map.get(d.id);
-      map.set(d.id, existing ? { ...d, ...existing, from_alias: existing.from_alias || d.from_alias } : d);
+      map.set(
+        d.id,
+        existing
+          ? {
+              ...d,
+              ...existing,
+              from_alias: existing.from_alias || d.from_alias,
+              is_ai_predraft: existing.is_ai_predraft ?? d.is_ai_predraft,
+            }
+          : d,
+      );
     }
     for (const msg of messages) {
       if (!msg.is_draft || map.has(msg.id)) continue;
@@ -966,11 +976,29 @@ export function ThreadView({
         attachments: msg.attachments ?? [],
         send_status: msg.send_status ?? 'draft',
         send_error: msg.send_error ?? null,
+        is_ai_predraft: msg.is_ai_predraft,
         updated_at: msg.sent_at,
       });
     }
     return Array.from(map.values());
   })();
+
+  const aiPreDrafts = combinedThreadDrafts.filter(
+    (d) =>
+      d.is_ai_predraft === true &&
+      d.send_status !== 'failed' &&
+      d.send_status !== 'scheduled' &&
+      !d.scheduled_send_at,
+  );
+  const regularThreadDrafts = combinedThreadDrafts.filter(
+    (d) =>
+      !(
+        d.is_ai_predraft === true &&
+        d.send_status !== 'failed' &&
+        d.send_status !== 'scheduled' &&
+        !d.scheduled_send_at
+      ),
+  );
 
   const associatedUnsentDraft = combinedThreadDrafts.find(
     (d) => d.send_status !== 'scheduled' && d.send_status !== 'sending',
@@ -2886,15 +2914,82 @@ export function ThreadView({
                 );
               })}
 
-              {combinedThreadDrafts.length > 0 && (
+              {aiPreDrafts.length > 0 && (
+                <div className="no-print space-y-2.5 border-t border-dashed border-accent/35 pt-4">
+                  {aiPreDrafts.map((d) => {
+                    const toSummary = (d.to ?? [])
+                      .map((a) => a.name || a.email)
+                      .filter(Boolean)
+                      .join(', ');
+                    const plainFromHtml = d.body_html
+                      ? d.body_html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+                      : '';
+                    const snippetLine =
+                      d.body_text?.trim().replace(/\s+/g, ' ').slice(0, 220) ||
+                      plainFromHtml.slice(0, 220) ||
+                      d.subject ||
+                      t('mail:threadView.unsentDraftNotice');
+
+                    return (
+                      <Surface
+                        key={d.id}
+                        variant="secondary"
+                        className="space-y-2.5 rounded-2xl border border-accent/35 bg-accent/5 p-4"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Sparkles className="size-4 shrink-0 text-accent" />
+                              <span className="text-xs font-semibold text-foreground">
+                                {t('mail:threadView.aiPreDraftTitle')}
+                              </span>
+                              {toSummary && (
+                                <span className="truncate text-xs text-muted">
+                                  · {t('mail:threadView.recipientPrefix')}
+                                  {toSummary}
+                                </span>
+                              )}
+                            </div>
+                            <p className="line-clamp-3 text-xs leading-relaxed text-muted">
+                              {snippetLine}
+                            </p>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="danger-soft"
+                              isPending={discardingDraftId === d.id}
+                              onPress={() => void handleDiscardDraft(d)}
+                            >
+                              <TrashBin className="size-3.5" />
+                              {t('mail:threadView.aiPreDraftDiscardBtn')}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              onPress={() => handleResumeDraft(d)}
+                            >
+                              <PencilToLine className="size-3.5" />
+                              {t('mail:threadView.aiPreDraftReviewBtn')}
+                            </Button>
+                          </div>
+                        </div>
+                      </Surface>
+                    );
+                  })}
+                </div>
+              )}
+
+              {regularThreadDrafts.length > 0 && (
                 <div className="no-print space-y-2.5 border-t border-dashed border-border pt-4">
                   <div className="flex items-center gap-2 text-xs font-medium text-muted">
                     <PencilToLine className="size-3.5 text-warning" />
                     <span>
-                      {t('mail:threadView.draftSectionTitle', { count: combinedThreadDrafts.length })}
+                      {t('mail:threadView.draftSectionTitle', { count: regularThreadDrafts.length })}
                     </span>
                   </div>
-                  {combinedThreadDrafts.map((d) => {
+                  {regularThreadDrafts.map((d) => {
                     const isFailed = d.send_status === 'failed';
                     const isScheduled =
                       d.send_status === 'scheduled' || Boolean(d.scheduled_send_at);

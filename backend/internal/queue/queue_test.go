@@ -38,6 +38,8 @@ func TestTaskConstantsUniquenessAndValues(t *testing.T) {
 		"TaskAIClassifyBackfill": TaskAIClassifyBackfill,
 		"TaskAIEmbedSingle":      TaskAIEmbedSingle,
 		"TaskAIReindexAll":       TaskAIReindexAll,
+		"TaskAIAutoPreDraft":     TaskAIAutoPreDraft,
+		"TaskAIDigestSweep":      TaskAIDigestSweep,
 		"TaskMaintenanceGC":      TaskMaintenanceGC,
 	}
 
@@ -57,6 +59,8 @@ func TestTaskConstantsUniquenessAndValues(t *testing.T) {
 		"TaskAIClassifyBackfill": "ai:classify_backfill",
 		"TaskAIEmbedSingle":      "ai:embed_single",
 		"TaskAIReindexAll":       "ai:reindex_embeddings",
+		"TaskAIAutoPreDraft":     "ai:auto_predraft",
+		"TaskAIDigestSweep":      "ai:digest_sweep",
 		"TaskMaintenanceGC":      "maintenance:gc",
 	}
 
@@ -241,6 +245,15 @@ func TestPayloadJSONRoundTrip(t *testing.T) {
 		}
 	})
 
+	t.Run("AutoPreDraftPayload", func(t *testing.T) {
+		in := AutoPreDraftPayload{UserID: uid, ThreadID: tid}
+		raw, _ := json.Marshal(in)
+		var out AutoPreDraftPayload
+		if err := json.Unmarshal(raw, &out); err != nil || out != in {
+			t.Fatalf("roundtrip mismatch: out=%+v err=%v", out, err)
+		}
+	})
+
 	t.Run("IMAPWritebackPayload", func(t *testing.T) {
 		in := IMAPWritebackPayload{
 			UserID: uid,
@@ -303,6 +316,7 @@ func TestWorkerMuxRegistersAllTaskHandlersAndHandlesBounds(t *testing.T) {
 		TaskAIClassifyBackfill,
 		TaskAIEmbedSingle,
 		TaskAIReindexAll,
+		TaskAIAutoPreDraft,
 	}
 	for _, taskType := range jsonTasks {
 		err := w.mux.ProcessTask(context.Background(), asynq.NewTask(taskType, []byte("{malformed")))
@@ -319,9 +333,12 @@ func TestWorkerMuxRegistersAllTaskHandlersAndHandlesBounds(t *testing.T) {
 		}
 	}
 
-	// 2. Maintenance GC handler must be registered and no-op safely when pool/blobs are nil.
+	// 2. Maintenance GC and AI digest sweep handlers must be registered and no-op safely when deps are nil.
 	if err := w.mux.ProcessTask(context.Background(), asynq.NewTask(TaskMaintenanceGC, nil)); err != nil {
 		t.Errorf("TaskMaintenanceGC with nil deps should no-op without error, got %v", err)
+	}
+	if err := w.mux.ProcessTask(context.Background(), asynq.NewTask(TaskAIDigestSweep, nil)); err != nil {
+		t.Errorf("TaskAIDigestSweep with nil deps should no-op without error, got %v", err)
 	}
 
 	// 3. Optional-service handlers must safely no-op (return nil) when their service dependency is nil.
@@ -339,6 +356,7 @@ func TestWorkerMuxRegistersAllTaskHandlersAndHandlesBounds(t *testing.T) {
 		{TaskAIClassifyBackfill, ClassifyBackfillPayload{Force: false}},
 		{TaskAIEmbedSingle, EmbedSinglePayload{MessageID: uuid.New()}},
 		{TaskAIReindexAll, ReindexPayload{ModelID: 7}},
+		{TaskAIAutoPreDraft, AutoPreDraftPayload{UserID: uuid.New(), ThreadID: uuid.New()}},
 	}
 	for _, tc := range nilSafeTasks {
 		raw, _ := json.Marshal(tc.payload)
@@ -447,6 +465,8 @@ func TestClientBoundaryChecksAndNoSideEffects(t *testing.T) {
 		{"EnqueueClassifyBackfill_user", func() error { return cli.EnqueueClassifyBackfill(ctx, &uid, true) }},
 		{"EnqueueEmbedSingle", func() error { return cli.EnqueueEmbedSingle(ctx, mid) }},
 		{"EnqueueReindexEmbeddings", func() error { return cli.EnqueueReindexEmbeddings(ctx, 3) }},
+		{"EnqueueAutoPreDraft", func() error { return cli.EnqueueAutoPreDraft(ctx, uid, tid) }},
+		{"EnqueueDigestSweep", func() error { return cli.EnqueueDigestSweep(ctx) }},
 	}
 
 	for _, tc := range enqueueCalls {
@@ -557,5 +577,60 @@ func TestIsDeletedMailResourceHelper(t *testing.T) {
 	}
 	if !isDeletedMailResource(fmt.Errorf("sync account: %w", mail.ErrNotFound)) {
 		t.Fatal("wrapped mail.ErrNotFound should return true")
+	}
+}
+
+type fakeProactiveAIRunner struct {
+	gotUserID     uuid.UUID
+	gotThreadID   uuid.UUID
+	sweepCalls    int
+	preDraftErr   error
+	digestSweepEr error
+}
+
+func (f *fakeProactiveAIRunner) ProcessAutoPreDraft(_ context.Context, userID, threadID uuid.UUID) error {
+	f.gotUserID = userID
+	f.gotThreadID = threadID
+	return f.preDraftErr
+}
+
+func (f *fakeProactiveAIRunner) RunScheduledDigestSweep(_ context.Context) error {
+	f.sweepCalls++
+	return f.digestSweepEr
+}
+
+func TestProactiveAIRunnerDispatchAndSchedulerRegistration(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	w := NewWorker("127.0.0.1:1", "", 0, nil, nil, nil, nil, logger)
+
+	fake := &fakeProactiveAIRunner{}
+	w.proactiveRunner = fake
+
+	uid := uuid.New()
+	tid := uuid.New()
+	raw, _ := json.Marshal(AutoPreDraftPayload{UserID: uid, ThreadID: tid})
+	if err := w.mux.ProcessTask(context.Background(), asynq.NewTask(TaskAIAutoPreDraft, raw)); err != nil {
+		t.Fatalf("ProcessTask(TaskAIAutoPreDraft): %v", err)
+	}
+	if fake.gotUserID != uid || fake.gotThreadID != tid {
+		t.Fatalf("got (%s, %s), want (%s, %s)", fake.gotUserID, fake.gotThreadID, uid, tid)
+	}
+
+	if err := w.mux.ProcessTask(context.Background(), asynq.NewTask(TaskAIDigestSweep, nil)); err != nil {
+		t.Fatalf("ProcessTask(TaskAIDigestSweep): %v", err)
+	}
+	if fake.sweepCalls != 1 {
+		t.Fatalf("sweepCalls = %d, want 1", fake.sweepCalls)
+	}
+
+	wantErr := errors.New("upstream quota")
+	fake.preDraftErr = wantErr
+	if err := w.mux.ProcessTask(context.Background(), asynq.NewTask(TaskAIAutoPreDraft, raw)); !errors.Is(err, wantErr) {
+		t.Fatalf("expected error %v propagated from ProcessAutoPreDraft, got %v", wantErr, err)
+	}
+
+	sched := asynq.NewScheduler(asynq.RedisClientOpt{Addr: "127.0.0.1:1"}, &asynq.SchedulerOpts{Location: time.UTC})
+	if err := registerPeriodicSchedulerTasks(sched); err != nil {
+		t.Fatalf("registerPeriodicSchedulerTasks: %v", err)
 	}
 }

@@ -54,6 +54,8 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
   const [probeFillTarget, setProbeFillTarget] = useState<'chat' | 'classify'>('chat');
   const [writingStyleEnabled, setWritingStyleEnabled] = useState(false);
   const [writingStyleProfile, setWritingStyleProfile] = useState('');
+  const [autoPreDraftEnabled, setAutoPreDraftEnabled] = useState(false);
+  const [digestEnabled, setDigestEnabled] = useState(false);
 
   useEffect(() => {
     const c = cfgQuery.data?.config;
@@ -66,6 +68,8 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
     setByokUserAgent(c.byok_user_agent || '');
     setWritingStyleEnabled(Boolean(c.writing_style_enabled));
     setWritingStyleProfile(c.writing_style_profile || '');
+    setAutoPreDraftEnabled(Boolean(c.auto_predraft_enabled));
+    setDigestEnabled(Boolean(c.digest_enabled));
   }, [cfgQuery.data]);
 
   const saveMut = useMutation({
@@ -80,11 +84,14 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
         byok_user_agent: byokUserAgent.trim(),
         writing_style_enabled: writingStyleEnabled,
         writing_style_profile: writingStyleProfile.trim(),
+        auto_predraft_enabled: autoPreDraftEnabled,
+        digest_enabled: digestEnabled,
       }),
     onSuccess: () => {
       setByokApiKey('');
       void qc.invalidateQueries({ queryKey: ['my-ai-config'] });
       void qc.invalidateQueries({ queryKey: ['ai', 'status'] });
+      void qc.invalidateQueries({ queryKey: ['ai', 'digests'] });
       toast.success(t('settings:myAI.saved'));
     },
     onError: (err: Error) => showErrorToast(err),
@@ -102,6 +109,8 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
         byok_user_agent: '',
         writing_style_enabled: writingStyleEnabled,
         writing_style_profile: writingStyleProfile.trim(),
+        auto_predraft_enabled: autoPreDraftEnabled,
+        digest_enabled: digestEnabled,
       }),
     onSuccess: () => {
       setMode('site');
@@ -437,7 +446,7 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
             {cfgQuery.data?.config?.writing_style_updated_at && (
               <span className="text-[11px] text-muted">
                 {t('settings:myAI.writingStyle.updatedAt', {
-                  time: formatLocaleDateTime(cfgQuery.data.config.writing_style_updated_at),
+                  time: formatLocaleDateTime(cfgQuery.data?.config?.writing_style_updated_at || ''),
                 })}
               </span>
             )}
@@ -452,6 +461,59 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
         </TextField>
 
         <p className="text-[11px] text-muted">{t('settings:myAI.writingStyle.privacyNote')}</p>
+      </div>
+
+      {/* Proactive AI Automation (Auto Pre-Draft & Twice-Daily Briefs) */}
+      <div className="flex flex-col gap-3.5 rounded-2xl border border-border bg-default/40 p-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <Sparkles className="size-4 shrink-0 text-accent" />
+            <h4 className="text-sm font-semibold text-foreground">
+              {t('settings:myAI.proactive.title')}
+            </h4>
+          </div>
+          <p className="mt-1 text-xs text-muted">{t('settings:myAI.proactive.desc')}</p>
+        </div>
+
+        <div className="space-y-1">
+          <Switch
+            size="sm"
+            isSelected={autoPreDraftEnabled}
+            onChange={setAutoPreDraftEnabled}
+          >
+            <Switch.Content>
+              <Switch.Control>
+                <Switch.Thumb />
+              </Switch.Control>
+              <Label className="text-xs font-medium text-foreground">
+                {t('settings:myAI.proactive.autoPreDraftLabel')}
+              </Label>
+            </Switch.Content>
+          </Switch>
+          <p className="pl-10 text-xs text-muted">
+            {t('settings:myAI.proactive.autoPreDraftDesc')}
+          </p>
+        </div>
+
+        <div className="space-y-1">
+          <Switch
+            size="sm"
+            isSelected={digestEnabled}
+            onChange={setDigestEnabled}
+          >
+            <Switch.Content>
+              <Switch.Control>
+                <Switch.Thumb />
+              </Switch.Control>
+              <Label className="text-xs font-medium text-foreground">
+                {t('settings:myAI.proactive.digestLabel')}
+              </Label>
+            </Switch.Content>
+          </Switch>
+          <p className="pl-10 text-xs text-muted">
+            {t('settings:myAI.proactive.digestDesc')}
+          </p>
+        </div>
       </div>
 
       <div className="flex justify-end">

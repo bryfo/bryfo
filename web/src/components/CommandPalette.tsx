@@ -17,6 +17,7 @@ import {
 import {
   Archive,
   ArrowsRotateRight,
+  BookOpen,
   CircleQuestion,
   Clock,
   ClockArrowRotateLeft,
@@ -130,6 +131,8 @@ export function CommandPalette({
           { id: 'scope-all', label: t('mail:palette.items.allMail'), icon: Layers, run: () => onSelectScope('all') },
           { id: 'folder-inbox', label: t('mail:folders.inbox'), icon: Tray, run: () => onSelectFolder('inbox') },
           { id: 'folder-screener', label: t('mail:folders.screener'), icon: ShieldCheck, run: () => onSelectFolder('screener') },
+          { id: 'folder-feed', label: t('mail:folders.feed'), icon: BookOpen, run: () => onSelectFolder('feed') },
+          { id: 'folder-digests', label: t('mail:folders.digests'), icon: Sparkles, run: () => onSelectFolder('digests') },
           { id: 'folder-snoozed', label: t('mail:folders.snoozed'), icon: Clock, run: () => onSelectFolder('snoozed') },
           { id: 'folder-awaiting', label: t('mail:folders.awaiting'), icon: ClockArrowRotateLeft, run: () => onSelectFolder('awaiting') },
           { id: 'folder-starred', label: t('mail:folders.starred'), icon: Star, run: () => onSelectFolder('starred') },

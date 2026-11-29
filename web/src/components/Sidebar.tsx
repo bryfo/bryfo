@@ -5,6 +5,7 @@ import {
   Archive,
   ArrowRightFromSquare,
   ArrowsRotateRight,
+  BookOpen,
   Clock,
   ClockArrowRotateLeft,
   CreditCard,
@@ -243,6 +244,8 @@ function SidebarInner({
       ...(showScreenerFolder
         ? [{ key: 'screener' as FolderKey, labelKey: 'mail:folders.screener', icon: ShieldCheck }]
         : []),
+      { key: 'feed' as FolderKey, labelKey: 'mail:folders.feed', icon: BookOpen },
+      { key: 'digests' as FolderKey, labelKey: 'mail:folders.digests', icon: Sparkles },
       { key: 'snoozed' as FolderKey, labelKey: 'mail:folders.snoozed', icon: Clock },
       { key: 'awaiting' as FolderKey, labelKey: 'mail:folders.awaiting', icon: ClockArrowRotateLeft },
       { key: 'starred' as FolderKey, labelKey: 'mail:folders.starred', icon: Star },

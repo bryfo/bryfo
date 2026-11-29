@@ -153,7 +153,8 @@ describe('SSE subscribeEvents contract', () => {
       expect(registeredTypes).toContain('billing.updated');
       expect(registeredTypes).toContain('billing.expiry_notice');
       expect(registeredTypes).toContain('mcp.pending_action');
-      expect(registeredTypes.length).toBe(10);
+      expect(registeredTypes).toContain('ai.digest_ready');
+      expect(registeredTypes.length).toBe(11);
       unsubscribe();
     } finally {
       globalThis.EventSource = origES;

@@ -175,6 +175,7 @@ func (s *Service) GetUserAIConfig(ctx context.Context, userID uuid.UUID, decrypt
 		SELECT mode, site_chat_model, byok_base_url, byok_api_key_version, byok_api_key_enc,
 		       byok_chat_model, byok_classify_model, byok_user_agent,
 		       writing_style_enabled, writing_style_profile, writing_style_updated_at,
+		       COALESCE(auto_predraft_enabled, FALSE), COALESCE(digest_enabled, FALSE),
 		       updated_at
 		FROM user_ai_configs
 		WHERE user_id = $1
@@ -182,6 +183,7 @@ func (s *Service) GetUserAIConfig(ctx context.Context, userID uuid.UUID, decrypt
 		&cfg.Mode, &cfg.SiteChatModel, &cfg.BYOKBaseURL, &keyVer, &keyEnc,
 		&cfg.BYOKChatModel, &cfg.BYOKClassifyModel, &cfg.BYOKUserAgent,
 		&cfg.WritingStyleEnabled, &cfg.WritingStyleProfile, &cfg.WritingStyleUpdatedAt,
+		&cfg.AutoPreDraftEnabled, &cfg.DigestEnabled,
 		&cfg.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -254,20 +256,8 @@ func (s *Service) SaveUserAIConfig(ctx context.Context, userID uuid.UUID, upd Us
 		strings.TrimSpace(upd.BYOKChatModel) == "" &&
 		strings.TrimSpace(upd.BYOKClassifyModel) == "" &&
 		strings.TrimSpace(upd.BYOKUserAgent) == "" &&
-		(upd.WritingStyleEnabled != nil || upd.WritingStyleProfile != nil) {
-		cur, err := s.GetUserAIConfig(ctx, userID, false)
-		if err != nil {
-			return nil, err
-		}
-		enabled := cur.WritingStyleEnabled
-		if upd.WritingStyleEnabled != nil {
-			enabled = *upd.WritingStyleEnabled
-		}
-		profile := cur.WritingStyleProfile
-		if upd.WritingStyleProfile != nil {
-			profile = *upd.WritingStyleProfile
-		}
-		return s.SaveUserWritingStyle(ctx, userID, enabled, profile)
+		(upd.WritingStyleEnabled != nil || upd.WritingStyleProfile != nil || upd.AutoPreDraftEnabled != nil || upd.DigestEnabled != nil) {
+		return s.saveUserAIFeaturePrefsOnly(ctx, userID, upd)
 	}
 	if mode == "" {
 		mode = "site"
@@ -347,16 +337,28 @@ func (s *Service) SaveUserAIConfig(ctx context.Context, userID uuid.UUID, upd Us
 	if hasStyleProfile {
 		styleProfile = SanitizeWritingStyleProfile(*upd.WritingStyleProfile)
 	}
+	hasAutoPreDraft := upd.AutoPreDraftEnabled != nil
+	autoPreDraftEnabled := false
+	if hasAutoPreDraft {
+		autoPreDraftEnabled = *upd.AutoPreDraftEnabled
+	}
+	hasDigestEnabled := upd.DigestEnabled != nil
+	digestEnabled := false
+	if hasDigestEnabled {
+		digestEnabled = *upd.DigestEnabled
+	}
 
 	_, err := s.db.Exec(ctx, `
 		INSERT INTO user_ai_configs (
 			user_id, mode, site_chat_model, byok_base_url, byok_api_key_version, byok_api_key_enc,
 			byok_chat_model, byok_classify_model, byok_user_agent,
 			writing_style_enabled, writing_style_profile, writing_style_updated_at,
+			auto_predraft_enabled, digest_enabled,
 			updated_at
 		) VALUES (
 			$1,$2,$3,$4,$5,$6,$7,$8,$9,
 			$10,$11,CASE WHEN $12::boolean OR $13::boolean THEN now() ELSE NULL END,
+			$14,$15,
 			now()
 		)
 		ON CONFLICT (user_id) DO UPDATE SET
@@ -382,12 +384,94 @@ func (s *Service) SaveUserAIConfig(ctx context.Context, userID uuid.UUID, upd Us
 				THEN now()
 				ELSE user_ai_configs.writing_style_updated_at
 			END,
+			auto_predraft_enabled = CASE
+				WHEN $16::boolean THEN EXCLUDED.auto_predraft_enabled
+				ELSE user_ai_configs.auto_predraft_enabled
+			END,
+			digest_enabled = CASE
+				WHEN $17::boolean THEN EXCLUDED.digest_enabled
+				ELSE user_ai_configs.digest_enabled
+			END,
 			updated_at = now()
 	`, userID, mode, siteChatModel, baseURL, keyVer, keyEnc,
 		strings.TrimSpace(upd.BYOKChatModel), strings.TrimSpace(upd.BYOKClassifyModel), strings.TrimSpace(upd.BYOKUserAgent),
-		styleEnabled, styleProfile, hasStyleEnabled, hasStyleProfile)
+		styleEnabled, styleProfile, hasStyleEnabled, hasStyleProfile,
+		autoPreDraftEnabled, digestEnabled, hasAutoPreDraft, hasDigestEnabled)
 	if err != nil {
 		return nil, fmt.Errorf("billing.SaveUserAIConfig: %w", err)
+	}
+	return s.GetUserAIConfig(ctx, userID, false)
+}
+
+func (s *Service) saveUserAIFeaturePrefsOnly(ctx context.Context, userID uuid.UUID, upd UserAIConfigUpdate) (*UserAIConfig, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("billing.SaveUserAIConfig: database unavailable")
+	}
+	if userID == uuid.Nil {
+		return nil, fmt.Errorf("billing.SaveUserAIConfig: invalid user_id")
+	}
+	hasStyleEnabled := upd.WritingStyleEnabled != nil
+	styleEnabled := false
+	if hasStyleEnabled {
+		styleEnabled = *upd.WritingStyleEnabled
+	}
+	hasStyleProfile := upd.WritingStyleProfile != nil
+	styleProfile := ""
+	if hasStyleProfile {
+		styleProfile = SanitizeWritingStyleProfile(*upd.WritingStyleProfile)
+	}
+	hasAutoPreDraft := upd.AutoPreDraftEnabled != nil
+	autoPreDraftEnabled := false
+	if hasAutoPreDraft {
+		autoPreDraftEnabled = *upd.AutoPreDraftEnabled
+	}
+	hasDigestEnabled := upd.DigestEnabled != nil
+	digestEnabled := false
+	if hasDigestEnabled {
+		digestEnabled = *upd.DigestEnabled
+	}
+
+	_, err := s.db.Exec(ctx, `
+		INSERT INTO user_ai_configs (
+			user_id,
+			writing_style_enabled, writing_style_profile, writing_style_updated_at,
+			auto_predraft_enabled, digest_enabled,
+			updated_at
+		) VALUES (
+			$1,
+			$2, $3, CASE WHEN $4::boolean OR $5::boolean THEN now() ELSE NULL END,
+			$6, $7,
+			now()
+		)
+		ON CONFLICT (user_id) DO UPDATE SET
+			writing_style_enabled = CASE
+				WHEN $4::boolean THEN EXCLUDED.writing_style_enabled
+				ELSE user_ai_configs.writing_style_enabled
+			END,
+			writing_style_profile = CASE
+				WHEN $5::boolean THEN EXCLUDED.writing_style_profile
+				ELSE user_ai_configs.writing_style_profile
+			END,
+			writing_style_updated_at = CASE
+				WHEN ($4::boolean AND EXCLUDED.writing_style_enabled IS DISTINCT FROM user_ai_configs.writing_style_enabled)
+				  OR ($5::boolean AND EXCLUDED.writing_style_profile IS DISTINCT FROM user_ai_configs.writing_style_profile)
+				THEN now()
+				ELSE user_ai_configs.writing_style_updated_at
+			END,
+			auto_predraft_enabled = CASE
+				WHEN $8::boolean THEN EXCLUDED.auto_predraft_enabled
+				ELSE user_ai_configs.auto_predraft_enabled
+			END,
+			digest_enabled = CASE
+				WHEN $9::boolean THEN EXCLUDED.digest_enabled
+				ELSE user_ai_configs.digest_enabled
+			END,
+			updated_at = now()
+	`, userID,
+		styleEnabled, styleProfile, hasStyleEnabled, hasStyleProfile,
+		autoPreDraftEnabled, digestEnabled, hasAutoPreDraft, hasDigestEnabled)
+	if err != nil {
+		return nil, fmt.Errorf("billing.SaveUserAIConfig(prefs): %w", err)
 	}
 	return s.GetUserAIConfig(ctx, userID, false)
 }

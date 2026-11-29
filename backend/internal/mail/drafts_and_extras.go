@@ -61,6 +61,7 @@ type Draft struct {
 	Attachments   []AttachmentMeta `json:"attachments"`
 	SendStatus    string           `json:"send_status"`
 	SendError     *string          `json:"send_error,omitempty"`
+	IsAIPreDraft  bool             `json:"is_ai_predraft"`
 	UpdatedAt     time.Time        `json:"updated_at"`
 }
 
@@ -693,6 +694,7 @@ func (s *Service) UpdateDraft(ctx context.Context, userID, draftID uuid.UUID, in
 		    in_reply_to = $8, references_ids = $9,
 		    subject = $10, snippet = $11, body_text = $12, body_html_clean = $13,
 		    search_text = $14, attachment_ids = $15,
+		    is_ai_predraft = FALSE,
 		    send_status = 'draft', send_error = NULL, scheduled_send_at = NULL, undo_token = NULL, schedule_token = NULL,
 		    sent_at = now()
 		WHERE id = $16 AND user_id = $17 AND is_draft = TRUE AND COALESCE(send_status, 'draft') IN ('draft', 'failed')
@@ -962,7 +964,7 @@ func (s *Service) loadDraftsByQuery(ctx context.Context, userID uuid.UUID, tailS
 		SELECT id, account_id, thread_id, COALESCE(from_alias, ''), to_json, cc_json, bcc_json,
 		       subject, body_html_clean, body_text,
 		       COALESCE(in_reply_to, ''), references_ids,
-		       attachment_ids, COALESCE(send_status, 'draft'), send_error, sent_at
+		       attachment_ids, COALESCE(send_status, 'draft'), send_error, COALESCE(is_ai_predraft, FALSE), sent_at
 		FROM messages
 		`+tailSQL, args...)
 	if err != nil {
@@ -978,7 +980,7 @@ func (s *Service) loadDraftsByQuery(ctx context.Context, userID uuid.UUID, tailS
 			&d.ID, &d.AccountID, &d.ThreadID, &d.FromAlias, &toRaw, &ccRaw, &bccRaw,
 			&d.Subject, &d.BodyHTML, &d.BodyText,
 			&d.InReplyTo, &d.References,
-			&d.AttachmentIDs, &d.SendStatus, &d.SendError, &d.UpdatedAt,
+			&d.AttachmentIDs, &d.SendStatus, &d.SendError, &d.IsAIPreDraft, &d.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1005,6 +1007,22 @@ func (s *Service) loadDraftsByQuery(ctx context.Context, userID uuid.UUID, tailS
 	}
 	s.hydrateDraftSliceAttachments(ctx, userID, out)
 	return out, nil
+}
+
+func (s *Service) GetDraft(ctx context.Context, userID, draftID uuid.UUID) (*Draft, error) {
+	if s == nil || s.db == nil {
+		return nil, ErrNotFound
+	}
+	out, err := s.loadDraftsByQuery(ctx, userID, `
+		WHERE user_id = $1 AND id = $2 AND is_draft = TRUE
+	`, userID, draftID)
+	if err != nil {
+		return nil, fmt.Errorf("mail.GetDraft: %w", err)
+	}
+	if len(out) == 0 {
+		return nil, ErrNotFound
+	}
+	return &out[0], nil
 }
 
 func (s *Service) ListDrafts(ctx context.Context, userID uuid.UUID) ([]Draft, error) {
@@ -1094,7 +1112,7 @@ func (s *Service) ScheduleEmail(ctx context.Context, userID uuid.UUID, req SendR
 				    to_json = $7, cc_json = $8, bcc_json = $9,
 				    in_reply_to = $10, references_ids = $11,
 				    subject = $12, snippet = $13, body_text = $14, body_html_clean = $15, search_text = $16,
-				    attachment_ids = $17, is_draft = TRUE, send_status = 'scheduled',
+				    attachment_ids = $17, is_draft = TRUE, is_ai_predraft = FALSE, send_status = 'scheduled',
 				    scheduled_send_at = $18, schedule_token = $19, undo_token = NULL, send_error = NULL, sent_at = now()
 				WHERE id = $20 AND user_id = $21 AND is_draft = TRUE AND COALESCE(send_status, 'draft') IN ('draft', 'failed', 'scheduled')
 				RETURNING id
@@ -1645,6 +1663,7 @@ func (s *Service) finalizeDeferredSendSuccess(
 		UPDATE messages
 		SET send_status = 'sent',
 		    is_draft = FALSE,
+		    is_ai_predraft = FALSE,
 		    is_read = TRUE,
 		    rfc_message_id = $1,
 		    folder_id = COALESCE($2, folder_id),

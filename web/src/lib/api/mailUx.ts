@@ -2,6 +2,7 @@ import { ApiError, apiRequest } from './client';
 import type {
   BackfillResponse,
   BulkUnsubscribeResult,
+  FeedItem,
   PrivacyAlias,
   PrivacyAliasProviderView,
   ScreenerOverview,
@@ -14,6 +15,7 @@ export type {
   BulkUnsubscribeFailure,
   BulkUnsubscribeManualItem,
   BulkUnsubscribeResult,
+  FeedItem,
   ScreenerOverview,
   ScreenerPendingItem,
   ScreenerRuleItem,
@@ -145,4 +147,20 @@ export const mailUxApi = {
     apiRequest<{ ok: boolean }>(`/screener/senders/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+
+  // M6 Newsletter Magazine Stream (The Feed)
+  listFeed: (params?: {
+    scope?: string;
+    unread_only?: boolean;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params?.scope) sp.set('scope', params.scope);
+    if (params?.unread_only) sp.set('unread_only', 'true');
+    if (params?.limit !== undefined) sp.set('limit', String(params.limit));
+    if (params?.offset !== undefined) sp.set('offset', String(params.offset));
+    const qs = sp.toString();
+    return apiRequest<{ items: FeedItem[] }>(qs ? `/feed?${qs}` : '/feed');
+  },
 };

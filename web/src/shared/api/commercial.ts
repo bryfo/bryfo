@@ -220,9 +220,32 @@ export interface UserAIConfig {
   writing_style_enabled?: boolean;
   writing_style_profile?: string;
   writing_style_updated_at?: string;
+  auto_predraft_enabled?: boolean;
+  digest_enabled?: boolean;
 }
 
 export type MyAIConfig = UserAIConfig;
+
+export interface DigestHighlight {
+  thread_id: string;
+  subject: string;
+  from_name: string;
+  from_email: string;
+  category: string;
+  action_needed: boolean;
+  one_liner: string;
+}
+
+export interface DigestRecord {
+  id: string;
+  period_label: 'morning' | 'evening' | 'manual' | string;
+  window_start: string;
+  window_end: string;
+  thread_count: number;
+  summary_markdown: string;
+  highlights: DigestHighlight[];
+  created_at: string;
+}
 
 export interface LearnWritingStyleResult {
   writing_style_profile: string;
@@ -499,11 +522,26 @@ export const commercialApi = {
     byok_user_agent?: string;
     writing_style_enabled?: boolean;
     writing_style_profile?: string;
+    auto_predraft_enabled?: boolean;
+    digest_enabled?: boolean;
   }) =>
     apiRequest<{ config: UserAIConfig }>('/ai/my-config', {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+  listAIDigests: (limit?: number) =>
+    apiRequest<{ digests: DigestRecord[]; digest_enabled: boolean }>(
+      limit ? `/ai/digests?limit=${limit}` : '/ai/digests',
+    ),
+  generateAIDigest: () =>
+    apiRequest<{ digest: DigestRecord }>('/ai/digests/generate', {
+      method: 'POST',
+    }),
+  archiveDigestLowPriority: (id: string) =>
+    apiRequest<{ ok: boolean; archived_threads: number }>(
+      `/ai/digests/${encodeURIComponent(id)}/archive-low-priority`,
+      { method: 'POST' },
+    ),
   learnMyWritingStyle: () =>
     apiRequest<LearnWritingStyleResult>('/ai/my-style/learn', {
       method: 'POST',

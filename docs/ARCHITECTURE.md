@@ -104,7 +104,7 @@ Bryfo compiles into one binary (`/usr/local/bin/bryfo`) configured by `APP_MODE`
 ### Key Package Map (`backend/internal/`)
 
 - **`config/`**: Loads environment variables (including optional `.env` / `../deploy/.env`), resolves PostgreSQL DSN (`DATABASE_URL` or `PG*` components with URL-encoding), and applies `DEPLOYMENT_MODE` defaults (`self_hosted` vs `cloud`).
-- **`db/`**: `pgx` connection pooling (`DB_MAX_CONNS`), embedded SQL migrations `0001`-`0018` guarded by `pg_advisory_lock(7418529630147)` and SHA-256 `schema_migrations.checksum` verification.
+- **`db/`**: `pgx` connection pooling (`DB_MAX_CONNS`), embedded SQL migrations `0001`-`0019` guarded by `pg_advisory_lock(7418529630147)` and SHA-256 `schema_migrations.checksum` verification.
 - **`crypto/`**: Multi-key AES-256-GCM `KeyRing` (`CREDENTIALS_ENCRYPTION_KEYS`) envelope encryption for database secrets and `bryfo rotate-keys` key rotation across 5 PostgreSQL tables (`mail_accounts`, `system_settings`, `users.totp_secret_enc`, `privacy_alias_configs`, `user_ai_configs`) plus live Valkey `privacy:sess:*` and `totp:pending:*` envelopes.
 - **`mailserver/`**: Managed Stalwart v1.2.1 JMAP control plane (`mailserver_domains`, `managed_mailboxes`, `mailserver_cleanup_tasks`), DNS ownership/MX/SPF/DKIM/DMARC verifier, plan entitlement sync, and graceful worker drain.
 - **`netguard/` & `mail/ssrf.go`**: Pre-dial DNS resolution, private/reserved CIDR rejection, literal-IP socket dialing, and redirect target re-validation (max 3 hops).

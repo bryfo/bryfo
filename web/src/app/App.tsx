@@ -40,12 +40,20 @@ const AddAccountModal = lazy(() =>
 const SubscriptionsModal = lazy(() =>
   import('@/components/SubscriptionsModal').then((mod) => ({ default: mod.SubscriptionsModal })),
 );
+const FeedView = lazy(() =>
+  import('@/components/FeedView').then((mod) => ({ default: mod.FeedView })),
+);
+const DigestsView = lazy(() =>
+  import('@/components/DigestsView').then((mod) => ({ default: mod.DigestsView })),
+);
 
 const THREAD_PAGE_SIZE = 50;
 
 const VALID_FOLDERS = new Set<FolderKey>([
   'inbox',
   'screener',
+  'feed',
+  'digests',
   'snoozed',
   'awaiting',
   'starred',
@@ -566,10 +574,11 @@ export function App() {
         offset: pageParam,
       }),
     getNextPageParam: (lastPage, allPages) => {
-      if (lastPage.threads.length < THREAD_PAGE_SIZE) return undefined;
-      return allPages.reduce((sum, page) => sum + page.threads.length, 0);
+      const pageThreads = lastPage?.threads ?? [];
+      if (pageThreads.length < THREAD_PAGE_SIZE) return undefined;
+      return allPages.reduce((sum, page) => sum + (page?.threads ?? []).length, 0);
     },
-    enabled: !!user,
+    enabled: !!user && deferredFolder !== 'feed' && deferredFolder !== 'digests',
   });
 
   const threadDetailQuery = useQuery({
@@ -583,6 +592,7 @@ export function App() {
     void qc.invalidateQueries({ queryKey: ['accounts'] });
     void qc.invalidateQueries({ queryKey: ['unread'] });
     void qc.invalidateQueries({ queryKey: ['threads'] });
+    void qc.invalidateQueries({ queryKey: ['feed'] });
     void qc.invalidateQueries({ queryKey: ['labels'] });
     void qc.invalidateQueries({ queryKey: ['folders'] });
     void qc.invalidateQueries({ queryKey: ['templates'] });
@@ -702,6 +712,10 @@ export function App() {
           void qc.invalidateQueries({ queryKey: ['threads'] });
           return;
         }
+        if (type === 'ai.digest_ready') {
+          void qc.invalidateQueries({ queryKey: ['ai', 'digests'] });
+          return;
+        }
         if (type === 'mcp.pending_action') {
           void qc.invalidateQueries({ queryKey: ['mcp', 'pending'] });
           toast.warning(t('mail:app.mcpPendingToast'), {
@@ -795,7 +809,7 @@ export function App() {
     const seen = new Set<string>();
     const merged: ThreadSummary[] = [];
     for (const p of pages) {
-      for (const t of p.threads) {
+      for (const t of p?.threads ?? []) {
         if (!seen.has(t.id)) {
           seen.add(t.id);
           merged.push(t);
@@ -1082,6 +1096,7 @@ export function App() {
         e.preventDefault();
         document.getElementById('bryfo-search-input')?.focus();
       } else if (key === 'j' || key === 'k') {
+        if (activeFolder === 'feed' || activeFolder === 'digests') return;
         if (threads.length === 0) return;
         e.preventDefault();
         const idx = threads.findIndex((t) => t.id === selectedThreadId);
@@ -1103,6 +1118,7 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     user,
+    activeFolder,
     threads,
     selectedThreadId,
     composeOpen,
@@ -1217,6 +1233,21 @@ export function App() {
   }, []);
 
   const handleComposeEmpty = useCallback(() => openCompose(null, null), [openCompose]);
+  const handleOpenComposeMailto = useCallback(
+    (mailtoUri: string, accountId?: string) => {
+      const stripped = mailtoUri.replace(/^mailto:/i, '');
+      const qIdx = stripped.indexOf('?');
+      const addr = (qIdx >= 0 ? stripped.slice(0, qIdx) : stripped).trim();
+      const sp = new URLSearchParams(qIdx >= 0 ? stripped.slice(qIdx + 1) : '');
+      openCompose(null, {
+        account_id: accountId,
+        to: addr ? [decodeURIComponent(addr)] : [],
+        subject: sp.get('subject') || undefined,
+        body_text: sp.get('body') || undefined,
+      });
+    },
+    [openCompose],
+  );
   const handleSyncAccount = useCallback((id: string) => {
     void api.syncAccount(id).then(refreshAll).catch((err) => showErrorToast(err));
   }, [refreshAll]);
@@ -1574,7 +1605,58 @@ export function App() {
         />
 
         <main id="main-content" tabIndex={-1} className="flex h-full min-w-0 flex-1 outline-none">
-          {isDesktop ? (
+          {activeFolder === 'feed' || activeFolder === 'digests' ? (
+            <div className="flex h-full min-w-0 flex-1 overflow-hidden">
+              {selectedThreadId ? (
+                <div className="flex h-full min-w-0 flex-1 overflow-hidden">{threadViewNode}</div>
+              ) : (
+                <ErrorBoundary
+                  variant="inline"
+                  resetKey={`${activeFolder}:${activeScope}`}
+                  onReset={() => handleSelectFolder('inbox')}
+                >
+                  <Suspense
+                    fallback={
+                      <div className="flex h-full min-w-0 flex-1 items-center justify-center bg-background">
+                        <Spinner size="md" />
+                      </div>
+                    }
+                  >
+                    {activeFolder === 'feed' ? (
+                      <FeedView
+                        activeScope={activeScope}
+                        desktopSidebarOpen={desktopSidebarOpen}
+                        onToggleSidebar={handleToggleSidebar}
+                        onOpenThread={handleSelectThreadById}
+                        onOpenComposeMailto={handleOpenComposeMailto}
+                        onChanged={refreshAll}
+                      />
+                    ) : (
+                      <DigestsView
+                        desktopSidebarOpen={desktopSidebarOpen}
+                        billingEnabled={billingEnabled}
+                        onToggleSidebar={handleToggleSidebar}
+                        onOpenThread={handleSelectThreadById}
+                        onOpenAISettings={() => openSettings('my_ai')}
+                        onOpenBilling={billingEnabled ? handleOpenBilling : undefined}
+                        onChanged={refreshAll}
+                      />
+                    )}
+                  </Suspense>
+                </ErrorBoundary>
+              )}
+
+              {isDesktop ? (
+                aiSidebarOpen && (
+                  <div className="no-print h-full w-[372px] shrink-0 overflow-hidden border-l border-border">
+                    {aiSidebarNode}
+                  </div>
+                )
+              ) : (
+                aiSidebarNode
+              )}
+            </div>
+          ) : isDesktop ? (
             <Group
               key={aiSidebarOpen ? 'ws-ai' : 'ws-main'}
               orientation="horizontal"
@@ -1672,17 +1754,7 @@ export function App() {
               isOpen={subscriptionsOpen}
               onOpenChange={setSubscriptionsOpen}
               onChanged={refreshAll}
-              onOpenComposeMailto={(mailtoUri) => {
-                const stripped = mailtoUri.replace(/^mailto:/i, '');
-                const qIdx = stripped.indexOf('?');
-                const addr = (qIdx >= 0 ? stripped.slice(0, qIdx) : stripped).trim();
-                const sp = new URLSearchParams(qIdx >= 0 ? stripped.slice(qIdx + 1) : '');
-                openCompose(null, {
-                  to: addr ? [decodeURIComponent(addr)] : [],
-                  subject: sp.get('subject') || undefined,
-                  body_text: sp.get('body') || undefined,
-                });
-              }}
+              onOpenComposeMailto={(mailtoUri) => handleOpenComposeMailto(mailtoUri)}
             />
           </Suspense>
         </ErrorBoundary>

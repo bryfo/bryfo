@@ -37,6 +37,8 @@ const (
 	TaskAIClassifyBackfill = "ai:classify_backfill"
 	TaskAIEmbedSingle      = "ai:embed_single"
 	TaskAIReindexAll       = "ai:reindex_embeddings"
+	TaskAIAutoPreDraft     = "ai:auto_predraft"
+	TaskAIDigestSweep      = "ai:digest_sweep"
 )
 
 type SyncPayload struct {
@@ -115,6 +117,16 @@ type EmbedSinglePayload struct {
 
 type ReindexPayload struct {
 	ModelID int `json:"model_id"`
+}
+
+type AutoPreDraftPayload struct {
+	UserID   uuid.UUID `json:"user_id"`
+	ThreadID uuid.UUID `json:"thread_id"`
+}
+
+type proactiveAIRunner interface {
+	ProcessAutoPreDraft(ctx context.Context, userID, threadID uuid.UUID) error
+	RunScheduledDigestSweep(ctx context.Context) error
 }
 
 type Client struct {
@@ -398,27 +410,49 @@ func (c *Client) EnqueueReindexEmbeddings(ctx context.Context, modelID int) erro
 	))
 }
 
+func (c *Client) EnqueueAutoPreDraft(ctx context.Context, userID, threadID uuid.UUID) error {
+	payload, _ := json.Marshal(AutoPreDraftPayload{
+		UserID:   userID,
+		ThreadID: threadID,
+	})
+	return ignoreDup(c.enqueueTask(ctx, asynq.NewTask(TaskAIAutoPreDraft, payload),
+		asynq.Queue("low"),
+		asynq.ProcessIn(4*time.Second),
+		asynq.Unique(5*time.Minute),
+		asynq.MaxRetry(1),
+	))
+}
+
+func (c *Client) EnqueueDigestSweep(ctx context.Context) error {
+	return ignoreDup(c.enqueueTask(ctx, asynq.NewTask(TaskAIDigestSweep, nil),
+		asynq.Queue("low"),
+		asynq.Unique(10*time.Minute),
+		asynq.MaxRetry(1),
+	))
+}
+
 type WorkerOptions struct {
 	Concurrency  int
 	ErrorHandler func(ctx context.Context, task *asynq.Task, err error)
 }
 
 type Worker struct {
-	redisOpt      asynq.RedisClientOpt
-	concurrency   int
-	srv           *asynq.Server
-	mux           *asynq.ServeMux
-	mailSvc       *mail.Service
-	bimiSvc       *extras.BIMIService
-	pushSvc       *extras.PushService
-	aiSvc         *ai.Service
-	gcPool        *pgxpool.Pool
-	gcBlobs       storage.Store
-	scheduler     *asynq.Scheduler
-	logger        *slog.Logger
-	errMu         sync.RWMutex
-	errorHandler  func(ctx context.Context, task *asynq.Task, err error)
-	onPlanChanged func(ctx context.Context, userID uuid.UUID, newPlanID string)
+	redisOpt        asynq.RedisClientOpt
+	concurrency     int
+	srv             *asynq.Server
+	mux             *asynq.ServeMux
+	mailSvc         *mail.Service
+	bimiSvc         *extras.BIMIService
+	pushSvc         *extras.PushService
+	aiSvc           *ai.Service
+	proactiveRunner proactiveAIRunner
+	gcPool          *pgxpool.Pool
+	gcBlobs         storage.Store
+	scheduler       *asynq.Scheduler
+	logger          *slog.Logger
+	errMu           sync.RWMutex
+	errorHandler    func(ctx context.Context, task *asynq.Task, err error)
+	onPlanChanged   func(ctx context.Context, userID uuid.UUID, newPlanID string)
 }
 
 func NewWorker(
@@ -481,6 +515,8 @@ func NewWorkerWithOptions(
 	w.mux.HandleFunc(TaskAIClassifyBackfill, w.handleAIClassifyBackfill)
 	w.mux.HandleFunc(TaskAIEmbedSingle, w.handleAIEmbedSingle)
 	w.mux.HandleFunc(TaskAIReindexAll, w.handleAIReindexAll)
+	w.mux.HandleFunc(TaskAIAutoPreDraft, w.handleAIAutoPreDraft)
+	w.mux.HandleFunc(TaskAIDigestSweep, w.handleAIDigestSweep)
 	w.mux.HandleFunc(TaskMaintenanceGC, w.handleMaintenanceGC)
 	return w
 }
@@ -571,7 +607,30 @@ func (w *Worker) handleTaskError(ctx context.Context, task *asynq.Task, err erro
 	}
 }
 
-// EnableMaintenanceGC configures periodic garbage collection (`maintenance:gc`) every 6 hours.
+func registerPeriodicSchedulerTasks(sched *asynq.Scheduler) error {
+	if _, err := sched.Register(
+		"0 */6 * * *",
+		asynq.NewTask(TaskMaintenanceGC, nil),
+		asynq.Queue("low"),
+		asynq.Unique(10*time.Minute),
+		asynq.MaxRetry(1),
+	); err != nil {
+		return fmt.Errorf("queue.EnableMaintenanceGC: register cron: %w", err)
+	}
+	if _, err := sched.Register(
+		"@every 1h",
+		asynq.NewTask(TaskAIDigestSweep, nil),
+		asynq.Queue("low"),
+		asynq.Unique(10*time.Minute),
+		asynq.MaxRetry(1),
+	); err != nil {
+		return fmt.Errorf("queue.EnableMaintenanceGC: register digest sweep cron: %w", err)
+	}
+	return nil
+}
+
+// EnableMaintenanceGC configures periodic garbage collection (`maintenance:gc`) every 6 hours
+// and proactive AI digest sweep (`ai:digest_sweep`) every hour.
 func (w *Worker) EnableMaintenanceGC(pool *pgxpool.Pool, blobs storage.Store, redisAddr, redisPassword string, redisDB int) error {
 	w.gcPool = pool
 	w.gcBlobs = blobs
@@ -584,14 +643,8 @@ func (w *Worker) EnableMaintenanceGC(pool *pgxpool.Pool, blobs storage.Store, re
 		},
 		&asynq.SchedulerOpts{Location: time.UTC},
 	)
-	if _, err := sched.Register(
-		"0 */6 * * *",
-		asynq.NewTask(TaskMaintenanceGC, nil),
-		asynq.Queue("low"),
-		asynq.Unique(10*time.Minute),
-		asynq.MaxRetry(1),
-	); err != nil {
-		return fmt.Errorf("queue.EnableMaintenanceGC: register cron: %w", err)
+	if err := registerPeriodicSchedulerTasks(sched); err != nil {
+		return err
 	}
 	if err := sched.Start(); err != nil {
 		return fmt.Errorf("queue.EnableMaintenanceGC: start scheduler: %w", err)
@@ -920,4 +973,34 @@ func (w *Worker) handleAIReindexAll(ctx context.Context, t *asynq.Task) error {
 		return nil
 	}
 	return w.aiSvc.RunReindexJob(ctx, p.ModelID)
+}
+
+func (w *Worker) handleAIAutoPreDraft(ctx context.Context, t *asynq.Task) error {
+	var p AutoPreDraftPayload
+	if err := json.Unmarshal(t.Payload(), &p); err != nil {
+		return err
+	}
+	if w.proactiveRunner != nil {
+		return w.proactiveRunner.ProcessAutoPreDraft(ctx, p.UserID, p.ThreadID)
+	}
+	if w.aiSvc == nil {
+		return nil
+	}
+	if runner, ok := any(w.aiSvc).(proactiveAIRunner); ok {
+		return runner.ProcessAutoPreDraft(ctx, p.UserID, p.ThreadID)
+	}
+	return nil
+}
+
+func (w *Worker) handleAIDigestSweep(ctx context.Context, _ *asynq.Task) error {
+	if w.proactiveRunner != nil {
+		return w.proactiveRunner.RunScheduledDigestSweep(ctx)
+	}
+	if w.aiSvc == nil {
+		return nil
+	}
+	if runner, ok := any(w.aiSvc).(proactiveAIRunner); ok {
+		return runner.RunScheduledDigestSweep(ctx)
+	}
+	return nil
 }

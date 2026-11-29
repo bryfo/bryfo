@@ -136,6 +136,7 @@ Errors return JSON using a uniform envelope:
 | `ai.classified` | AI classification result for a message/thread. |
 | `ai.classify_progress` | Batch AI classification progress update. |
 | `ai.reindex_progress` | Vector embedding reindex progress notification. |
+| `ai.digest_ready` | Twice-daily or manual AI inbox brief generation completed (`digest_id`, `period_label`). |
 | `mcp.pending_action` | New write action awaiting human approval (`confirm_write` scope). |
 | `billing.updated` | Credit ledger/plan/order state changed (webhook fulfillment, downgrade, redeem). |
 | `billing.expiry_notice` | Expiring credit bucket or subscription grace warning. |
@@ -236,6 +237,7 @@ Errors return JSON using a uniform envelope:
 | `PUT` | `/screener/settings` | Enables or disables the first-time sender `Screener` gatekeeper (`users.screener_enabled`). |
 | `POST` | `/screener/decide` | Records `allow` or `block` for an exact email or `@domain` (`screener_senders`) and transitions matching pending threads. |
 | `DELETE` | `/screener/senders/{id}` | Deletes a saved Screener allow/block rule. |
+| `GET` | `/feed` | Returns chronological newsletter magazine stream (`ai_category = 'newsletters'` or `list_unsubscribe_url != ''`, excluding Trash/Spam/Drafts/Sent) with rewritten CID inline image URLs, attachment metadata, and `scope` / `unread_only` / `limit` (`<= 50`) / `offset` pagination. |
 
 ---
 
@@ -257,11 +259,14 @@ Errors return JSON using a uniform envelope:
 | Method | Path | Step-Up | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/ai/status` | No | Returns active AI track (`site` vs `byok`), model availability, `ai_disabled` flag, and classification stats (accessible even when `ai_disabled=true`). |
-| `GET` | `/ai/my-config` | No | Reads user's BYOK & personal writing style configuration (accessible even when `ai_disabled=true`). |
-| `PUT` | `/ai/my-config` | No | Saves encrypted BYOK provider base URL, model, API key, and writing style toggle/profile (`user_ai_configs`; accessible even when `ai_disabled=true`). |
+| `GET` | `/ai/my-config` | No | Reads user's BYOK, personal writing style, auto pre-drafting (`auto_predraft_enabled`), and twice-daily brief (`digest_enabled`) configuration (accessible even when `ai_disabled=true`). |
+| `PUT` | `/ai/my-config` | No | Saves encrypted BYOK provider base URL, model, API key, writing style toggle/profile, and proactive AI toggles (`user_ai_configs`; accessible even when `ai_disabled=true`). |
 | `POST` | `/ai/my-config/probe` | No | Probes user's BYOK endpoint via `strictPublicOnlyDialer` (`ForcePublicOnly: true`). |
 | `POST` | `/ai/my-style/learn` | No | Samples recent `Sent` prose (quote/signature stripped + mandatory PII redaction) to learn and save a personal writing style profile (`10/10m`; `400 INSUFFICIENT_SENT_SAMPLES` if `< 3` samples). |
 | `POST` | `/ai/rules/generate` | No | Compiles a plain-English prompt (with bidirectional PII mask/unmask and user label context) into a validated `MailRuleInput` preview (`30/m`). |
+| `GET` | `/ai/digests` | No | Lists recent twice-daily (`morning` / `evening`) and on-demand (`manual`) AI inbox briefs (`ai_digests`) alongside `digest_enabled`. |
+| `POST` | `/ai/digests/generate` | No | Synthesizes an on-demand PII-redacted AI inbox brief with actionable vs. low-priority thread highlights (`10/10m` & `30/m`). |
+| `POST` | `/ai/digests/{id}/archive-low-priority` | No | Batch-archives Inbox threads marked `action_needed = false` in a brief (`ai_digests.highlights_json`) and propagates archive state to upstream IMAP. |
 | `POST` | `/ai/classify` | No | Triggers AI classification on user's unclassified threads (`30/m`). |
 | `GET` | `/ai/search` | No | Hybrid search combining `pg_trgm` lexical matching + `pgvector` HNSW cosine similarity merged via RRF (`k=60`, `1.2` semantic weight) across message bodies and bounded (`<= 2 MiB`) local attachments. |
 | `GET` | `/ai/conversations` | No | Lists AI assistant conversations. |

@@ -70,6 +70,9 @@ func (s *Server) registerMailUXRoutes(r chi.Router) {
 	r.Put("/screener/settings", s.handleUpdateScreenerSettings)
 	r.Post("/screener/decide", s.handleDecideScreenerSender)
 	r.Delete("/screener/senders/{id}", s.handleDeleteScreenerSender)
+
+	// M6 订阅阅读流 (The Feed)
+	r.Get("/feed", s.handleListFeed)
 }
 
 func (s *Server) handleBackfillAccountUX(w http.ResponseWriter, r *http.Request) {
@@ -1039,4 +1042,36 @@ func (s *Server) handleDeleteScreenerSender(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// ============================================================
+// M6 Newsletter Magazine Stream (The Feed)
+// ============================================================
+
+func (s *Server) handleListFeed(w http.ResponseWriter, r *http.Request) {
+	sess := auth.SessionFromContext(r.Context())
+	q := r.URL.Query()
+	rawUnread := strings.TrimSpace(q.Get("unread_only"))
+	unreadOnly := rawUnread == "1" || strings.EqualFold(rawUnread, "true")
+	limit, _ := strconv.Atoi(strings.TrimSpace(q.Get("limit")))
+	offset, _ := strconv.Atoi(strings.TrimSpace(q.Get("offset")))
+
+	items, err := s.mailSvc.ListFeed(r.Context(), sess.UserID, mail.FeedFilter{
+		Scope:      q.Get("scope"),
+		UnreadOnly: unreadOnly,
+		Limit:      limit,
+		Offset:     offset,
+	})
+	if err != nil {
+		if errors.Is(err, mail.ErrInvalidFeedScope) {
+			writeAPIError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error(), nil)
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if items == nil {
+		items = []mail.FeedItem{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }

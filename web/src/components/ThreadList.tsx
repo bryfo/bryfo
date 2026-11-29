@@ -87,6 +87,8 @@ const QUICK_FILTERS = [
 const FOLDER_BACKFILL_ROLE: Record<FolderKey, { role: string; labelKey: string }> = {
   inbox: { role: 'inbox', labelKey: 'mail:threadList.backfillFolders.inbox' },
   screener: { role: 'inbox', labelKey: 'mail:threadList.backfillFolders.screener' },
+  feed: { role: 'inbox', labelKey: 'mail:threadList.backfillFolders.inbox' },
+  digests: { role: 'inbox', labelKey: 'mail:threadList.backfillFolders.inbox' },
   awaiting: { role: 'sent', labelKey: 'mail:threadList.backfillFolders.awaiting' },
   sent: { role: 'sent', labelKey: 'mail:threadList.backfillFolders.sent' },
   archive: { role: 'archive', labelKey: 'mail:threadList.backfillFolders.archive' },

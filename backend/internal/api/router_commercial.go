@@ -14,6 +14,7 @@ import (
 	"bryfo/internal/ai"
 	"bryfo/internal/auth"
 	"bryfo/internal/billing"
+	"bryfo/internal/mail"
 	"bryfo/internal/settings"
 	"bryfo/internal/storage"
 
@@ -170,12 +171,15 @@ func (s *Server) registerPublicPaymentRoutes(r chi.Router) {
 func (s *Server) registerCommercialUserRoutes(r chi.Router) {
 	r.Post("/auth/step-up", s.handleStepUpVerify)
 
-	// 用户个人 AI 配置（站点模型选择 & BYOK 0 扣点 + 强公网 SSRF 防护 + 个人写作风格 & 自然语言规则生成）
+	// 用户个人 AI 配置（站点模型选择 & BYOK 0 扣点 + 强公网 SSRF 防护 + 个人写作风格 & 自然语言规则生成 & 主动预起草/AI 简报）
 	r.Get("/ai/my-config", s.handleGetMyAIConfig)
 	r.Put("/ai/my-config", s.handleSaveMyAIConfig)
 	r.Post("/ai/my-config/probe", s.handleProbeMyBYOKModels)
 	r.Post("/ai/my-style/learn", s.handleLearnMyWritingStyle)
 	r.Post("/ai/rules/generate", s.handleGenerateMailRule)
+	r.Get("/ai/digests", s.handleListAIDigests)
+	r.Post("/ai/digests/generate", s.handleGenerateAIDigest)
+	r.Post("/ai/digests/{id}/archive-low-priority", s.handleArchiveDigestLowPriority)
 
 	// 个人商业中心（self_hosted 下 /billing/summary 仍可读用于展示状态，下单/兑换受计费模式门禁控制）
 	r.Get("/billing/summary", s.handleBillingSummary)
@@ -318,6 +322,8 @@ func (s *Server) handleSaveMyAIConfig(w http.ResponseWriter, r *http.Request) {
 	s.recordAudit(r, "ai.my_config.update", "user_ai_config", sess.UserID.String(), "success", map[string]any{
 		"mode":                  cfg.Mode,
 		"writing_style_enabled": cfg.WritingStyleEnabled,
+		"auto_predraft_enabled": cfg.AutoPreDraftEnabled,
+		"digest_enabled":        cfg.DigestEnabled,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"config": cfg})
 }
@@ -400,6 +406,110 @@ func (s *Server) handleGenerateMailRule(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"rule": rule})
+}
+
+func (s *Server) handleListAIDigests(w http.ResponseWriter, r *http.Request) {
+	sess := auth.SessionFromContext(r.Context())
+	if s.aiSvc == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"digests":        []ai.DigestRecord{},
+			"digest_enabled": false,
+		})
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	list, enabled, err := s.aiSvc.ListDigests(r.Context(), sess.UserID, limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"digests":        list,
+		"digest_enabled": enabled,
+	})
+}
+
+func (s *Server) handleGenerateAIDigest(w http.ResponseWriter, r *http.Request) {
+	if !enforceRateLimit(w, r, s.effectiveRedis(), "ai_digest_gen", 10, 10*time.Minute) {
+		return
+	}
+	if s.aiSvc == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "AI service unavailable", nil)
+		return
+	}
+	sess := auth.SessionFromContext(r.Context())
+	rec, err := s.aiSvc.GenerateDigest(r.Context(), sess.UserID, "manual")
+	if err != nil {
+		if writeAIDomainError(w, err) {
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"digest": rec})
+}
+
+func (s *Server) handleArchiveDigestLowPriority(w http.ResponseWriter, r *http.Request) {
+	if s.aiSvc == nil || s.mailSvc == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "service unavailable", nil)
+		return
+	}
+	sess := auth.SessionFromContext(r.Context())
+	digestID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid digest id", nil)
+		return
+	}
+
+	lowIDs, err := s.aiSvc.GetDigestLowPriorityThreadIDs(r.Context(), sess.UserID, digestID)
+	if err != nil {
+		if errors.Is(err, mail.ErrNotFound) {
+			writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "digest not found", nil)
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if len(lowIDs) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":               true,
+			"archived_threads": 0,
+		})
+		return
+	}
+
+	inboxIDs, err := s.aiSvc.FilterInboxThreadIDs(r.Context(), sess.UserID, lowIDs)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if len(inboxIDs) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":               true,
+			"archived_threads": 0,
+		})
+		return
+	}
+
+	if err := s.mailSvc.BatchUpdateThreads(r.Context(), sess.UserID, inboxIDs, "mark_read"); err != nil {
+		if writeMailSendDomainError(w, err) {
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.mailSvc.BatchUpdateThreads(r.Context(), sess.UserID, inboxIDs, "archive"); err != nil {
+		if writeMailSendDomainError(w, err) {
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":               true,
+		"archived_threads": len(inboxIDs),
+	})
 }
 
 func (s *Server) handleProbeMyBYOKModels(w http.ResponseWriter, r *http.Request) {

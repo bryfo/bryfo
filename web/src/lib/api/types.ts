@@ -272,6 +272,7 @@ export interface MessageDetail {
   is_read: boolean;
   is_starred: boolean;
   is_draft?: boolean;
+  is_ai_predraft?: boolean;
   send_status?: string;
   send_error?: string | null;
   sent_at: string;
@@ -369,6 +370,7 @@ export interface Draft {
   send_status?: string;
   send_error?: string | null;
   scheduled_send_at?: string;
+  is_ai_predraft?: boolean;
   updated_at: string;
 }
 
@@ -664,9 +666,32 @@ export interface ScreenerOverview {
   rules: ScreenerRuleItem[];
 }
 
+export interface FeedItem {
+  thread_id: string;
+  message_id: string;
+  account_id: string;
+  account_email: string;
+  account_name: string;
+  account_color: string;
+  subject: string;
+  from_name: string;
+  from_email: string;
+  sent_at: string;
+  is_read: boolean;
+  is_starred: boolean;
+  snippet: string;
+  body_html: string;
+  body_text: string;
+  list_unsubscribe_url: string;
+  list_unsubscribe_post: boolean;
+  attachments: AttachmentMeta[];
+}
+
 export type FolderKey =
   | 'inbox'
   | 'screener'
+  | 'feed'
+  | 'digests'
   | 'snoozed'
   | 'awaiting'
   | 'starred'

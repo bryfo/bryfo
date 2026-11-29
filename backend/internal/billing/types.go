@@ -142,6 +142,8 @@ type UserAIConfig struct {
 	WritingStyleEnabled   bool       `json:"writing_style_enabled"`
 	WritingStyleProfile   string     `json:"writing_style_profile"`
 	WritingStyleUpdatedAt *time.Time `json:"writing_style_updated_at,omitempty"`
+	AutoPreDraftEnabled   bool       `json:"auto_predraft_enabled"`
+	DigestEnabled         bool       `json:"digest_enabled"`
 	UpdatedAt             time.Time  `json:"updated_at"`
 }
 
@@ -155,6 +157,8 @@ type UserAIConfigUpdate struct {
 	BYOKUserAgent       string  `json:"byok_user_agent"`
 	WritingStyleEnabled *bool   `json:"writing_style_enabled,omitempty"`
 	WritingStyleProfile *string `json:"writing_style_profile,omitempty"`
+	AutoPreDraftEnabled *bool   `json:"auto_predraft_enabled,omitempty"`
+	DigestEnabled       *bool   `json:"digest_enabled,omitempty"`
 }
 
 type SaveUserAIConfigInput = UserAIConfigUpdate

@@ -411,6 +411,14 @@
       "profileLabel": "Style profile (editable)",
       "profilePlaceholder": "e.g. Concise and direct paragraphs, brief greeting, bullet points for action items, sign off with Best.",
       "updatedAt": "Updated {{time}}"
+    },
+    "proactive": {
+      "title": "Proactive Inbox Assistance",
+      "desc": "Let AI prepare reply drafts and twice-daily briefs in the background with outbound PII redaction.",
+      "autoPreDraftLabel": "Auto Pre-Draft Replies",
+      "autoPreDraftDesc": "Draft replies in your style for actionable primary Inbox emails. Drafts are never sent automatically.",
+      "digestLabel": "Twice-Daily AI Briefs",
+      "digestDesc": "Summarize unread Inbox threads every morning and evening with action highlights."
     }
   },
   "personalPrivacy": {

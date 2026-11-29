@@ -695,6 +695,7 @@ export function subscribeEvents(
     'ai.classified',
     'ai.classify_progress',
     'ai.reindex_progress',
+    'ai.digest_ready',
     'mcp.pending_action',
     'billing.updated',
     'billing.expiry_notice',

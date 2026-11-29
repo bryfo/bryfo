@@ -686,7 +686,8 @@ func isIDORMonitoredPath(path string) bool {
 		path == "/api/v1/admin" ||
 		strings.HasPrefix(path, "/api/v1/drafts/") ||
 		strings.HasPrefix(path, "/api/v1/notes/") ||
-		strings.HasPrefix(path, "/api/v1/screener/senders/")
+		strings.HasPrefix(path, "/api/v1/screener/senders/") ||
+		strings.HasPrefix(path, "/api/v1/ai/digests/")
 }
 
 func (s *Server) accessLogAndIDORMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
@@ -992,7 +993,7 @@ func (s *Server) routeRateLimitMiddleware(next http.Handler) http.Handler {
 
 func isExpensiveAIRoute(path string) bool {
 	switch path {
-	case "/api/v1/ai/compose", "/api/v1/ai/classify", "/api/v1/admin/ai/classify", "/api/v1/admin/ai/embeddings/reindex":
+	case "/api/v1/ai/compose", "/api/v1/ai/classify", "/api/v1/ai/my-style/learn", "/api/v1/ai/rules/generate", "/api/v1/ai/digests/generate", "/api/v1/admin/ai/classify", "/api/v1/admin/ai/embeddings/reindex":
 		return true
 	}
 	if strings.HasPrefix(path, "/api/v1/ai/summarize/") {

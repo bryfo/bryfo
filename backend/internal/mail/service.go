@@ -907,6 +907,9 @@ func (s *Service) GetAccountWithSecret(ctx context.Context, userID, accountID uu
 		return nil, nil, fmt.Errorf("mail.GetAccountWithSecret(%s): %w", accountID, err)
 	}
 	acc.SendAsAliases = decodeStringSliceJSON(aliasesRaw)
+	if s.keyring == nil {
+		return nil, nil, fmt.Errorf("mail.GetAccountWithSecret(%s): keyring not configured", accountID)
+	}
 	plain, err := s.keyring.Decrypt(keyVer, secretEnc)
 	if err != nil {
 		return nil, nil, fmt.Errorf("mail.GetAccountWithSecret(%s): decrypt: %w", accountID, err)

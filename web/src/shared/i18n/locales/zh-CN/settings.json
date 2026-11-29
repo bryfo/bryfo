@@ -411,6 +411,14 @@
       "profileLabel": "风格描述（可手动微调）",
       "profilePlaceholder": "例：语气平实简练，直奔主题，待办事项习惯分点列出，结尾简短礼貌。",
       "updatedAt": "更新于 {{time}}"
+    },
+    "proactive": {
+      "title": "主动式收件箱辅助",
+      "desc": "在后台为你预拟回复草稿并生成早晚简报，全程受出站隐私脱敏保护。",
+      "autoPreDraftLabel": "自动预拟回复草稿",
+      "autoPreDraftDesc": "针对需要回复的主要收件箱邮件，按你的风格自动预拟草稿，绝不自动发送。",
+      "digestLabel": "每日早晚 AI 简报",
+      "digestDesc": "每日早晚汇总收件箱未读会话，提炼待办事项与阅读摘要。"
     }
   },
   "personalPrivacy": {

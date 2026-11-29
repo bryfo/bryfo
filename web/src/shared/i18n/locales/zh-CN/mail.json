@@ -2,6 +2,8 @@
   "folders": {
     "inbox": "收件箱",
     "screener": "来信审核",
+    "feed": "订阅阅读流",
+    "digests": "AI 简报",
     "starred": "星标",
     "snoozed": "稍后处理",
     "awaiting": "等回复",
@@ -758,7 +760,10 @@
     "followupOverdueBadge": "逾期未回",
     "followupScheduledBadge": "{{time}} 前未回提醒",
     "followupSetToast": "已设置未回提醒",
-    "followupClearedToast": "已清除未回提醒"
+    "followupClearedToast": "已清除未回提醒",
+    "aiPreDraftTitle": "AI 已按你的风格预拟回复草稿",
+    "aiPreDraftReviewBtn": "审核并编辑",
+    "aiPreDraftDiscardBtn": "丢弃"
   },
   "subscriptions": {
     "title": "订阅管理",
@@ -808,5 +813,52 @@
     "allowedToast": "已准入 {{target}}（{{count}} 组移入收件箱）",
     "blockedToast": "已屏蔽 {{target}}",
     "settingsUpdatedToast": "来信审核设置已更新"
+  },
+  "feed": {
+    "title": "订阅阅读流",
+    "subtitle": "以安静的杂志流阅读订阅通讯，默认拦截追踪像素。",
+    "unreadOnly": "仅看未读",
+    "refresh": "刷新",
+    "loading": "正在加载订阅阅读流…",
+    "emptyTitle": "暂无待读订阅邮件",
+    "emptyDesc": "带有退订头或订阅分类的通讯会自动汇总到这里。",
+    "emptyUnreadTitle": "没有未读订阅邮件",
+    "emptyUnreadDesc": "关闭上方「仅看未读」即可浏览往期内容。",
+    "markRead": "标为已读",
+    "markUnread": "标为未读",
+    "archive": "归档",
+    "archivedToast": "已归档该订阅邮件",
+    "unsubscribe": "退订",
+    "openThread": "打开会话",
+    "blockedImagesInfo": "已拦截 {{count}} 张远程图片",
+    "blockedTrackersSuffix": "（含 {{count}} 个追踪器）",
+    "loadImagesViaProxy": "通过代理加载图片",
+    "proxiedImagesLoaded": "已通过隐私代理加载 {{count}} 张图片",
+    "loadMore": "加载更早一期",
+    "iframeTitle": "订阅正文：{{subject}}"
+  },
+  "digests": {
+    "title": "AI 简报",
+    "subtitle": "每日早晚整理收件箱重点，敏感信息本地脱敏，支持一键清理非待办邮件。",
+    "autoScheduleToggle": "每日早晚自动简报",
+    "autoScheduleOnHint": "每日早晚自动生成",
+    "autoScheduleOffHint": "当前仅手动生成",
+    "aiSettingsBtn": "AI 设置",
+    "generateNowBtn": "立即生成简报",
+    "generatingBtn": "正在生成简报…",
+    "generatedToast": "AI 简报已生成",
+    "scheduleUpdatedToast": "自动简报设置已更新",
+    "loading": "正在加载 AI 简报…",
+    "emptyTitle": "暂无 AI 简报",
+    "emptyDesc": "点击右上角「立即生成简报」，或开启每日早晚自动简报。",
+    "periodMorning": "晨间简报",
+    "periodEvening": "晚间简报",
+    "periodManual": "即时简报",
+    "threadCountBadge": "汇总 {{count}} 组会话",
+    "needsActionTitle": "待处理事项",
+    "updatesAndReadsTitle": "动态与阅读",
+    "archiveLowPriorityBtn": "一键归档非待办邮件",
+    "archivedLowPriorityBtn": "已归档非待办邮件",
+    "archivedLowPriorityToast": "已归档 {{count}} 组非待办会话"
   }
 }

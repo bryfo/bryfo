@@ -491,6 +491,7 @@ func main() {
 					FromEmail: evt.FromEmail,
 					Snippet:   evt.Snippet,
 				})
+				_ = queueCli.EnqueueAutoPreDraft(hctx, evt.UserID, evt.ThreadID)
 			}
 			if !evt.IsRead {
 				if !evt.SkipAI && pushSvc.ShouldDeferInboxPushForPrimaryOnly(hctx, evt.UserID) {

@@ -2,6 +2,8 @@
   "folders": {
     "inbox": "Inbox",
     "screener": "Screener",
+    "feed": "The Feed",
+    "digests": "AI Briefs",
     "starred": "Starred",
     "snoozed": "Snoozed",
     "awaiting": "Awaiting Reply",
@@ -758,7 +760,10 @@
     "followupOverdueBadge": "No reply yet",
     "followupScheduledBadge": "Follow up if no reply by {{time}}",
     "followupSetToast": "Follow-up reminder set",
-    "followupClearedToast": "Follow-up reminder cleared"
+    "followupClearedToast": "Follow-up reminder cleared",
+    "aiPreDraftTitle": "AI pre-drafted a reply in your style",
+    "aiPreDraftReviewBtn": "Review & Edit",
+    "aiPreDraftDiscardBtn": "Discard"
   },
   "subscriptions": {
     "title": "Subscriptions",
@@ -808,5 +813,52 @@
     "allowedToast": "Allowed {{target}} ({{count}} moved to Inbox)",
     "blockedToast": "Blocked {{target}}",
     "settingsUpdatedToast": "Screener settings updated"
+  },
+  "feed": {
+    "title": "The Feed",
+    "subtitle": "Read newsletters in a calm magazine stream with remote trackers blocked by default.",
+    "unreadOnly": "Unread only",
+    "refresh": "Refresh",
+    "loading": "Loading newsletter feed…",
+    "emptyTitle": "Your feed is caught up",
+    "emptyDesc": "Newsletters and mailing-list issues appear here in a clean reading stream.",
+    "emptyUnreadTitle": "No unread newsletters",
+    "emptyUnreadDesc": "Turn off Unread only above to browse past issues.",
+    "markRead": "Mark read",
+    "markUnread": "Mark unread",
+    "archive": "Archive",
+    "archivedToast": "Archived newsletter",
+    "unsubscribe": "Unsubscribe",
+    "openThread": "Open thread",
+    "blockedImagesInfo": "Blocked {{count}} remote image(s)",
+    "blockedTrackersSuffix": " ({{count}} tracker(s))",
+    "loadImagesViaProxy": "Load images via proxy",
+    "proxiedImagesLoaded": "Loaded {{count}} image(s) via privacy proxy",
+    "loadMore": "Load older issues",
+    "iframeTitle": "Newsletter content: {{subject}}"
+  },
+  "digests": {
+    "title": "AI Briefs",
+    "subtitle": "Twice-daily Inbox summaries with outbound PII redaction and one-click cleanup.",
+    "autoScheduleToggle": "Twice-daily auto-briefs",
+    "autoScheduleOnHint": "Scheduled mornings & evenings",
+    "autoScheduleOffHint": "On-demand only",
+    "aiSettingsBtn": "AI Settings",
+    "generateNowBtn": "Generate brief now",
+    "generatingBtn": "Generating brief…",
+    "generatedToast": "AI brief is ready",
+    "scheduleUpdatedToast": "Auto-brief schedule updated",
+    "loading": "Loading AI briefs…",
+    "emptyTitle": "No AI briefs yet",
+    "emptyDesc": "Generate an on-demand brief now or enable twice-daily briefs for automatic Inbox summaries.",
+    "periodMorning": "Morning Brief",
+    "periodEvening": "Evening Brief",
+    "periodManual": "On-Demand Brief",
+    "threadCountBadge": "{{count}} thread(s) summarized",
+    "needsActionTitle": "Needs Action",
+    "updatesAndReadsTitle": "Updates & Reads",
+    "archiveLowPriorityBtn": "Archive low-priority items",
+    "archivedLowPriorityBtn": "Low-priority items archived",
+    "archivedLowPriorityToast": "Archived {{count}} low-priority thread(s)"
   }
 }
