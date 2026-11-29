@@ -127,8 +127,8 @@ func TestExtractAttachmentSearchTextSupportedFormats(t *testing.T) {
 
 	t.Run("pptx extracts slides and speaker notes", func(t *testing.T) {
 		pptxBytes := buildTestZipArchive(t, map[string][]byte{
-			"ppt/slides/slide1.xml":            []byte(`<p:sld><a:p><a:r><a:t>Architecture Deck</a:t></a:r></a:p></p:sld>`),
-			"ppt/notesSlides/notesSlide1.xml":  []byte(`<p:notes><a:p><a:r><a:t>Speaker Keyword: KRYPTON-7</a:t></a:r></a:p></p:notes>`),
+			"ppt/slides/slide1.xml":             []byte(`<p:sld><a:p><a:r><a:t>Architecture Deck</a:t></a:r></a:p></p:sld>`),
+			"ppt/notesSlides/notesSlide1.xml":   []byte(`<p:notes><a:p><a:r><a:t>Speaker Keyword: KRYPTON-7</a:t></a:r></a:p></p:notes>`),
 			"ppt/slideLayouts/slideLayout1.xml": []byte(`<p:sldLayout><a:t>LayoutBoilerplate</a:t></p:sldLayout>`),
 		})
 		got := ExtractAttachmentSearchText("deck.pptx", "application/octet-stream", pptxBytes)

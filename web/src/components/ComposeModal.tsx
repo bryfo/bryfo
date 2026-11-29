@@ -503,8 +503,8 @@ export function ComposeModal({
     retry: false,
   });
   const personalVoiceActive = Boolean(
-    myAIConfigQuery.data?.config.writing_style_enabled &&
-      myAIConfigQuery.data?.config.writing_style_profile?.trim(),
+    myAIConfigQuery.data?.config?.writing_style_enabled &&
+      myAIConfigQuery.data?.config?.writing_style_profile?.trim(),
   );
 
   const selectedAccount = accounts.find((a) => a.id === accountId);

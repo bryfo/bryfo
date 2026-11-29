@@ -156,11 +156,11 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
     );
   }
 
-  const allowBYOK = cfgQuery.data?.config.allow_byok ?? true;
-  const hasKey = cfgQuery.data?.config.byok_has_api_key ?? false;
+  const allowBYOK = cfgQuery.data?.config?.allow_byok ?? true;
+  const hasKey = cfgQuery.data?.config?.byok_has_api_key ?? false;
   const siteModels = cfgQuery.data?.site_models ?? [];
   const isSelfHosted = providersQuery.data?.billing_enabled === false;
-  const savedBaseUrl = (cfgQuery.data?.config.byok_base_url || '').trim();
+  const savedBaseUrl = (cfgQuery.data?.config?.byok_base_url || '').trim();
   const baseUrlModifiedWithSavedKey =
     mode === 'byok' &&
     hasKey &&
@@ -434,7 +434,7 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
         <TextField value={writingStyleProfile} onChange={setWritingStyleProfile}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Label className="text-xs">{t('settings:myAI.writingStyle.profileLabel')}</Label>
-            {cfgQuery.data?.config.writing_style_updated_at && (
+            {cfgQuery.data?.config?.writing_style_updated_at && (
               <span className="text-[11px] text-muted">
                 {t('settings:myAI.writingStyle.updatedAt', {
                   time: formatLocaleDateTime(cfgQuery.data.config.writing_style_updated_at),
