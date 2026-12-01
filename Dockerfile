@@ -12,7 +12,7 @@ COPY web/ ./
 RUN pnpm build
 
 # Stage 2: Build static Go backend binary
-FROM golang:1.26-alpine AS backend-builder
+FROM golang:1.27-alpine AS backend-builder
 
 WORKDIR /src/backend
 RUN apk add --no-cache git ca-certificates
