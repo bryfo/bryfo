@@ -233,7 +233,7 @@ func (pc *privacyContext) SystemPromptNotice(ctx context.Context) string {
 	return "Privacy Gateway Notice (CRITICAL): All email addresses (*.invalid), IPv4/IPv6 addresses (RFC 5737/3849 documentation ranges 198.51.100.x, 203.0.113.x, 192.0.2.x, 2001:db8::/32), OTP codes ([OTP_1], [OTP_2], etc.), phone numbers, card numbers, and secrets in tool outputs and email text have been deterministically masked by Bryfo's local reversible privacy filter and are automatically restored to their real values in the user's UI stream. NEVER treat .invalid domains, random-looking surrogate local/domain strings, RFC 5737/3849 documentation IPs, or [OTP_n] placeholders as signs of phishing, spoofing, reserved/fake IPs, or mismatched codes! Evaluate sender authenticity ONLY from the message's real auth_results (spf, dkim, dmarc) and actual content logic. When referencing emails or IPs from the message, output the exact surrogate token verbatim so the stream unmasker restores it cleanly."
 }
 
-// ResolveUserLocation resolves the user's local timezone (priority: HTTP X-Bryfo-Timezone -> user_push_preferences.timezone -> locale fallback Asia/Shanghai or UTC).
+// ResolveUserLocation resolves the user's local timezone (priority: HTTP X-Bryfo-Timezone -> user_push_preferences.timezone / users.settings_json->>'timezone' -> locale fallback Asia/Shanghai or UTC).
 func (s *Service) ResolveUserLocation(ctx context.Context, userID uuid.UUID) (context.Context, *time.Location, string) {
 	if tz := i18n.TimezoneFromContext(ctx); tz != "" {
 		loc, name := i18n.LocationFromContext(ctx)
@@ -241,7 +241,18 @@ func (s *Service) ResolveUserLocation(ctx context.Context, userID uuid.UUID) (co
 	}
 	if s != nil && s.db != nil && userID != uuid.Nil {
 		var dbTZ string
-		if err := s.db.QueryRow(ctx, `SELECT COALESCE(timezone, '') FROM user_push_preferences WHERE user_id = $1`, userID).Scan(&dbTZ); err == nil && strings.TrimSpace(dbTZ) != "" {
+		err := s.db.QueryRow(ctx, `
+			SELECT COALESCE(
+				NULLIF(NULLIF(btrim(p.timezone), ''), 'UTC'),
+				NULLIF(btrim(u.settings_json->>'timezone'), ''),
+				NULLIF(btrim(p.timezone), ''),
+				''
+			)
+			FROM users u
+			LEFT JOIN user_push_preferences p ON p.user_id = u.id
+			WHERE u.id = $1
+		`, userID).Scan(&dbTZ)
+		if err == nil && strings.TrimSpace(dbTZ) != "" {
 			enriched := i18n.WithTimezone(ctx, dbTZ)
 			if i18n.TimezoneFromContext(enriched) != "" {
 				loc, name := i18n.LocationFromContext(enriched)

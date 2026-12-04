@@ -1498,7 +1498,8 @@ test.describe('Comprehensive UI/UX Expert Audit Suite', () => {
     await expect(page.getByRole('tooltip', { name: 'Archive' })).toBeVisible();
     await page.mouse.move(0, 0);
 
-    // Verify expanded desktop Sidebar theme & skin pickers align in height and stay >=10px clear of the right border even on the 5th (High Contrast) skin
+    // Verify expanded desktop Sidebar theme & skin pickers align in height and stay >=10px clear of the right border across all 5 skins (defaulting to 1st = High Contrast)
+    await expect(page.locator('html')).toHaveAttribute('data-skin', 'contrast');
     const desktopAside = page.locator('aside[data-state="expanded"]');
     const modeGroup = desktopAside.getByRole('radiogroup').nth(0);
     const skinGroup = desktopAside.getByRole('radiogroup').nth(1);
@@ -1516,7 +1517,8 @@ test.describe('Comprehensive UI/UX Expert Audit Suite', () => {
     expect(Math.abs(modeGroupBox!.height - skinGroupBox!.height)).toBeLessThanOrEqual(1);
     expect(asideBox!.x + asideBox!.width - (lastSkinRadioBox!.x + lastSkinRadioBox!.width)).toBeGreaterThanOrEqual(10);
 
-    // High Contrast skin: compound search / chip inputs keep outer border crisp and inner <input> borderless without clipped outline
+    // High Contrast skin (1st & default): compound search / chip inputs keep outer border crisp and inner <input> borderless without clipped outline
+    await firstSkinRadio.click();
     await expect(page.locator('html')).toHaveAttribute('data-skin', 'contrast');
     const aiSearchBtn = page.getByRole('button', { name: 'AI Search' });
     await aiSearchBtn.click();

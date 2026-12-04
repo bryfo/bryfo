@@ -11,17 +11,26 @@
     root.classList.remove('light', 'dark');
     root.classList.add(resolved);
     root.setAttribute('data-theme', resolved);
-    var skin = localStorage.getItem('bryfo-skin') || 'default';
+    var skinMigrated = localStorage.getItem('bryfo-skin-v2') === '1';
+    var rawSkin = localStorage.getItem('bryfo-skin');
+    if (!skinMigrated) {
+      if (!rawSkin || rawSkin === 'default') {
+        rawSkin = 'contrast';
+        localStorage.setItem('bryfo-skin', 'contrast');
+      }
+      localStorage.setItem('bryfo-skin-v2', '1');
+    }
+    var skin = rawSkin || 'contrast';
     if (
+      skin === 'contrast' ||
       skin === 'default' ||
       skin === 'glass' ||
       skin === 'mouve' ||
-      skin === 'brutalism' ||
-      skin === 'contrast'
+      skin === 'brutalism'
     ) {
       root.setAttribute('data-skin', skin);
     } else {
-      root.setAttribute('data-skin', 'default');
+      root.setAttribute('data-skin', 'contrast');
     }
 
     var langPref = localStorage.getItem('bryfo-lang') || 'auto';

@@ -432,6 +432,28 @@ func applyModelParams(params *openai.ChatCompletionNewParams, meta *catalog.Mode
 		setMaxTokens(2048)
 	case "compose":
 		setMaxTokens(2048)
+	case "digest":
+		if meta != nil && meta.Reasoning {
+			thinkingFormat := ""
+			if meta.Compat != nil {
+				thinkingFormat = meta.Compat.ThinkingFormat
+			}
+			switch thinkingFormat {
+			case "deepseek", "zai":
+				opts = append(opts, option.WithJSONSet("thinking", map[string]any{"type": "disabled"}))
+			case "qwen":
+				opts = append(opts, option.WithJSONSet("enable_thinking", false))
+			case "qwen-chat-template":
+				opts = append(opts, option.WithJSONSet("chat_template_kwargs", map[string]any{"enable_thinking": false}))
+			case "openrouter":
+				opts = append(opts, option.WithJSONSet("reasoning", map[string]any{"effort": lowestThinkingEffort(meta)}))
+			default:
+				if effort := lowestThinkingEffort(meta); effort != "" {
+					params.ReasoningEffort = shared.ReasoningEffort(effort)
+				}
+			}
+		}
+		setMaxTokens(4096)
 	case "chat":
 		// 对话按模型上限给合理上限（避免某些模型默认截断太短或超过自身 maxTokens）
 		if meta != nil && meta.MaxTokens > 0 {

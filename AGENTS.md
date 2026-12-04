@@ -176,7 +176,7 @@
   - Default fallback locale is **`en`** (browser `zh*` auto-detects to `zh-CN`, persisted in `localStorage` key `bryfo-lang`), wrapped in `react-aria-components` `<I18nProvider>` with live `document.documentElement.lang` updates, `Accept-Language`, and `X-Bryfo-Timezone`.
   - Keep locale dictionaries in `web/src/shared/i18n/locales/{en,zh-CN}/{common,auth,mail,billing,settings,admin}.json` (`admin.json` lazy-loaded only on `/admin/*`), format dates/numbers via `Intl.*`, and keep 100% key parity verified by Vitest.
   - Keep user-facing copy clear and free of internal implementation jargon.
-- **Zero-Flash Multi-Skin Theming**: Maintain semantic color tokens across all **5 skins** (`default`, `glass`, `mouve`, `brutalism`, `contrast`) and 3 color modes (`light`, `dark`, `system`), initialized synchronously via `theme-init.js` (`bryfo-skin`).
+- **Zero-Flash Multi-Skin Theming**: Maintain semantic color tokens across all **5 skins** (`contrast` [default, first], `default`, `glass`, `mouve`, `brutalism`) and 3 color modes (`light`, `dark`, `system`), initialized synchronously via `theme-init.js` (`bryfo-skin`).
 
 ### 7.2 Overlays & `<ComboBox>` Rules
 - Always pass `variant="opaque"` on `Modal`, `Sheet`, and `AlertDialog` backdrops (`variant="blur"` triggers expensive full-viewport Gaussian blur repaints on every form keystroke).

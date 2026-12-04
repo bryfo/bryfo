@@ -769,3 +769,79 @@ func TestRunScheduledDigestSweepWindowsAndSetNXDedup(t *testing.T) {
 		t.Fatalf("expected ErrAIDisabled from GenerateDigest when kill-switch active, got %v", err)
 	}
 }
+
+func TestDigestTokenBudgetAndThinkJSONExtraction(t *testing.T) {
+	var seenMaxTokens int64
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			MaxCompletionTokens int64 `json:"max_completion_tokens"`
+			MaxTokens           int64 `json:"max_tokens"`
+		}
+		_ = json.Unmarshal(body, &req)
+		if req.MaxCompletionTokens > 0 {
+			seenMaxTokens = req.MaxCompletionTokens
+		} else {
+			seenMaxTokens = req.MaxTokens
+		}
+		w.Header().Set("Content-Type", "application/json")
+		respPayload, _ := json.Marshal(map[string]any{
+			"id":     "chatcmpl-think",
+			"object": "chat.completion",
+			"choices": []map[string]any{{
+				"index":         0,
+				"finish_reason": "stop",
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": "<think>Drafting {\"temp\":1} first</think>\n```json\n{\"summary_markdown\":\"- **待办**：续期确认\",\"highlights\":[{\"index\":0,\"action_needed\":true,\"one_liner\":\"7 天内确认续期\"}]}\n```",
+				},
+			}},
+			"usage": map[string]any{
+				"prompt_tokens":     120,
+				"completion_tokens": 80,
+				"total_tokens":      200,
+			},
+		})
+		_, _ = w.Write(respPayload)
+	}))
+	defer mockLLM.Close()
+
+	st := settings.NewMemoryStore(&config.Config{
+		AIBaseURL:   mockLLM.URL,
+		AIAPIKey:    "sk-test",
+		AIChatModel: "deepseek-flash",
+	}, nil)
+	svc := NewService(nil, st, nil, slog.Default())
+	defer svc.setProactiveTestHooks(nil)
+
+	uid := uuid.New()
+	tid := uuid.New()
+	svc.setProactiveTestHooks(&proactiveTestHooks{
+		loadDigestCandidates: func(_ context.Context, _ uuid.UUID, _ time.Time, _ int) ([]digestThreadCandidate, error) {
+			return []digestThreadCandidate{{
+				ThreadID:      tid,
+				Subject:       "续期提醒",
+				FromName:      "Ops",
+				FromEmail:     "ops@vendor.example",
+				Category:      "primary",
+				Snippet:       "试用将于 7 天后到期",
+				UnreadCount:   1,
+				LastMessageAt: time.Now().UTC(),
+			}}, nil
+		},
+		saveDigest: func(_ context.Context, _ uuid.UUID, _ *DigestRecord) error {
+			return nil
+		},
+	})
+
+	rec, err := svc.GenerateDigest(i18n.WithLocale(context.Background(), "zh-CN"), uid, "manual")
+	if err != nil {
+		t.Fatalf("GenerateDigest with <think> JSON failed: %v", err)
+	}
+	if seenMaxTokens != 4096 {
+		t.Fatalf("expected digest max tokens = 4096, got %d", seenMaxTokens)
+	}
+	if len(rec.Highlights) != 1 || !rec.Highlights[0].ActionNeeded || rec.Highlights[0].OneLiner != "7 天内确认续期" {
+		t.Fatalf("unexpected parsed digest highlights: %+v", rec.Highlights)
+	}
+}

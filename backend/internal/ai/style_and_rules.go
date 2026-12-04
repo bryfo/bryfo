@@ -468,6 +468,17 @@ func (s *Service) LearnWritingStyle(ctx context.Context, userID uuid.UUID) (*Wri
 
 func extractJSONObjectText(raw string) string {
 	s := strings.TrimSpace(raw)
+	for {
+		lower := strings.ToLower(s)
+		if !strings.HasPrefix(lower, "<think>") {
+			break
+		}
+		endThink := strings.Index(lower, "</think>")
+		if endThink < 0 {
+			break
+		}
+		s = strings.TrimSpace(s[endThink+len("</think>"):])
+	}
 	s = strings.TrimPrefix(s, "```json")
 	s = strings.TrimPrefix(s, "```JSON")
 	s = strings.TrimPrefix(s, "```")

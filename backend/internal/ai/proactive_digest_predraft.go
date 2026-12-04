@@ -182,15 +182,63 @@ func (s *Service) isEmergencyReadOnly(ctx context.Context) bool {
 	return false
 }
 
+func (s *Service) syncUserLocaleAndTimezone(ctx context.Context, userID uuid.UUID) {
+	if s == nil || s.db == nil || userID == uuid.Nil || !i18n.HasLocale(ctx) {
+		return
+	}
+	loc := i18n.FromContext(ctx)
+	tz := i18n.TimezoneFromContext(ctx)
+	patch := map[string]string{"locale": loc}
+	if tz != "" {
+		patch["timezone"] = tz
+	}
+	patchJSON, err := json.Marshal(patch)
+	if err != nil {
+		return
+	}
+	if tz != "" {
+		_, _ = s.db.Exec(ctx, `
+			UPDATE users
+			SET settings_json = COALESCE(settings_json, '{}'::jsonb) || $2::jsonb
+			WHERE id = $1
+			  AND (
+			    COALESCE(settings_json->>'locale', '') IS DISTINCT FROM $3
+			    OR COALESCE(settings_json->>'timezone', '') IS DISTINCT FROM $4
+			  )
+		`, userID, patchJSON, loc, tz)
+		return
+	}
+	_, _ = s.db.Exec(ctx, `
+		UPDATE users
+		SET settings_json = COALESCE(settings_json, '{}'::jsonb) || $2::jsonb
+		WHERE id = $1
+		  AND COALESCE(settings_json->>'locale', '') IS DISTINCT FROM $3
+	`, userID, patchJSON, loc)
+}
+
 func (s *Service) enrichBackgroundUserLocale(ctx context.Context, userID uuid.UUID) context.Context {
-	if isZH(ctx) || s == nil || s.db == nil || userID == uuid.Nil {
+	if i18n.HasLocale(ctx) || s == nil || s.db == nil || userID == uuid.Nil {
 		return ctx
 	}
 	var dbLocale string
-	if err := s.db.QueryRow(ctx, `SELECT COALESCE(locale, '') FROM users WHERE id = $1`, userID).Scan(&dbLocale); err == nil {
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(dbLocale)), "zh") {
-			return i18n.WithLocale(ctx, dbLocale)
+	err := s.db.QueryRow(ctx, `
+		SELECT COALESCE(
+			NULLIF(btrim(u.settings_json->>'locale'), ''),
+			NULLIF(btrim(p.locale), ''),
+			''
+		)
+		FROM users u
+		LEFT JOIN user_push_preferences p ON p.user_id = u.id
+		WHERE u.id = $1
+	`, userID).Scan(&dbLocale)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) && s.logger != nil {
+			s.logger.Warn("ai.enrichBackgroundUserLocale: query failed", "user_id", userID, "err", err)
 		}
+		return ctx
+	}
+	if strings.TrimSpace(dbLocale) != "" {
+		return i18n.WithLocale(ctx, dbLocale)
 	}
 	return ctx
 }
@@ -653,6 +701,7 @@ func (s *Service) ProcessAutoPreDraft(ctx context.Context, userID, threadID uuid
 		return nil
 	}
 
+	s.syncUserLocaleAndTimezone(ctx, userID)
 	ctx = s.enrichBackgroundUserLocale(ctx, userID)
 	ctx = WithUsageUserID(ctx, userID)
 	if err := s.checkAIGuards(ctx, userID); err != nil {
@@ -834,6 +883,7 @@ func (s *Service) ListDigests(ctx context.Context, userID uuid.UUID, limit int) 
 	if s == nil || s.db == nil || userID == uuid.Nil {
 		return []DigestRecord{}, false, nil
 	}
+	s.syncUserLocaleAndTimezone(ctx, userID)
 
 	var digestEnabled bool
 	err := s.db.QueryRow(ctx, `
@@ -1020,6 +1070,7 @@ func (s *Service) GenerateDigest(ctx context.Context, userID uuid.UUID, periodLa
 		periodLabel = "manual"
 	}
 
+	s.syncUserLocaleAndTimezone(ctx, userID)
 	ctx = s.enrichBackgroundUserLocale(ctx, userID)
 	ctx = WithUsageUserID(ctx, userID)
 	if err := s.checkAIGuards(ctx, userID); err != nil {
@@ -1112,17 +1163,17 @@ func (s *Service) GenerateDigest(ctx context.Context, userID uuid.UUID, periodLa
 	)
 
 	sysIntro := "You are a calm, high-signal executive email briefing assistant. Synthesize the listed inbox threads into STRICT valid JSON with no extra text outside JSON:\n" +
-		`{"summary_markdown":"Concise Markdown overview (2-5 bullet points grouping key themes, urgent items, and quiet updates)","highlights":[{"index":0,"action_needed":true,"one_liner":"Concise single-sentence takeaway"}]}` + "\n" +
+		`{"summary_markdown":"Concise Markdown overview (2-5 bullet points grouping key themes, urgent items, and quiet updates)","highlights":[{"index":0,"action_needed":true,"one_liner":"Concise single-sentence takeaway (<= 80 chars)"}]}` + "\n" +
 		"Rules:\n" +
 		"- `index` MUST be the exact 0-based integer from `[index=N]`.\n" +
-		"- Include a highlight entry for each listed thread (`0` through `N-1`): set `action_needed: true` ONLY for threads needing a reply, decision, approval, or payment/deadline action; set `action_needed: false` for FYI updates, receipts, newsletters, and notifications.\n" +
+		"- Include a highlight entry for each listed thread (`0` through `N-1`): keep `one_liner` under 80 characters; set `action_needed: true` ONLY for threads needing a reply, decision, approval, or payment/deadline action; set `action_needed: false` for FYI updates, receipts, newsletters, and notifications.\n" +
 		"- Preserve any surrogate email addresses (`*.invalid`), IPs, or placeholders verbatim when referenced so the local privacy gateway restores them accurately.\n"
 	if isZH(ctx) {
 		sysIntro = "你是冷静、高信噪比的邮件简报助手。请将给定的收件箱会话整理为严格合法的 JSON（不要在 JSON 外输出多余说明）：\n" +
-			`{"summary_markdown":"简洁清晰的 Markdown 概览（2-5 条要点，归纳紧急待办与常规动态）","highlights":[{"index":0,"action_needed":true,"one_liner":"一句话核心提炼"}]}` + "\n" +
+			`{"summary_markdown":"简洁清晰的 Markdown 概览（2-5 条要点，归纳紧急待办与常规动态）","highlights":[{"index":0,"action_needed":true,"one_liner":"40 字以内一句话核心提炼"}]}` + "\n" +
 			"规则：\n" +
 			"- `index` 必须严格对应输入中的 0 基序号 `[index=N]`。\n" +
-			"- 为每个候选会话（`0` 到 `N-1`）生成一条 highlight：仅当需要回复、决策、审批或到期处理时设 `action_needed: true`；账单收据、动态通知、订阅资讯或纯知会设 `action_needed: false`。\n" +
+			"- 为每个候选会话（`0` 到 `N-1`）生成一条 highlight：`one_liner` 控制在 40 字以内；仅当需要回复、决策、审批或到期处理时设 `action_needed: true`；账单收据、动态通知、订阅资讯或纯知会设 `action_needed: false`。\n" +
 			"- 如需引用邮件中的替身邮箱（`*.invalid`）、IP 或占位符，请原样输出以便本地隐私网关自动还原。\n"
 	}
 
@@ -1143,7 +1194,7 @@ func (s *Service) GenerateDigest(ctx context.Context, userID uuid.UUID, periodLa
 			openai.UserMessage(userPayload),
 		},
 	}
-	reqOpts := applyModelParams(&reqParams, piMatch.Model, "compose")
+	reqOpts := applyModelParams(&reqParams, piMatch.Model, "digest")
 
 	startedAt := time.Now()
 	resp, err := client.Chat.Completions.New(ctx, reqParams, reqOpts...)
@@ -1164,8 +1215,8 @@ func (s *Service) GenerateDigest(ctx context.Context, userID uuid.UUID, periodLa
 	}
 
 	rawOut := strings.TrimSpace(resp.Choices[0].Message.Content)
+	finishReason := string(resp.Choices[0].FinishReason)
 	s.settleRouteUsage(ctx, route, userID, "compose", resp.Usage.PromptTokens, resp.Usage.CompletionTokens, userPayload, rawOut)
-	s.recordAIUsageTelemetryWithMode(&userID, route.Mode, "compose", route.Model, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.TotalTokens, pc.HitsByKind(), "ok", "", int(latency.Milliseconds()))
 
 	var parsed struct {
 		SummaryMarkdown string `json:"summary_markdown"`
@@ -1176,8 +1227,17 @@ func (s *Service) GenerateDigest(ctx context.Context, userID uuid.UUID, periodLa
 		} `json:"highlights"`
 	}
 	if err := json.Unmarshal([]byte(extractJSONObjectText(rawOut)), &parsed); err != nil {
-		return nil, fmt.Errorf("ai.GenerateDigest: invalid JSON output: %w", err)
+		errCode := "INVALID_JSON_OUTPUT"
+		if finishReason == "length" {
+			errCode = "OUTPUT_TRUNCATED"
+		}
+		if s.opsSvc != nil {
+			s.opsSvc.RecordAIRequest(route.Mode, "compose", "error")
+		}
+		s.recordAIUsageTelemetryWithMode(&userID, route.Mode, "compose", route.Model, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.TotalTokens, pc.HitsByKind(), "error", errCode, int(latency.Milliseconds()))
+		return nil, fmt.Errorf("ai.GenerateDigest: invalid JSON output (finish_reason=%s, completion_tokens=%d): %w", finishReason, resp.Usage.CompletionTokens, err)
 	}
+	s.recordAIUsageTelemetryWithMode(&userID, route.Mode, "compose", route.Model, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, resp.Usage.TotalTokens, pc.HitsByKind(), "ok", "", int(latency.Milliseconds()))
 
 	summaryMD := strings.TrimSpace(pc.UnmaskText(parsed.SummaryMarkdown))
 	highlights := make([]DigestHighlight, 0, len(parsed.Highlights))

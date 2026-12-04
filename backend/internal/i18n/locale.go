@@ -58,6 +58,15 @@ func WithLocale(ctx context.Context, locale string) context.Context {
 	return context.WithValue(ctx, ctxKey{}, Normalize(locale))
 }
 
+// HasLocale reports whether an explicit locale was attached to ctx via WithLocale.
+func HasLocale(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, ok := ctx.Value(ctxKey{}).(string)
+	return ok && strings.TrimSpace(v) != ""
+}
+
 // FromContext returns the locale attached to ctx, defaulting to LocaleEN if unset.
 func FromContext(ctx context.Context) string {
 	if ctx == nil {

@@ -27,11 +27,18 @@ func TestParseAcceptLanguage(t *testing.T) {
 }
 
 func TestContextLocale(t *testing.T) {
+	if HasLocale(context.Background()) {
+		t.Fatal("expected HasLocale(context.Background()) == false")
+	}
 	if got := FromContext(context.Background()); got != LocaleEN {
 		t.Fatalf("expected default %q, got %q", LocaleEN, got)
 	}
+	enCtx := WithLocale(context.Background(), "en")
+	if !HasLocale(enCtx) || FromContext(enCtx) != LocaleEN {
+		t.Fatalf("expected explicit en locale preserved, HasLocale=%v got=%q", HasLocale(enCtx), FromContext(enCtx))
+	}
 	ctx := WithLocale(context.Background(), "zh-SG")
-	if got := FromContext(ctx); got != LocaleZH {
-		t.Fatalf("expected %q, got %q", LocaleZH, got)
+	if !HasLocale(ctx) || FromContext(ctx) != LocaleZH {
+		t.Fatalf("expected %q with HasLocale=true, got %q", LocaleZH, FromContext(ctx))
 	}
 }

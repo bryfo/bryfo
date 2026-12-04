@@ -6,9 +6,11 @@ import * as m from 'motion/react-m';
 import { cn } from '@/lib/utils';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
-export type ThemeSkin = 'default' | 'glass' | 'mouve' | 'brutalism' | 'contrast';
+export type ThemeSkin = 'contrast' | 'default' | 'glass' | 'mouve' | 'brutalism';
 
+export const DEFAULT_SKIN: ThemeSkin = 'contrast';
 const SKIN_STORAGE_KEY = 'bryfo-skin';
+const SKIN_DEFAULT_MIGRATED_KEY = 'bryfo-skin-v2';
 
 export const THEME_SKINS: {
   key: ThemeSkin;
@@ -19,6 +21,15 @@ export const THEME_SKINS: {
   swatch: [string, string, string];
   swatchGradient?: string;
 }[] = [
+  {
+    key: 'contrast',
+    labelKey: 'theme.skins.contrast.label',
+    descKey: 'theme.skins.contrast.desc',
+    label: 'High Contrast',
+    desc: 'WCAG AAA contrast and crisp 1.5px borders',
+    swatch: ['#ffffff', '#0038a8', '#000000'],
+    swatchGradient: 'linear-gradient(135deg, #ffffff 0%, #ffffff 48%, #000000 52%, #000000 100%)',
+  },
   {
     key: 'default',
     labelKey: 'theme.skins.default.label',
@@ -51,34 +62,37 @@ export const THEME_SKINS: {
     desc: 'Sharp zero-radius frames and crisp motion',
     swatch: ['#fafafa', '#18181b', '#71717a'],
   },
-  {
-    key: 'contrast',
-    labelKey: 'theme.skins.contrast.label',
-    descKey: 'theme.skins.contrast.desc',
-    label: 'High Contrast',
-    desc: 'WCAG AAA contrast and crisp 1.5px borders',
-    swatch: ['#ffffff', '#0038a8', '#000000'],
-    swatchGradient: 'linear-gradient(135deg, #ffffff 0%, #ffffff 48%, #000000 52%, #000000 100%)',
-  },
 ];
 
-function readStoredSkin(): ThemeSkin {
-  if (typeof window === 'undefined') return 'default';
+function isValidSkin(raw: string | null): raw is ThemeSkin {
+  return (
+    raw === 'contrast' ||
+    raw === 'default' ||
+    raw === 'glass' ||
+    raw === 'mouve' ||
+    raw === 'brutalism'
+  );
+}
+
+export function readStoredSkin(): ThemeSkin {
+  if (typeof window === 'undefined') return DEFAULT_SKIN;
   try {
-    const raw = localStorage.getItem(SKIN_STORAGE_KEY);
-    if (
-      raw === 'default' ||
-      raw === 'glass' ||
-      raw === 'mouve' ||
-      raw === 'brutalism' ||
-      raw === 'contrast'
-    ) {
+    const migrated = localStorage.getItem(SKIN_DEFAULT_MIGRATED_KEY) === '1';
+    let raw = localStorage.getItem(SKIN_STORAGE_KEY);
+    if (!migrated) {
+      if (!raw || raw === 'default') {
+        raw = DEFAULT_SKIN;
+        localStorage.setItem(SKIN_STORAGE_KEY, DEFAULT_SKIN);
+      }
+      localStorage.setItem(SKIN_DEFAULT_MIGRATED_KEY, '1');
+    }
+    if (isValidSkin(raw)) {
       return raw;
     }
   } catch {
     // ignore storage errors
   }
-  return 'default';
+  return DEFAULT_SKIN;
 }
 
 interface ThemeContextValue {
@@ -93,7 +107,7 @@ const ThemeContext = createContext<ThemeContextValue>({
   theme: 'system',
   resolvedTheme: 'dark',
   setTheme: () => {},
-  skin: 'default',
+  skin: DEFAULT_SKIN,
   setSkin: () => {},
 });
 
@@ -106,6 +120,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     document.documentElement.setAttribute('data-skin', skin);
     try {
       localStorage.setItem(SKIN_STORAGE_KEY, skin);
+      localStorage.setItem(SKIN_DEFAULT_MIGRATED_KEY, '1');
     } catch {
       // ignore storage errors
     }
