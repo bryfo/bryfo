@@ -148,6 +148,8 @@ func (s *Service) SetIngestHook(fn func(ctx context.Context, evt IngestEvent)) {
 }
 
 type IngestEvent struct {
+	OTPCode    string
+	LiveOTP    bool
 	UserID     uuid.UUID
 	AccountID  uuid.UUID
 	ThreadID   uuid.UUID
@@ -2389,7 +2391,7 @@ func (s *Service) BackfillAccount(ctx context.Context, userID, accountID uuid.UU
 			isRead := slices.Contains(sm.Flags, imap.FlagSeen)
 			isStarred := slices.Contains(sm.Flags, imap.FlagFlagged)
 			isDraft := tf.role == "drafts" || slices.Contains(sm.Flags, imap.FlagDraft)
-			if err := s.ingestStreamedMessage(ctx, acc, tf.id, tf.role, int64(sm.UID), sm.Raw, sm.RFC822Size, sm.Oversized, sm.InternalDate, isRead, isStarred, isDraft); err == nil {
+			if err := s.ingestStreamedMessage(ctx, acc, tf.id, tf.role, int64(sm.UID), sm.Raw, sm.RFC822Size, sm.Oversized, sm.InternalDate, isRead, isStarred, isDraft, true); err == nil {
 				res.Fetched++
 				remainingBudget--
 				if res.OldestUID == 0 || (int64(sm.UID) > 0 && int64(sm.UID) < res.OldestUID) {

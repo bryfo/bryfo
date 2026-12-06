@@ -578,6 +578,13 @@ func TestHubLastEventIDReplayAndBacklogLimit(t *testing.T) {
 		t.Fatalf("expected live n=4, got %+v", f4)
 	}
 
+	if err := hub.PublishLive(ctx, userID, "mail.otp", map[string]string{"otp_code": "482910"}); err != nil {
+		t.Fatalf("publish live OTP: %v", err)
+	}
+	if f := waitForFrame(t, frames, 2*time.Second); f.Event != "mail.otp" || f.ID != "" || !strings.Contains(f.Data, "482910") {
+		t.Fatalf("expected live OTP without a replay ID, got %+v", f)
+	}
+
 	// Reconnecting with the latest event ID replays nothing.
 	if missed := hub.backlogAfter(context.Background(), userID, f4.ID); len(missed) != 0 {
 		t.Fatalf("expected 0 missed events after latest ID, got %d", len(missed))

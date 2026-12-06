@@ -1386,14 +1386,15 @@ func (s *Server) handleListThreads(w http.ResponseWriter, r *http.Request) {
 	}
 
 	threads, err := s.mailSvc.ListThreads(r.Context(), sess.UserID, mail.ThreadFilter{
-		Scope:    q.Get("scope"),
-		Folder:   q.Get("folder"),
-		FolderID: folderIDPtr,
-		Category: q.Get("category"),
-		LabelID:  q.Get("label_id"),
-		Query:    q.Get("q"),
-		Limit:    limit,
-		Offset:   offset,
+		IncludeOTP: true,
+		Scope:      q.Get("scope"),
+		Folder:     q.Get("folder"),
+		FolderID:   folderIDPtr,
+		Category:   q.Get("category"),
+		LabelID:    q.Get("label_id"),
+		Query:      q.Get("q"),
+		Limit:      limit,
+		Offset:     offset,
 	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -1418,6 +1419,12 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	codes, err := s.mailSvc.ThreadOTPs(r.Context(), sess.UserID, []uuid.UUID{id})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	detail.Thread.OTPCode = codes[id].Code
 	writeJSON(w, http.StatusOK, detail)
 }
 
@@ -2001,7 +2008,27 @@ func (s *Server) handleHybridSearch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"hits": hits})
+	threadIDs := make([]uuid.UUID, len(hits))
+	for i, hit := range hits {
+		threadIDs[i] = hit.ThreadID
+	}
+	codes, err := s.mailSvc.ThreadOTPs(r.Context(), sess.UserID, threadIDs)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// Enrich the web response without adding credentials to AI or MCP search results.
+	type webSearchHit struct {
+		ai.SearchHit
+		OTPCode     string `json:"otp_code,omitempty"`
+		UnreadCount int    `json:"unread_count,omitempty"`
+	}
+	out := make([]webSearchHit, len(hits))
+	for i, hit := range hits {
+		otp := codes[hit.ThreadID]
+		out[i] = webSearchHit{SearchHit: hit, OTPCode: otp.Code, UnreadCount: otp.UnreadCount}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"hits": out})
 }
 
 func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request) {

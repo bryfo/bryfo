@@ -689,6 +689,7 @@ export function subscribeEvents(
 
   const types = [
     'mail.new',
+    'mail.otp',
     'mail.send_failed',
     'thread.updated',
     'account.sync_status',

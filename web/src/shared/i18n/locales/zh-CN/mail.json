@@ -863,5 +863,13 @@
     "archiveLowPriorityBtn": "一键归档非待办邮件",
     "archivedLowPriorityBtn": "已归档非待办邮件",
     "archivedLowPriorityToast": "已归档 {{count}} 组非待办会话"
+  },
+  "otp": {
+    "copy": "复制验证码",
+    "copyCode": "复制验证码 {{code}}",
+    "copied": "验证码已复制",
+    "arrived": "收到验证码",
+    "copyFailed": "无法复制验证码",
+    "markReadFailed": "已复制验证码，但无法将邮件标为已读"
   }
 }

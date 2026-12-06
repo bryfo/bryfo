@@ -373,7 +373,7 @@ func TestM5PostgresIntegrationScreenerFollowupSubscriptionsAndAttachments(t *tes
 		time.Now().UTC(), "Looks good!", "",
 		[]OutgoingAttachment{{Filename: "signed.pdf", ContentType: "application/pdf", Data: pdfBytes}},
 	)
-	inserted, err := svc.ingestStreamedMessageWithResult(ctx, acc, inboxFolderID, "inbox", 10, replyRaw, int64(len(replyRaw)), false, time.Now().UTC(), false, false, false)
+	inserted, err := svc.ingestStreamedMessageWithResult(ctx, acc, inboxFolderID, "inbox", 10, replyRaw, int64(len(replyRaw)), false, time.Now().UTC(), false, false, false, false)
 	if err != nil || !inserted {
 		t.Fatalf("ingest reply: inserted=%v err=%v", inserted, err)
 	}
@@ -401,7 +401,7 @@ func TestM5PostgresIntegrationScreenerFollowupSubscriptionsAndAttachments(t *tes
 		"",
 		"Can we hop on a call?",
 	}, "\r\n"))
-	if _, err := svc.ingestStreamedMessageWithResult(ctx, acc, inboxFolderID, "inbox", 11, strangerRaw, int64(len(strangerRaw)), false, time.Now().UTC(), false, false, false); err != nil {
+	if _, err := svc.ingestStreamedMessageWithResult(ctx, acc, inboxFolderID, "inbox", 11, strangerRaw, int64(len(strangerRaw)), false, time.Now().UTC(), false, false, false, false); err != nil {
 		t.Fatalf("ingest stranger: %v", err)
 	}
 	lastEvt := ingestedEvents[len(ingestedEvents)-1]
@@ -459,5 +459,41 @@ func TestM5PostgresIntegrationScreenerFollowupSubscriptionsAndAttachments(t *tes
 	subsAfter, _ := svc.ListSubscriptions(ctx, userID)
 	if len(subsAfter) != 1 || !subsAfter[0].AlreadyUnsubscribed {
 		t.Fatalf("expected AlreadyUnsubscribed=true after BulkUnsubscribe, got %+v", subsAfter)
+	}
+
+	// A recent inbox arrival can notify online. Historical arrivals still expose
+	// their code in the list, and moving a thread to trash suppresses it there.
+	if _, err := svc.ensureLocalFolder(ctx, userID, accID, "trash", "Trash", "Trash"); err != nil {
+		t.Fatalf("create trash folder: %v", err)
+	}
+	for i, historical := range []bool{false, true} {
+		raw := []byte(fmt.Sprintf("From: Partner <known@partner.example>\r\n"+
+			"To: owner@example.com\r\nSubject: Verification code for device %d\r\n"+
+			"Message-ID: <otp-%d@partner.example>\r\n"+
+			"OTP-Token: \"482910\"; origin=\"https://partner.example\"\r\n\r\n"+
+			"Sign in to your account.", i, i))
+		if inserted, err := svc.ingestStreamedMessageWithResult(ctx, acc, inboxFolderID, "inbox", int64(12+i), raw, int64(len(raw)), false, time.Now(), false, false, false, historical); err != nil || !inserted {
+			t.Fatalf("ingest OTP (historical=%v): inserted=%v err=%v", historical, inserted, err)
+		}
+		evt := ingestedEvents[len(ingestedEvents)-1]
+		if evt.LiveOTP == historical || !historical && evt.OTPCode != "482910" || historical && evt.OTPCode != "" {
+			t.Fatalf("ingest OTP (historical=%v): LiveOTP=%v code=%q", historical, evt.LiveOTP, evt.OTPCode)
+		}
+		ids := []uuid.UUID{evt.ThreadID}
+		codes, err := svc.ThreadOTPs(ctx, userID, ids)
+		if err != nil || codes[evt.ThreadID].Code != "482910" || codes[evt.ThreadID].MessageID != evt.MessageID {
+			t.Fatalf("stored OTP (historical=%v): %v (err=%v)", historical, codes, err)
+		}
+		codes, err = svc.ThreadOTPs(ctx, uuid.New(), ids)
+		if err != nil || len(codes) != 0 {
+			t.Fatalf("other user OTPs: %v (err=%v)", codes, err)
+		}
+		if err := svc.BatchUpdateThreads(ctx, userID, ids, "trash"); err != nil {
+			t.Fatalf("move OTP to trash: %v", err)
+		}
+		codes, err = svc.ThreadOTPs(ctx, userID, ids)
+		if err != nil || len(codes) != 0 {
+			t.Fatalf("trashed OTP: %v (err=%v)", codes, err)
+		}
 	}
 }

@@ -34,6 +34,14 @@ type PushPayload struct {
 	Category  string `json:"category,omitempty"`
 }
 
+// MailPushPreview localizes the prefix while keeping codes out of notification titles.
+func MailPushPreview(body, code string) (bodyZH, bodyEN string) {
+	if code == "" {
+		return body, body
+	}
+	return strings.TrimSpace("[验证码 " + code + "] " + body), strings.TrimSpace("[Code: " + code + "] " + body)
+}
+
 type PushPreferences struct {
 	Enabled            bool        `json:"enabled"`
 	PrimaryOnly        bool        `json:"primary_only"`

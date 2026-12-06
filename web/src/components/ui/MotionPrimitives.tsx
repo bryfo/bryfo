@@ -18,6 +18,8 @@ import { AnimatePresence, useReducedMotion } from 'motion/react';
 import * as m from 'motion/react-m';
 import { Separator } from 'react-resizable-panels';
 import { cn } from '@/lib/utils';
+import { copyText } from '@/lib/clipboard';
+import { showErrorToast } from '@/lib/api/errorFeedback';
 
 /** HeroUI Pro 统一弹簧物理参数 */
 export const MOTION_SPRING = {
@@ -109,19 +111,10 @@ export function CopyButton({
 
   const handleCopy = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      try {
-        document.execCommand('copy');
-      } finally {
-        document.body.removeChild(ta);
-      }
+      await copyText(text);
+    } catch (error) {
+      showErrorToast(error);
+      return;
     }
     setCopied(true);
     if (timerRef.current) window.clearTimeout(timerRef.current);

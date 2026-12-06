@@ -139,6 +139,7 @@ type ThreadSummary struct {
 	AccountColor      string     `json:"account_color"`
 	Subject           string     `json:"subject"`
 	Snippet           string     `json:"snippet"`
+	OTPCode           string     `json:"otp_code,omitempty"`
 	Participants      []Address  `json:"participants"`
 	PrimarySender     string     `json:"primary_sender"`
 	MessageCount      int        `json:"message_count"`
@@ -203,14 +204,15 @@ type ThreadDetail struct {
 }
 
 type ThreadFilter struct {
-	Scope    string // "all" or account UUID
-	Folder   string // inbox | sent | drafts | archive | trash | spam | starred | snoozed
-	FolderID *uuid.UUID
-	Category string // primary | updates | newsletters | promotions | social
-	LabelID  string
-	Query    string
-	Limit    int
-	Offset   int
+	IncludeOTP bool
+	Scope      string // "all" or account UUID
+	Folder     string // inbox | sent | drafts | archive | trash | spam | starred | snoozed
+	FolderID   *uuid.UUID
+	Category   string // primary | updates | newsletters | promotions | social
+	LabelID    string
+	Query      string
+	Limit      int
+	Offset     int
 }
 
 type UnreadSummary struct {
@@ -1230,7 +1232,7 @@ func (s *Service) syncSingleFolder(
 		isStarred := slices.Contains(sm.Flags, imap.FlagFlagged)
 		isDraft := role == "drafts" || slices.Contains(sm.Flags, imap.FlagDraft)
 
-		if err := s.ingestStreamedMessage(ctx, acc, folderID, role, int64(sm.UID), sm.Raw, sm.RFC822Size, sm.Oversized, sm.InternalDate, isRead, isStarred, isDraft); err != nil {
+		if err := s.ingestStreamedMessage(ctx, acc, folderID, role, int64(sm.UID), sm.Raw, sm.RFC822Size, sm.Oversized, sm.InternalDate, isRead, isStarred, isDraft, prevLastUID == 0 || prevUIDValidity != uidValidity); err != nil {
 			hadError = true
 			s.logger.Warn("ingest message failed", "account", acc.Email, "uid", sm.UID, "err", err)
 			continue
@@ -1270,7 +1272,7 @@ func (s *Service) ingestRawMessage(
 	internalDate time.Time,
 	isRead, isStarred, isDraft bool,
 ) error {
-	return s.ingestStreamedMessage(ctx, acc, folderID, folderRole, imapUID, raw, int64(len(raw)), false, internalDate, isRead, isStarred, isDraft)
+	return s.ingestStreamedMessage(ctx, acc, folderID, folderRole, imapUID, raw, int64(len(raw)), false, internalDate, isRead, isStarred, isDraft, false)
 }
 
 func (s *Service) ingestStreamedMessage(
@@ -1283,9 +1285,9 @@ func (s *Service) ingestStreamedMessage(
 	totalBytes int64,
 	oversized bool,
 	internalDate time.Time,
-	isRead, isStarred, isDraft bool,
+	isRead, isStarred, isDraft, historical bool,
 ) error {
-	_, err := s.ingestStreamedMessageWithResult(ctx, acc, folderID, folderRole, imapUID, raw, totalBytes, oversized, internalDate, isRead, isStarred, isDraft)
+	_, err := s.ingestStreamedMessageWithResult(ctx, acc, folderID, folderRole, imapUID, raw, totalBytes, oversized, internalDate, isRead, isStarred, isDraft, historical)
 	return err
 }
 
@@ -1299,7 +1301,7 @@ func (s *Service) ingestStreamedMessageWithResult(
 	totalBytes int64,
 	oversized bool,
 	internalDate time.Time,
-	isRead, isStarred, isDraft bool,
+	isRead, isStarred, isDraft, historical bool,
 ) (bool, error) {
 	// 写磁盘与插入附件前先去重：若 (folder_id, imap_uid) 已存在则只更新可变标志，避免重写 .eml 与附件翻倍
 	if imapUID > 0 {
@@ -1352,7 +1354,7 @@ func (s *Service) ingestStreamedMessageWithResult(
 			var existingRawRemote bool
 			uErr := tx.QueryRow(ctx, `
 				UPDATE messages
-				SET imap_uid = $1, is_read = $2, is_starred = $3
+				SET imap_uid = $1, is_read = $2, is_starred = $3, otp_hint = COALESCE(otp_hint, NULLIF($8, ''))
 				WHERE id = (
 					SELECT id FROM messages
 					WHERE user_id = $7 AND account_id = $4 AND folder_id = $5 AND rfc_message_id = $6 AND imap_uid IS NULL
@@ -1361,7 +1363,7 @@ func (s *Service) ingestStreamedMessageWithResult(
 					FOR UPDATE SKIP LOCKED
 				)
 				RETURNING id, thread_id, COALESCE(raw_blob_key, ''), COALESCE(raw_stored_remotely, FALSE)
-			`, imapUID, isRead, isStarred, acc.ID, folderID, parsed.RFCMessageID, acc.UserID).Scan(
+			`, imapUID, isRead, isStarred, acc.ID, folderID, parsed.RFCMessageID, acc.UserID, parsed.OTPHint).Scan(
 				&existingID, &existingThreadID, &existingRawKey, &existingRawRemote,
 			)
 			if uErr == nil {
@@ -1739,7 +1741,7 @@ func (s *Service) ingestStreamedMessageWithResult(
 			subject, snippet, body_text, body_html_clean, search_text,
 			raw_blob_key, raw_stored_remotely, raw_size_bytes, raw_blob_sha256,
 			size_bytes, is_read, is_starred, is_draft, sent_at,
-			list_unsubscribe_url, list_unsubscribe_post, auth_results, calendar_event_json
+			list_unsubscribe_url, list_unsubscribe_post, auth_results, calendar_event_json, otp_hint
 		)
 		VALUES (
 			$1,$2,$3,$4,$5,
@@ -1748,11 +1750,12 @@ func (s *Service) ingestStreamedMessageWithResult(
 			$14,$15,$16,$17,$18,
 			$19,$20,$21,$22,
 			$23,$24,$25,$26,$27,
-			$28,$29,$30,$31
+			$28,$29,$30,$31,NULLIF($32, '')
 		)
 		ON CONFLICT (folder_id, imap_uid) DO UPDATE
 			SET is_read = EXCLUDED.is_read,
-			    is_starred = EXCLUDED.is_starred
+			    is_starred = EXCLUDED.is_starred,
+			    otp_hint = COALESCE(messages.otp_hint, EXCLUDED.otp_hint)
 		RETURNING id, (xmax = 0) AS inserted
 	`,
 		acc.UserID, acc.ID, threadID, folderID, imapUIDPtr,
@@ -1761,7 +1764,7 @@ func (s *Service) ingestStreamedMessageWithResult(
 		parsed.Subject, parsed.Snippet, parsed.BodyText, parsed.BodyHTML, parsed.SearchText,
 		rawBlobKey, rawStoredRemotely, rawSizeBytes, rawBlobSHA,
 		sizeBytes, isRead, isStarred, isDraft, parsed.SentAt,
-		unsubURLPtr, parsed.ListUnsubscribePost, authResultsJSON, calEventJSON,
+		unsubURLPtr, parsed.ListUnsubscribePost, authResultsJSON, calEventJSON, parsed.OTPHint,
 	).Scan(&msgID, &inserted)
 	if err != nil {
 		return false, fmt.Errorf("insert message: %w", err)
@@ -1907,8 +1910,14 @@ func (s *Service) ingestStreamedMessageWithResult(
 		effectiveRole = "archive"
 	}
 
+	otpCode := ""
+	if effectiveRole == "inbox" && !effectiveRead && !isDraft && !isOfflineImport && !historical {
+		otpCode = extractOTP(parsed.Subject, parsed.BodyText, parsed.BodyHTML, parsed.OTPHint, parsed.AuthResults)
+	}
 	if s.onIngested != nil {
 		s.onIngested(ctx, IngestEvent{
+			OTPCode:    otpCode,
+			LiveOTP:    otpCode != "" && recentOTPArrival(parsed.SentAt, time.Now(), historical),
 			UserID:     acc.UserID,
 			AccountID:  acc.ID,
 			ThreadID:   threadID,
@@ -2249,6 +2258,15 @@ func (s *Service) ListThreads(ctx context.Context, userID uuid.UUID, f ThreadFil
 					out[i].Labels = lbs
 				}
 			}
+		}
+	}
+	if f.IncludeOTP && f.Folder != "spam" && f.Folder != "trash" {
+		codes, err := s.threadOTPs(ctx, userID, threadIDs, f.FolderID)
+		if err != nil {
+			return nil, err
+		}
+		for i := range out {
+			out[i].OTPCode = codes[out[i].ID].Code
 		}
 	}
 	return out, nil

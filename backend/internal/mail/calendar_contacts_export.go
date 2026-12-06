@@ -1425,7 +1425,7 @@ func (s *Service) ImportUserEMLOrMBOX(
 		if len(bytes.TrimSpace(msgBytes)) == 0 {
 			return nil
 		}
-		inserted, iErr := s.ingestStreamedMessageWithResult(ctx, acc, folderID, "inbox", 0, msgBytes, totalBytes, oversized, time.Now().UTC(), true, false, false)
+		inserted, iErr := s.ingestStreamedMessageWithResult(ctx, acc, folderID, "inbox", 0, msgBytes, totalBytes, oversized, time.Now().UTC(), true, false, false, true)
 		if iErr != nil {
 			if errors.Is(iErr, ErrStorageQuotaExceeded) || errors.Is(iErr, context.Canceled) || errors.Is(iErr, context.DeadlineExceeded) {
 				return iErr

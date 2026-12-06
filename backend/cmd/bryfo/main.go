@@ -493,28 +493,46 @@ func main() {
 			_ = queueCli.EnqueueBIMI(hctx, domain)
 		}
 		if evt.FolderRole == "inbox" {
+			if evt.LiveOTP {
+				if err := sseHub.PublishLive(hctx, evt.UserID, "mail.otp", map[string]any{
+					"thread_id": evt.ThreadID, "otp_code": evt.OTPCode,
+				}); err != nil {
+					logger.Warn("publish live mail OTP failed", "thread_id", evt.ThreadID, "message_id", evt.MessageID, "err", err)
+				}
+			}
 			if !evt.SkipAI {
-				_ = queueCli.EnqueueClassify(hctx, queue.ClassifyPayload{
+				classification := queue.ClassifyPayload{
 					UserID:    evt.UserID,
 					ThreadID:  evt.ThreadID,
+					AccountID: evt.AccountID.String(),
 					Subject:   evt.Subject,
 					FromEmail: evt.FromEmail,
 					Snippet:   evt.Snippet,
-				})
+				}
+				if evt.OTPCode != "" {
+					classification.OTPMessageID = evt.MessageID.String()
+				}
+				if err := queueCli.EnqueueClassify(hctx, classification); err != nil {
+					logger.Warn("enqueue mail classification failed", "thread_id", evt.ThreadID, "err", err)
+				}
 				_ = queueCli.EnqueueAutoPreDraft(hctx, evt.UserID, evt.ThreadID)
 			}
 			if !evt.IsRead {
 				if !evt.SkipAI && pushSvc.ShouldDeferInboxPushForPrimaryOnly(hctx, evt.UserID) {
 					// 交由队列 AI 分类为 primary 后精准推送
 				} else {
-					_ = queueCli.EnqueueWebPush(hctx, evt.UserID, extras.PushPayload{
+					bodyZH, bodyEN := extras.MailPushPreview(evt.Subject, evt.OTPCode)
+					if err := queueCli.EnqueueWebPush(hctx, evt.UserID, extras.PushPayload{
 						Title:     evt.FromEmail,
-						Body:      evt.Subject,
+						Body:      bodyZH,
+						BodyEN:    bodyEN,
 						URL:       "/mail?thread=" + evt.ThreadID.String(),
 						Tag:       "mail-" + evt.ThreadID.String(),
 						ThreadID:  evt.ThreadID.String(),
 						AccountID: evt.AccountID.String(),
-					})
+					}); err != nil {
+						logger.Warn("enqueue mail web push failed", "thread_id", evt.ThreadID, "err", err)
+					}
 				}
 			}
 		}

@@ -54,6 +54,7 @@ type ParsedEmail struct {
 	ListUnsubscribeURL  string
 	ListUnsubscribePost bool
 	AuthResults         *AuthResults
+	OTPHint             string
 	CalendarEvent       *CalendarEvent
 }
 
@@ -770,11 +771,15 @@ func ParseRawEmail(raw []byte, fallbackDate time.Time) (*ParsedEmail, error) {
 		authHeaders = env.GetHeaderValues("ARC-Authentication-Results")
 	}
 	out.AuthResults = ParseAuthenticationResults(authHeaders)
+	out.OTPHint = readOTPHeader(env.GetHeaderValues("OTP-Token"))
 
 	out.BodyText = sanitizeUTF8(strings.TrimSpace(env.Text))
 	rawHTML := sanitizeUTF8(strings.TrimSpace(env.HTML))
 	if rawHTML != "" {
 		out.BodyHTML = SanitizeEmailHTML(rawHTML)
+		if out.OTPHint == "" && strings.Contains(strings.ToLower(otpPrefix(rawHTML, otpHTMLLimit)), "one-time-code") {
+			_, _, out.OTPHint = readOTPHTML(otpPrefix(rawHTML, otpHTMLLimit))
+		}
 	} else if out.BodyText != "" {
 		out.BodyHTML = "<pre style=\"white-space:pre-wrap;font-family:inherit;margin:0\">" +
 			htmlEscape(out.BodyText) + "</pre>"
@@ -853,7 +858,12 @@ func ParseOversizedEmailSummary(prefix []byte, totalBytes int64, fallbackDate ti
 			msg.Header.Get("List-Unsubscribe"),
 			msg.Header.Get("List-Unsubscribe-Post"),
 		)
-		out.AuthResults = ParseAuthenticationResults(msg.Header["Authentication-Results"])
+		authHeaders := msg.Header["Authentication-Results"]
+		if len(authHeaders) == 0 {
+			authHeaders = msg.Header["Arc-Authentication-Results"]
+		}
+		out.AuthResults = ParseAuthenticationResults(authHeaders)
+		out.OTPHint = readOTPHeader(msg.Header["Otp-Token"])
 	}
 	out.BodyText = fmt.Sprintf("[Original message size (%.1f MiB) exceeds the per-message limit; raw body and attachments were skipped and only the summary was retained.]", float64(totalBytes)/(1024*1024))
 	out.BodyHTML = "<p>" + htmlEscape(out.BodyText) + "</p>"

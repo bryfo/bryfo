@@ -8,8 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActionBar } from '@/components/ActionBar';
 import { AuthPage } from '@/components/AuthPage';
 import { SenderAvatar } from '@/components/SenderAvatar';
+import { ThreadList } from '@/components/ThreadList';
 import { PrivacyPage } from '@/features/legal/PrivacyPage';
-import type { User } from '@/lib/api/types';
+import { api } from '@/lib/api/client';
+import { copyText } from '@/lib/clipboard';
+import type { FolderKey, ThreadSummary, User } from '@/lib/api/types';
 import { ThemeProvider } from '@/lib/theme';
 import { setLanguagePreference } from '@/shared/i18n';
 
@@ -474,5 +477,247 @@ describe('PrivacyPage (in-app /privacy route)', () => {
     });
     expect(screen.getByRole('heading', { level: 2, name: '1. Core Privacy Commitments' })).toBeTruthy();
     expect(screen.getByRole('heading', { level: 2, name: '7. Retention, Export & Permanent Erasure' })).toBeTruthy();
+  });
+});
+
+describe('OTPButton, copyText, and ThreadList outer OTP copy', () => {
+  afterEach(async () => {
+    cleanup();
+    vi.restoreAllMocks();
+    await setLanguagePreference('en');
+  });
+
+  it('copies via navigator.clipboard and falls back to execCommand when clipboard API rejects', async () => {
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    await copyText('482910');
+    expect(writeText).toHaveBeenCalledWith('482910');
+
+    const origExec = document.execCommand;
+    document.execCommand = vi.fn().mockReturnValue(true);
+    try {
+      await copyText('571234');
+      expect(document.execCommand).toHaveBeenCalledWith('copy');
+
+      (document.execCommand as ReturnType<typeof vi.fn>).mockReturnValueOnce(false);
+      writeText.mockRejectedValueOnce(new Error('denied'));
+      await expect(copyText('999888')).rejects.toThrow('Clipboard copy failed');
+    } finally {
+      document.execCommand = origExec;
+    }
+  });
+
+  it('copies OTP from ThreadList without opening detail, clearing multi-select, or triggering row swipe, and hides in spam/trash', async () => {
+    await setLanguagePreference('en');
+    const onSelectThread = vi.fn();
+    const onClearChecked = vi.fn();
+    const onCopyOTP = vi.fn().mockResolvedValue(true);
+
+    const sampleThread: ThreadSummary = {
+      id: 'thread-otp-1',
+      account_id: 'acc-1',
+      account_email: 'user@example.com',
+      account_name: 'Work',
+      account_color: '#3b82f6',
+      subject: 'Your verification code',
+      snippet: 'Use 482910 to sign in',
+      otp_code: '482910',
+      participants: [{ name: 'Security', email: 'security@example.com' }],
+      primary_sender: 'security@example.com',
+      message_count: 1,
+      unread_count: 1,
+      is_starred: false,
+      has_attachments: false,
+      primary_role: 'inbox',
+      screener_status: 'approved',
+      last_message_at: '2026-12-06T12:00:00Z',
+    };
+
+    const renderList = (activeFolder: FolderKey, unreadCount = 1) =>
+      render(
+        <TestProviders>
+          <ThreadList
+            threads={[{ ...sampleThread, unread_count: unreadCount }]}
+            threadsManagedByParent
+            loading={false}
+            activeFolder={activeFolder}
+            customFolders={[]}
+            accounts={[]}
+            activeCategory="all"
+            activeScope="all"
+            selectedThreadId={null}
+            checkedIds={new Set(['existing-checked-id'])}
+            searchQuery=""
+            showAccountBadge={false}
+            pendingApprovalCount={0}
+            aiSidebarOpen={false}
+            desktopSidebarOpen={true}
+            isAdmin={false}
+            onCategoryChange={() => {}}
+            onSearchChange={() => {}}
+            onSelectThread={onSelectThread}
+            onCopyOTP={onCopyOTP}
+            onToggleCheck={() => {}}
+            onClearChecked={onClearChecked}
+            onBatchAction={() => {}}
+            onQuickSnooze={() => {}}
+            onRefresh={() => {}}
+            onOpenCommand={() => {}}
+            onToggleSidebar={() => {}}
+            onToggleAI={() => {}}
+            onOpenMCPApprovals={() => {}}
+            onOpenAISettings={() => {}}
+            onTriggerClassify={() => {}}
+            onCompose={() => {}}
+          />
+        </TestProviders>,
+      );
+
+    const { rerender } = renderList('inbox', 1);
+    const otpBtn = screen.getByRole('button', { name: 'Copy code 482910' });
+    expect(otpBtn.querySelector('span')?.className).toContain('bg-accent');
+
+    // Touch and keyboard events on OTP pill must not bubble to open or swipe the row
+    fireEvent.touchStart(otpBtn, { touches: [{ clientX: 200, clientY: 40 }] });
+    fireEvent.touchMove(otpBtn, { touches: [{ clientX: 60, clientY: 40 }] });
+    fireEvent.touchEnd(otpBtn);
+    fireEvent.keyDown(otpBtn, { key: 'Enter' });
+
+    fireEvent.click(otpBtn);
+    await waitFor(() => {
+      expect(onCopyOTP).toHaveBeenCalledWith('thread-otp-1', '482910', true);
+      expect(screen.getByRole('button', { name: 'Code copied' })).toBeTruthy();
+    });
+    expect(onSelectThread).not.toHaveBeenCalled();
+    expect(onClearChecked).not.toHaveBeenCalled();
+
+    // Read thread switches pill to subdued style while remaining copyable
+    rerender(
+      <TestProviders>
+        <ThreadList
+          threads={[{ ...sampleThread, unread_count: 0 }]}
+          threadsManagedByParent
+          loading={false}
+          activeFolder="inbox"
+          customFolders={[]}
+          accounts={[]}
+          activeCategory="all"
+          activeScope="all"
+          selectedThreadId={null}
+          checkedIds={new Set(['existing-checked-id'])}
+          searchQuery=""
+          showAccountBadge={false}
+          pendingApprovalCount={0}
+          aiSidebarOpen={false}
+          desktopSidebarOpen={true}
+          isAdmin={false}
+          onCategoryChange={() => {}}
+          onSearchChange={() => {}}
+          onSelectThread={onSelectThread}
+          onCopyOTP={onCopyOTP}
+          onToggleCheck={() => {}}
+          onClearChecked={onClearChecked}
+          onBatchAction={() => {}}
+          onQuickSnooze={() => {}}
+          onRefresh={() => {}}
+          onOpenCommand={() => {}}
+          onToggleSidebar={() => {}}
+          onToggleAI={() => {}}
+          onOpenMCPApprovals={() => {}}
+          onOpenAISettings={() => {}}
+          onTriggerClassify={() => {}}
+          onCompose={() => {}}
+        />
+      </TestProviders>,
+    );
+    cleanup();
+
+    // Spam and trash views must never render outer OTP copy buttons
+    renderList('spam', 1);
+    expect(screen.queryByText('482910')).toBeNull();
+    cleanup();
+
+    renderList('trash', 1);
+    expect(screen.queryByText('482910')).toBeNull();
+  });
+
+  it('renders OTPButton on semantic search hits without opening detail on copy and hides in spam', async () => {
+    await setLanguagePreference('en');
+    vi.spyOn(api, 'hybridSearch').mockResolvedValue({
+      hits: [
+        {
+          thread_id: 'thread-sem-1',
+          message_id: 'msg-sem-1',
+          account_id: 'acc-1',
+          account_email: 'user@example.com',
+          subject: 'Account verification code',
+          snippet: 'Your code is 4829-1038',
+          from_name: 'Security',
+          from_email: 'security@example.com',
+          sent_at: '2026-12-06T12:00:00Z',
+          score: 0.94,
+          match_source: 'semantic',
+          otp_code: '48291038',
+          unread_count: 1,
+        },
+      ],
+    });
+
+    const onSelectThreadById = vi.fn();
+    const onCopyOTP = vi.fn().mockResolvedValue(true);
+
+    render(
+      <TestProviders>
+        <ThreadList
+          threads={[]}
+          threadsManagedByParent
+          loading={false}
+          activeFolder="inbox"
+          customFolders={[]}
+          accounts={[]}
+          activeCategory="all"
+          activeScope="all"
+          selectedThreadId={null}
+          checkedIds={new Set()}
+          searchQuery="code"
+          showAccountBadge={false}
+          pendingApprovalCount={0}
+          aiSidebarOpen={false}
+          desktopSidebarOpen={true}
+          isAdmin={false}
+          onCategoryChange={() => {}}
+          onSearchChange={() => {}}
+          onSelectThread={() => {}}
+          onSelectThreadById={onSelectThreadById}
+          onCopyOTP={onCopyOTP}
+          onToggleCheck={() => {}}
+          onClearChecked={() => {}}
+          onBatchAction={() => {}}
+          onQuickSnooze={() => {}}
+          onRefresh={() => {}}
+          onOpenCommand={() => {}}
+          onToggleSidebar={() => {}}
+          onToggleAI={() => {}}
+          onOpenMCPApprovals={() => {}}
+          onOpenAISettings={() => {}}
+          onTriggerClassify={() => {}}
+          onCompose={() => {}}
+        />
+      </TestProviders>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'AI Search' }));
+    const otpBtn = await screen.findByRole('button', { name: 'Copy code 48291038' });
+    expect(otpBtn.closest('li')?.firstElementChild?.className).toContain('focus-within:ring-2');
+
+    fireEvent.click(otpBtn);
+    await waitFor(() => {
+      expect(onCopyOTP).toHaveBeenCalledWith('thread-sem-1', '48291038', true);
+    });
+    expect(onSelectThreadById).not.toHaveBeenCalled();
   });
 });

@@ -98,12 +98,13 @@ type PushTaskPayload struct {
 }
 
 type ClassifyPayload struct {
-	UserID    uuid.UUID `json:"user_id"`
-	ThreadID  uuid.UUID `json:"thread_id"`
-	AccountID string    `json:"account_id,omitempty"`
-	Subject   string    `json:"subject"`
-	FromEmail string    `json:"from_email"`
-	Snippet   string    `json:"snippet"`
+	OTPMessageID string    `json:"otp_message_id,omitempty"`
+	UserID       uuid.UUID `json:"user_id"`
+	ThreadID     uuid.UUID `json:"thread_id"`
+	AccountID    string    `json:"account_id,omitempty"`
+	Subject      string    `json:"subject"`
+	FromEmail    string    `json:"from_email"`
+	Snippet      string    `json:"snippet"`
 }
 
 type ClassifyBackfillPayload struct {
@@ -926,17 +927,30 @@ func (w *Worker) handleAIClassify(ctx context.Context, t *asynq.Task) error {
 			if body == "" {
 				body = strings.TrimSpace(p.Snippet)
 			}
-			_ = w.pushSvc.SendToUser(ctx, p.UserID, extras.PushPayload{
+			code := ""
+			if w.mailSvc != nil && p.OTPMessageID != "" {
+				codes, err := w.mailSvc.ThreadOTPs(ctx, p.UserID, []uuid.UUID{p.ThreadID})
+				if err != nil && w.logger != nil {
+					w.logger.Warn("load deferred web push OTP failed", "thread_id", p.ThreadID, "message_id", p.OTPMessageID, "err", err)
+				}
+				if otp := codes[p.ThreadID]; otp.MessageID.String() == p.OTPMessageID && otp.UnreadCount > 0 {
+					code = otp.Code
+				}
+			}
+			bodyZH, bodyEN := extras.MailPushPreview(body, code)
+			if err := w.pushSvc.SendToUser(ctx, p.UserID, extras.PushPayload{
 				Title:     title,
 				TitleEN:   titleEN,
-				Body:      body,
-				BodyEN:    body,
+				Body:      bodyZH,
+				BodyEN:    bodyEN,
 				ThreadID:  p.ThreadID.String(),
 				URL:       "/mail?thread=" + p.ThreadID.String(),
 				Tag:       "mail-" + p.ThreadID.String(),
 				AccountID: accID,
 				Category:  "primary",
-			})
+			}); err != nil && w.logger != nil {
+				w.logger.Warn("send deferred web push failed", "thread_id", p.ThreadID, "err", err)
+			}
 		}
 	}
 	return nil

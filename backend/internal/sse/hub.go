@@ -653,8 +653,17 @@ func (h *Hub) unsubscribe(userID uuid.UUID, sub *subscriber) {
 }
 
 func (h *Hub) Publish(ctx context.Context, userID uuid.UUID, eventType string, payload any) error {
+	return h.publish(ctx, userID, eventType, payload, uuid.NewString())
+}
+
+// PublishLive fans out without retaining sensitive payloads for reconnect replay.
+func (h *Hub) PublishLive(ctx context.Context, userID uuid.UUID, eventType string, payload any) error {
+	return h.publish(ctx, userID, eventType, payload, "")
+}
+
+func (h *Hub) publish(ctx context.Context, userID uuid.UUID, eventType string, payload any, replayID string) error {
 	evt := Event{
-		ID:        uuid.NewString(),
+		ID:        replayID,
 		Type:      eventType,
 		Payload:   payload,
 		Timestamp: time.Now().UnixMilli(),
@@ -664,6 +673,14 @@ func (h *Hub) Publish(ctx context.Context, userID uuid.UUID, eventType string, p
 		return fmt.Errorf("sse.Publish(%s): marshal: %w", eventType, err)
 	}
 	rawStr := string(raw)
+	if replayID == "" {
+		if h.rdb == nil {
+			h.fanOut(userID, rawStr)
+		} else if err := h.rdb.Publish(ctx, channelName(userID), rawStr).Err(); err != nil {
+			return fmt.Errorf("sse.PublishLive(%s): redis publish: %w", eventType, err)
+		}
+		return nil
+	}
 
 	if h.rdb == nil {
 		h.mu.Lock()
@@ -850,7 +867,10 @@ func (h *Hub) ServeStreamWithMeta(w http.ResponseWriter, r *http.Request, userID
 					continue
 				}
 			}
-			_, _ = fmt.Fprintf(w, "id: %s\nevent: %s\ndata: %s\n\n", evt.ID, evt.Type, raw)
+			if evt.ID != "" {
+				_, _ = fmt.Fprintf(w, "id: %s\n", evt.ID)
+			}
+			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", evt.Type, raw)
 			flusher.Flush()
 		}
 	}

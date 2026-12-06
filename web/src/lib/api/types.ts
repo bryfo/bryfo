@@ -122,6 +122,7 @@ export interface Label {
 export type AICategory = 'all' | 'primary' | 'updates' | 'newsletters' | 'promotions' | 'social';
 
 export interface ThreadSummary {
+  otp_code?: string;
   id: string;
   account_id: string;
   account_email: string;
@@ -530,6 +531,8 @@ export interface AIStatus {
 }
 
 export interface SearchHit {
+  otp_code?: string;
+  unread_count?: number;
   thread_id: string;
   message_id: string;
   account_id: string;

@@ -63,6 +63,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { OnboardingCard } from './OnboardingCard';
 import { ScreenerBannerAndView, ScreenerInboxBanner } from './ScreenerBannerAndView';
 import { SenderAvatar } from './SenderAvatar';
+import { OTPButton } from './OTPButton';
 
 const AddAccountModal = lazy(() =>
   import('./AddAccountModal').then((mod) => ({ default: mod.AddAccountModal })),
@@ -149,6 +150,7 @@ interface ThreadListProps {
   onSearchChange: (q: string) => void;
   onSelectThread: (thread: ThreadSummary) => void;
   onSelectThreadById?: (threadId: string) => void;
+  onCopyOTP: (threadId: string, code: string, unread: boolean) => Promise<boolean>;
   onToggleCheck: (id: string) => void;
   onClearChecked: () => void;
   onBatchAction: (ids: string[], action: string) => void;
@@ -232,6 +234,7 @@ export function ThreadList({
   onSearchChange,
   onSelectThread,
   onSelectThreadById,
+  onCopyOTP,
   onToggleCheck,
   onClearChecked,
   onBatchAction,
@@ -869,17 +872,9 @@ export function ThreadList({
                 return (
                   <li key={`${hit.thread_id}-${hit.message_id}`}>
                     <div
-                      role="button"
-                      tabIndex={0}
                       onClick={() => onSelectThreadById?.(hit.thread_id)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onSelectThreadById?.(hit.thread_id);
-                        }
-                      }}
                       className={cn(
-                        'flex cursor-pointer items-start gap-3 rounded-2xl p-3 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                        'flex cursor-pointer items-start gap-3 rounded-2xl p-3 transition-colors outline-none focus-within:ring-2 focus-within:ring-accent',
                         isSelected ? 'bg-surface shadow-surface' : 'hover:bg-default/60',
                       )}
                     >
@@ -891,10 +886,25 @@ export function ThreadList({
                             {formatRelativeTime(hit.sent_at, i18n.language)}
                           </span>
                         </div>
-                        <Description className="truncate text-xs font-medium text-foreground">
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onSelectThreadById?.(hit.thread_id);
+                          }}
+                          className="w-full cursor-pointer truncate text-left text-xs font-medium text-foreground outline-none focus-visible:underline"
+                        >
                           {hit.subject || t('mail:ai.noSubject')}
-                        </Description>
+                        </button>
                         <Description className="line-clamp-2 text-xs text-muted">{hit.snippet}</Description>
+                        {hit.otp_code && activeFolder !== 'spam' && activeFolder !== 'trash' && (
+                          <OTPButton
+                            key={hit.otp_code}
+                            code={hit.otp_code}
+                            unread={(hit.unread_count ?? 0) > 0}
+                            onCopy={() => onCopyOTP(hit.thread_id, hit.otp_code!, (hit.unread_count ?? 0) > 0)}
+                          />
+                        )}
                         <div className="mt-1 flex items-center gap-1.5">
                           <Chip size="sm" color="accent" variant="soft" className="h-5 text-[10px]">
                             {t(`mail:threadList.matchSource.${hit.match_source}`, { defaultValue: hit.match_source })}
@@ -1286,6 +1296,14 @@ export function ThreadList({
                       <Description className="truncate pr-7 text-xs leading-tight text-muted">
                         {item.snippet}
                       </Description>
+                      {item.otp_code && activeFolder !== 'spam' && activeFolder !== 'trash' && (
+                        <OTPButton
+                          key={item.otp_code}
+                          code={item.otp_code}
+                          unread={isUnread}
+                          onCopy={() => onCopyOTP(item.id, item.otp_code!, isUnread)}
+                        />
+                      )}
 
                       {((showAccountBadge && Boolean(item.account_email)) ||
                         Boolean(item.snoozed_until) ||

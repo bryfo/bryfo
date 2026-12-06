@@ -2,14 +2,15 @@
 import { lazy, startTransition, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { Button, Chip, CloseButton, Kbd, Modal, Spinner, toast } from '@heroui/react';
 import { Group, Panel, useDefaultLayout } from 'react-resizable-panels';
 import { api, ApiError, clearStepUpToken, subscribeEvents, type SSEConnectionState } from '@/lib/api/client';
 import { useDirtyGuard } from '@/lib/pwa/dirtyGuard';
 import { showErrorToast } from '@/lib/api/errorFeedback';
+import { copyText } from '@/lib/clipboard';
 import { mailUxApi } from '@/lib/api/mailUx';
-import type { AICategory, Draft, FolderKey, ThreadSummary, User } from '@/lib/api/types';
+import type { AICategory, Draft, FolderKey, SearchHit, ThreadSummary, User } from '@/lib/api/types';
 import { AuthPage } from '@/components/AuthPage';
 import type { UndoQueuedPayload } from '@/components/ComposeModal';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -215,6 +216,7 @@ export function App() {
 
   // Undo Toast queue (send undo + archive/trash undo)
   const [undoItems, setUndoItems] = useState<UndoToastItem[]>([]);
+  const recentOTPsRef = useRef<Map<string, number>>(new Map());
   const recentLocalActionsRef = useRef<Map<string, number>>(new Map());
 
   // URL routing sync refs
@@ -592,6 +594,7 @@ export function App() {
     void qc.invalidateQueries({ queryKey: ['accounts'] });
     void qc.invalidateQueries({ queryKey: ['unread'] });
     void qc.invalidateQueries({ queryKey: ['threads'] });
+    void qc.invalidateQueries({ queryKey: ['ai', 'search'] });
     void qc.invalidateQueries({ queryKey: ['feed'] });
     void qc.invalidateQueries({ queryKey: ['labels'] });
     void qc.invalidateQueries({ queryKey: ['folders'] });
@@ -604,6 +607,67 @@ export function App() {
       void qc.invalidateQueries({ queryKey: ['thread', selectedThreadId] });
     }
   }, [qc, selectedThreadId]);
+
+  const updateReadCaches = useCallback((threadIds: string[], unread: boolean) => {
+    const unreadCount = unread ? 1 : 0;
+    const mapThread = (thread: ThreadSummary) =>
+      typeof thread === 'object' && thread !== null && threadIds.includes(thread.id)
+        ? { ...thread, unread_count: unread ? Math.max(thread.unread_count, 1) : 0 }
+        : thread;
+    qc.setQueriesData<InfiniteData<{ threads: ThreadSummary[] }> | { threads: ThreadSummary[] }>(
+      { queryKey: ['threads'] },
+      (data) => {
+        if (!data || typeof data !== 'object') return data;
+        if ('pages' in data && Array.isArray(data.pages)) {
+          return {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              threads: Array.isArray(page.threads) ? page.threads.map(mapThread) : page.threads,
+            })),
+          };
+        }
+        if ('threads' in data && Array.isArray(data.threads)) {
+          return {
+            ...data,
+            threads: data.threads.map(mapThread),
+          };
+        }
+        return data;
+      },
+    );
+    qc.setQueriesData<{ hits: SearchHit[] }>({ queryKey: ['ai', 'search'] }, (data) =>
+      data && Array.isArray(data.hits)
+        ? {
+            ...data,
+            hits: data.hits.map((hit) =>
+              threadIds.includes(hit.thread_id) && hit.otp_code
+                ? { ...hit, unread_count: unreadCount }
+                : hit,
+            ),
+          }
+        : data,
+    );
+  }, [qc]);
+
+  const copyOTP = useCallback(async (threadId: string, code: string, unread: boolean) => {
+    try {
+      await copyText(code);
+    } catch {
+      toast.danger(t('mail:otp.copyFailed'));
+      return false;
+    }
+    if (unread) {
+      void api.batchUpdateThreads([threadId], 'mark_read').then(() => {
+        updateReadCaches([threadId], false);
+        refreshAll();
+      }).catch((error: unknown) => {
+        console.error('mark_read after copying OTP', { threadId, error });
+        toast.danger(t('mail:otp.markReadFailed'));
+      });
+    }
+    return true;
+  }, [refreshAll, t, updateReadCaches]);
 
   const pushUndoItem = useCallback((item: UndoToastItem) => {
     setUndoItems((prev) => [...prev.slice(-2), item]);
@@ -726,6 +790,35 @@ export function App() {
           });
           return;
         }
+        if (type === 'mail.otp') {
+          const envelope = rawData as { payload?: { thread_id?: unknown; otp_code?: unknown } } | null;
+          const { thread_id: threadId, otp_code: code } = envelope?.payload ?? {};
+          if (typeof threadId !== 'string' || typeof code !== 'string' || !/^[A-Z0-9]{4,8}$/.test(code)) return;
+          const now = Date.now();
+          const recent = recentOTPsRef.current;
+          for (const [key, seenAt] of recent) {
+            if (now - seenAt >= 15 * 60_000) recent.delete(key);
+          }
+          const key = `${user.id}:${threadId}:${code}`;
+          if (recent.has(key)) return;
+          recent.set(key, now);
+          void qc.invalidateQueries({ queryKey: ['threads'] });
+          void qc.invalidateQueries({ queryKey: ['ai', 'search'] });
+          const id = toast(t('mail:otp.arrived'), {
+            description: code,
+            timeout: 10_000,
+            actionProps: {
+              children: t('mail:otp.copy'),
+              onPress: async () => {
+                if (await copyOTP(threadId, code, true)) {
+                  toast.close(id);
+                  toast.success(t('mail:otp.copied'));
+                }
+              },
+            },
+          });
+          return;
+        }
         if (type === 'mail.send_failed') {
           const ev = (rawData && typeof rawData === 'object' ? rawData : {}) as {
             draft_id?: string;
@@ -762,22 +855,26 @@ export function App() {
           return;
         }
         if (type === 'thread.updated' && rawData && typeof rawData === 'object') {
-          const ev = rawData as { thread_ids?: string[]; action?: string };
+          const ev = rawData as { payload?: { thread_ids?: string[]; action?: string } } & { thread_ids?: string[]; action?: string };
+          const threadUpdate = ev.payload ?? ev;
+          if (Array.isArray(threadUpdate.thread_ids) && (threadUpdate.action === 'mark_read' || threadUpdate.action === 'mark_unread')) {
+            updateReadCaches(threadUpdate.thread_ids, threadUpdate.action === 'mark_unread');
+          }
           if (
-            (ev.action === 'archive' || ev.action === 'trash') &&
-            Array.isArray(ev.thread_ids) &&
-            ev.thread_ids.length > 0
+            (threadUpdate.action === 'archive' || threadUpdate.action === 'trash') &&
+            Array.isArray(threadUpdate.thread_ids) &&
+            threadUpdate.thread_ids.length > 0
           ) {
-            const actionKey = `${ev.action}:${[...ev.thread_ids].sort().join(',')}`;
+            const actionKey = `${threadUpdate.action}:${[...threadUpdate.thread_ids].sort().join(',')}`;
             const localTs = recentLocalActionsRef.current.get(actionKey);
             const isLocalEcho = localTs !== undefined && Date.now() - localTs < 4000;
             if (!isLocalEcho) {
-              const targetIds = [...ev.thread_ids];
+              const targetIds = [...threadUpdate.thread_ids];
               pushUndoItem({
                 id: `ext:${actionKey}:${Date.now()}`,
                 kind: 'action',
                 label:
-                  ev.action === 'archive'
+                  threadUpdate.action === 'archive'
                     ? t('mail:app.extArchivedLabel', { count: targetIds.length })
                     : t('mail:app.extTrashedLabel', { count: targetIds.length }),
                 expiresAt: Date.now() + 8000,
@@ -801,7 +898,7 @@ export function App() {
         onStatusChange: setSseStatus,
       },
     );
-  }, [user, qc, refreshAll, pushUndoItem, openCompose, openMcpModal, t]);
+  }, [user, qc, refreshAll, pushUndoItem, openCompose, openMcpModal, copyOTP, updateReadCaches, t]);
 
   // 合并分页并按 thread.id 去重
   const threads = useMemo(() => {
@@ -1343,6 +1440,7 @@ export function App() {
       onSearchChange={setSearchQuery}
       onSelectThread={handleSelectThread}
       onSelectThreadById={handleSelectThreadById}
+      onCopyOTP={copyOTP}
       onToggleCheck={(id) =>
         setCheckedIds((prev) => {
           const next = new Set(prev);

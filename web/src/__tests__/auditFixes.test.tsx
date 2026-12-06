@@ -130,7 +130,7 @@ describe('AttachmentPreviewModal XSS & SVG classification guardrails', () => {
 });
 
 describe('SSE subscribeEvents contract', () => {
-  it('registers billing.expiry_notice alongside all mail, AI, MCP, and billing events', () => {
+  it('registers mail.otp and the existing mail, AI, MCP, and billing events', () => {
     const registeredTypes: string[] = [];
     class FakeEventSource {
       onopen: (() => void) | null = null;
@@ -154,7 +154,8 @@ describe('SSE subscribeEvents contract', () => {
       expect(registeredTypes).toContain('billing.expiry_notice');
       expect(registeredTypes).toContain('mcp.pending_action');
       expect(registeredTypes).toContain('ai.digest_ready');
-      expect(registeredTypes.length).toBe(11);
+      expect(registeredTypes).toContain('mail.otp');
+      expect(registeredTypes.length).toBe(12);
       unsubscribe();
     } finally {
       globalThis.EventSource = origES;

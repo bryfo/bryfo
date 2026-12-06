@@ -131,6 +131,7 @@ Errors return JSON using a uniform envelope:
 | :--- | :--- |
 | `connected` | Initial stream handshake confirmation. |
 | `mail.new` | Newly synced or received email arrival notification. |
+| `mail.otp` | Live arrival of an unread inbox email with a recognized verification code, sent within the last 15 minutes. |
 | `thread.updated` | Read/star/archive/folder/label/delete state updates on a thread. |
 | `account.sync_status` | Mail account sync/backfill state and error transitions. |
 | `ai.classified` | AI classification result for a message/thread. |
@@ -140,6 +141,8 @@ Errors return JSON using a uniform envelope:
 | `mcp.pending_action` | New write action awaiting human approval (`confirm_write` scope). |
 | `billing.updated` | Credit ledger/plan/order state changed (webhook fulfillment, downgrade, redeem). |
 | `billing.expiry_notice` | Expiring credit bucket or subscription grace warning. |
+
+`mail.otp` carries `{"id":"","type":"mail.otp","payload":{"thread_id":"<uuid>","otp_code":"482910"},"ts":<unix_ms>}`. It is delivered to connected clients and excluded from reconnect replay and historical sync.
 
 ---
 
@@ -188,6 +191,8 @@ Errors return JSON using a uniform envelope:
 | `POST` | `/threads/{id}/notes` | Adds an internal private note to a thread. |
 | `PATCH` | `/notes/{id}` | Edits a thread note. |
 | `DELETE` | `/notes/{id}` | Deletes a thread note. |
+
+Thread summaries from `GET /threads` and `GET /threads/{id}`, and hits from `GET /ai/search`, may include an `otp_code` string. The code comes from the latest inbound message in the thread. Spam, trash, and messages with explicit authentication failures without a passing DKIM signature are excluded. When a search hit includes an `otp_code`, an omitted `unread_count` means zero unread messages. After a successful copy, the web client uses `PATCH /threads/batch` with `action: "mark_read"` for an unread thread. New-mail Web Push can prefix the preview body with the code. `hide_preview` suppresses that body.
 
 ### Messages, Drafts, Send/Undo/Schedule, Raw, RSVP & Attachments
 

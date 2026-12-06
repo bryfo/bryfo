@@ -2,11 +2,29 @@ package extras
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+func TestMailPushOTPPreview(t *testing.T) {
+	zh, en := MailPushPreview("Sign in", "482910")
+	payload := PushPayload{Title: "Alice", TitleEN: "Alice", Body: zh, BodyEN: en}
+	for locale, want := range map[string]string{"en": "[Code: 482910] Sign in", "zh-CN": "[验证码 482910] Sign in"} {
+		prefs := &PushPreferences{Enabled: true, Locale: locale}
+		out, ok := applyPushPreferencesFilter(prefs, payload, time.Now())
+		if !ok || out.Body != want || out.Title != "Alice" {
+			t.Fatalf("%s preview: %+v", locale, out)
+		}
+		prefs.HidePreview = true
+		out, ok = applyPushPreferencesFilter(prefs, payload, time.Now())
+		if !ok || strings.Contains(out.Body+out.BodyEN+out.Title+out.TitleEN, "482910") {
+			t.Fatalf("%s hidden preview leaked a code: %+v", locale, out)
+		}
+	}
+}
 
 func TestWebPushSubscribeRejectsUnsafeEndpoints(t *testing.T) {
 	svc := NewPushService(nil, nil, nil)

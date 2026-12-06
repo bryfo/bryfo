@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,11 +23,15 @@ import (
 	"bryfo/internal/ai"
 	"bryfo/internal/auth"
 	"bryfo/internal/config"
+	"bryfo/internal/db"
+	"bryfo/internal/mail"
 	"bryfo/internal/ops"
 	"bryfo/internal/privacy"
 	"bryfo/internal/settings"
+	"bryfo/internal/storage"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -859,5 +864,202 @@ func (m *integrationMiniRedis) serve(conn net.Conn) {
 		if err := w.Flush(); err != nil {
 			return
 		}
+	}
+}
+
+func TestHybridSearchVectorOTPEnrichmentPostgres(t *testing.T) {
+	dsn := strings.TrimSpace(os.Getenv("BRYFO_TEST_DATABASE_URL"))
+	if dsn == "" {
+		t.Skip("BRYFO_TEST_DATABASE_URL not set; skipping pgvector semantic search OTP integration test")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	schemaName := "test_vec_otp_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
+	adminPool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect admin pool: %v", err)
+	}
+	defer adminPool.Close()
+
+	if err := db.Migrate(ctx, adminPool, nil); err != nil {
+		t.Fatalf("migrate base schema: %v", err)
+	}
+	if _, err := adminPool.Exec(ctx, "CREATE SCHEMA "+schemaName); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	defer func() {
+		_, _ = adminPool.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+schemaName+" CASCADE")
+	}()
+
+	poolCfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatalf("parse dsn: %v", err)
+	}
+	if poolCfg.ConnConfig.RuntimeParams == nil {
+		poolCfg.ConnConfig.RuntimeParams = map[string]string{}
+	}
+	poolCfg.ConnConfig.RuntimeParams["search_path"] = schemaName + ",public"
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	if err != nil {
+		t.Fatalf("open scoped pool: %v", err)
+	}
+	defer pool.Close()
+
+	if err := db.Migrate(ctx, pool, nil); err != nil {
+		t.Fatalf("db.Migrate: %v", err)
+	}
+
+	mockEmbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/embeddings") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"model":  "text-embedding-3-small",
+			"data": []map[string]any{{
+				"object":    "embedding",
+				"index":     0,
+				"embedding": []float64{0.25, 0.5, 0.75, 0.5},
+			}},
+			"usage": map[string]any{"prompt_tokens": 8, "total_tokens": 8},
+		})
+	}))
+	defer mockEmbSrv.Close()
+
+	rdb, cleanupRedis := startIntegrationMiniRedis(t)
+	t.Cleanup(cleanupRedis)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := &config.Config{
+		AppPublicURL:       testPublicOrigin,
+		AIEmbeddingBaseURL: mockEmbSrv.URL,
+		AIEmbeddingAPIKey:  "sk-test-embed",
+		AIEmbeddingModel:   "text-embedding-3-small",
+	}
+	st := settings.NewMemoryStore(cfg, nil)
+	blobStore, err := storage.NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewLocalStore: %v", err)
+	}
+	authSvc := auth.NewService(pool, rdb, nil, cfg, logger)
+	mailSvc := mail.NewService(pool, rdb, nil, blobStore, nil, logger)
+	aiSvc := ai.NewService(pool, st, nil, logger)
+	aiSvc.SetAllowPrivateEndpoints(true)
+
+	router := NewRouter(authSvc, mailSvc, nil, nil, nil, aiSvc, nil, st, nil, nil, "", logger)
+	env := &integrationEnv{router: router, rdb: rdb}
+
+	var userID, accID, inboxID uuid.UUID
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO users (email, display_name, role, is_active)
+		VALUES ('vector-user@example.com', 'Vector User', 'member', TRUE)
+		RETURNING id
+	`).Scan(&userID); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	env.normalUserID = userID
+	env.userSID = env.seedSession(t, userID, "vector-user@example.com", "Vector User", "member", true)
+
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO mail_accounts (user_id, email, display_name, color_hex, provider_preset, auth_type, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, username, secret_key_version, secret_enc)
+		VALUES ($1, 'vector-user@example.com', 'Vector Mail', '#3b82f6', 'custom', 'password', 'imap.example.com', 993, 'tls', 'smtp.example.com', 465, 'tls', 'vector-user@example.com', 1, '\x00')
+		RETURNING id
+	`, userID).Scan(&accID); err != nil {
+		t.Fatalf("insert mail account: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO folders (user_id, account_id, role, remote_path, display_name)
+		VALUES ($1, $2, 'inbox', 'INBOX', 'Inbox')
+		RETURNING id
+	`, userID, accID).Scan(&inboxID); err != nil {
+		t.Fatalf("insert inbox folder: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO folders (user_id, account_id, role, remote_path, display_name)
+		VALUES ($1, $2, 'trash', 'Trash', 'Trash')
+	`, userID, accID); err != nil {
+		t.Fatalf("insert trash folder: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO embedding_models (base_url, model_name, dimensions, index_name, status, total_messages, done_messages, activated_at)
+		VALUES ($1, 'text-embedding-3-small', 4, 'idx_test_vec_otp', 'active', 1, 1, now())
+	`, mockEmbSrv.URL); err != nil {
+		t.Fatalf("insert active embedding model: %v", err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	var threadID, msgID uuid.UUID
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO threads (user_id, account_id, thread_key, subject, snippet, primary_sender, primary_role, screener_status, unread_count, message_count, last_message_at)
+		VALUES ($1, $2, 'vec-otp-1', 'Account Sign-In', 'Use your code below', 'security@service.example', 'inbox', 'approved', 1, 1, $3)
+		RETURNING id
+	`, userID, accID, now).Scan(&threadID); err != nil {
+		t.Fatalf("insert thread: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO messages (user_id, account_id, thread_id, folder_id, rfc_message_id, from_name, from_email, subject, snippet, body_text, body_html_clean, search_text, is_read, is_draft, sent_at)
+		VALUES ($1, $2, $3, $4, 'vec-otp-msg@service.example', 'Security', 'security@service.example', 'Account Sign-In', 'Use your code below', 'Your verification code is G-482910.', '<p>Your verification code is <strong>G-482910</strong>.</p>', 'account sign-in verification code', FALSE, FALSE, $5)
+		RETURNING id
+	`, userID, accID, threadID, inboxID, now).Scan(&msgID); err != nil {
+		t.Fatalf("insert message: %v", err)
+	}
+
+	if err := aiSvc.EmbedSingleMessage(ctx, msgID); err != nil {
+		t.Fatalf("EmbedSingleMessage: %v", err)
+	}
+
+	// Query with zero keyword overlap ("passphrase") so the hit must come purely from pgvector semantic search.
+	rec := env.doRequest(http.MethodGet, "/api/v1/ai/search?q=passphrase", "", env.userSID, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/ai/search = %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Hits []struct {
+			ThreadID    uuid.UUID `json:"thread_id"`
+			MatchSource string    `json:"match_source"`
+			OTPCode     string    `json:"otp_code"`
+			UnreadCount int       `json:"unread_count"`
+		} `json:"hits"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal search response: %v", err)
+	}
+	if len(resp.Hits) != 1 || resp.Hits[0].ThreadID != threadID || resp.Hits[0].MatchSource != "semantic" ||
+		resp.Hits[0].OTPCode != "482910" || resp.Hits[0].UnreadCount != 1 {
+		t.Fatalf("unexpected semantic search hit: %+v", resp.Hits)
+	}
+
+	// Internal HybridSearch (used by AI/MCP tools, which apply privacy masking separately on snippet) must never attach raw otp_code.
+	rawHits, err := aiSvc.HybridSearch(ctx, userID, "passphrase", nil, 5)
+	if err != nil {
+		t.Fatalf("aiSvc.HybridSearch: %v", err)
+	}
+	rawJSON, _ := json.Marshal(rawHits)
+	if strings.Contains(string(rawJSON), `"otp_code"`) {
+		t.Fatalf("internal HybridSearch leaked otp_code field into tool payload: %s", rawJSON)
+	}
+
+	// Marking read omits unread_count (0) while keeping otp_code available; moving to trash suppresses otp_code.
+	if err := mailSvc.BatchUpdateThreads(ctx, userID, []uuid.UUID{threadID}, "mark_read"); err != nil {
+		t.Fatalf("mark_read: %v", err)
+	}
+	recRead := env.doRequest(http.MethodGet, "/api/v1/ai/search?q=passphrase", "", env.userSID, nil)
+	resp.Hits = nil
+	if err := json.Unmarshal(recRead.Body.Bytes(), &resp); err != nil || len(resp.Hits) != 1 ||
+		resp.Hits[0].OTPCode != "482910" || resp.Hits[0].UnreadCount != 0 {
+		t.Fatalf("after mark_read semantic hit = %+v (err=%v)", resp.Hits, err)
+	}
+
+	if err := mailSvc.BatchUpdateThreads(ctx, userID, []uuid.UUID{threadID}, "trash"); err != nil {
+		t.Fatalf("move to trash: %v", err)
+	}
+	recTrash := env.doRequest(http.MethodGet, "/api/v1/ai/search?q=passphrase", "", env.userSID, nil)
+	resp.Hits = nil
+	if err := json.Unmarshal(recTrash.Body.Bytes(), &resp); err != nil || len(resp.Hits) != 1 || resp.Hits[0].OTPCode != "" {
+		t.Fatalf("trashed semantic hit should suppress otp_code, got %+v (err=%v)", resp.Hits, err)
 	}
 }
