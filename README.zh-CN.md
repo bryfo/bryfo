@@ -93,16 +93,18 @@ flowchart LR
 
 Bryfo 将静态 `.env` 压缩至最少 **4 项基础设施引导配置**；OIDC 单点登录、Google/Microsoft XOAUTH2、Cloudflare Turnstile、S3/R2 对象存储、系统发信 SMTP、AI 服务商与模型定价、Stalwart 托管邮局及支付网关，均在登录 **`/admin` 管理控制台**后加密保存并经 Valkey Pub/Sub 实时热生效。
 
-### 1. 生成 `deploy/.env`
+### 1. 下载 `docker-compose.yml` 与 `.env`
+
+无需克隆整个源码仓库，新建目录直接下载即可：
 
 ```bash
-git clone https://github.com/bryfo/bryfo.git
-cd bryfo/deploy
-cp .env.example .env
+mkdir bryfo && cd bryfo
+curl -fsSLO https://raw.githubusercontent.com/bryfo/bryfo/main/docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/bryfo/bryfo/main/.env.example -o .env
 chmod 600 .env
 ```
 
-编辑 `deploy/.env` 填入 4 项引导参数：
+编辑 `.env` 填入 4 项引导参数：
 
 ```dotenv
 DEPLOYMENT_MODE=self_hosted
@@ -111,9 +113,9 @@ POSTGRES_PASSWORD=<通过 openssl rand -hex 24 生成>
 CREDENTIALS_ENCRYPTION_KEYS=1:<通过 openssl rand -base64 32 生成>
 ```
 
-> **提示**：[`deploy/docker-compose.yml`](./deploy/docker-compose.yml) 默认直接拉取经 Cosign 签名的官方多架构预编译镜像（`ghcr.io/bryfo/bryfo:latest`，支持 `linux/amd64`、`linux/arm64`），免本地编译开箱即用。生产环境可在 `.env` 中设置 `BRYFO_IMAGE=ghcr.io/bryfo/bryfo:0.2.1` 锁定版本；如需从源码本地构建，取消文件中 `build:` 块的注释即可。
+> **提示**：根目录 [`docker-compose.yml`](./docker-compose.yml) 为清爽标准版，默认直接拉取经 Cosign 签名的官方多架构预编译镜像（`ghcr.io/bryfo/bryfo:latest`，支持 `linux/amd64`、`linux/arm64`），可直接用于命令行、1Panel、Portainer、Dockge 或 NAS（局域网直连可在 `.env` 中设 `BRYFO_LISTEN_HOST=0.0.0.0`）。如需公网生产安全加固版（只读根文件系统、`cap_drop: ALL`、内存限额及 Stalwart 邮局 / BGE-M3 向量 Sidecar 编排），请使用 [`deploy/docker-compose.yml`](./deploy/docker-compose.yml)（详见 [部署指南](./docs/DEPLOYMENT.md)）。
 
-### 2. 启动加固容器栈
+### 2. 启动服务
 
 ```bash
 docker compose up -d

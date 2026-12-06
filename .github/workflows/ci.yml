@@ -166,6 +166,8 @@ jobs:
           POSTGRES_PASSWORD: ci-smoke-password
           CREDENTIALS_ENCRYPTION_KEYS: 1:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
         run: |
+          docker compose --env-file .env.example -f docker-compose.yml config -q
+          docker compose -f docker-compose.yml config -q
           docker compose --env-file deploy/.env.example -f deploy/docker-compose.yml config -q
           docker compose --env-file deploy/.env.example -f deploy/docker-compose.yml -f deploy/docker-compose.mailserver.yml config -q
           docker compose --env-file deploy/.env.example -f deploy/docker-compose.yml -f deploy/docker-compose.embedding.yml config -q

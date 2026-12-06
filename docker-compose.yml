@@ -1,0 +1,59 @@
+name: bryfo
+
+services:
+  app:
+    image: ${BRYFO_IMAGE:-ghcr.io/bryfo/bryfo:latest}
+    restart: unless-stopped
+    ports:
+      # Default loopback binding for Nginx/Caddy; set BRYFO_LISTEN_HOST=0.0.0.0 in .env (or "8080:8080") for LAN/NAS access
+      - "${BRYFO_LISTEN_HOST:-127.0.0.1}:${BRYFO_HTTP_PORT:-8080}:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-bryfo}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-bryfo}
+      REDIS_ADDR: valkey:6379
+      BLOB_DIR: /data/blobs
+    volumes:
+      - mail-blobs:/data/blobs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    shm_size: 256m
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bryfo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-bryfo}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-bryfo} -d $${POSTGRES_DB:-bryfo}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    command: valkey-server --appendonly yes --maxmemory-policy noeviction
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  mail-blobs:
+  pg-data:
+  valkey-data:

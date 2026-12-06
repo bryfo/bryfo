@@ -93,16 +93,16 @@ flowchart LR
 
 Bryfo keeps static `.env` files minimal — only **4 bootstrap values** are required to start. OIDC SSO, Google/Microsoft XOAUTH2, Cloudflare Turnstile, S3/R2 object storage, system SMTP, AI providers, Stalwart mailserver, and payment gateways are configured live (encrypted at rest + hot-reloaded via Valkey Pub/Sub) inside **`/admin`**.
 
-### 1. Create `deploy/.env`
+### 1. Download `docker-compose.yml` & `.env`
 
 ```bash
-git clone https://github.com/bryfo/bryfo.git
-cd bryfo/deploy
-cp .env.example .env
+mkdir bryfo && cd bryfo
+curl -fsSLO https://raw.githubusercontent.com/bryfo/bryfo/main/docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/bryfo/bryfo/main/.env.example -o .env
 chmod 600 .env
 ```
 
-Fill in the 4 bootstrap keys in `deploy/.env`:
+Fill in the 4 bootstrap keys in `.env`:
 
 ```dotenv
 DEPLOYMENT_MODE=self_hosted
@@ -111,9 +111,9 @@ POSTGRES_PASSWORD=<openssl rand -hex 24>
 CREDENTIALS_ENCRYPTION_KEYS=1:<openssl rand -base64 32>
 ```
 
-> **Tip**: [`deploy/docker-compose.yml`](./deploy/docker-compose.yml) pulls the pre-built Cosign-signed multi-arch image (`ghcr.io/bryfo/bryfo:latest`, `linux/amd64` & `linux/arm64`) out of the box. Pin a specific release via `BRYFO_IMAGE=ghcr.io/bryfo/bryfo:0.2.1` in `.env`, or uncomment the `build:` block to compile from source.
+> **Tip**: Root [`docker-compose.yml`](./docker-compose.yml) pulls the pre-built Cosign-signed multi-arch image (`ghcr.io/bryfo/bryfo:latest`, `linux/amd64` & `linux/arm64`) out of the box (compatible with CLI, Portainer, Dockge, and NAS). For hardened public-cloud deployments (`read_only` rootfs, `cap_drop: ALL`, memory caps, and Stalwart / TEI sidecar overlays), use [`deploy/docker-compose.yml`](./deploy/docker-compose.yml) as documented in [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md).
 
-### 2. Launch the Hardened Stack
+### 2. Start Services
 
 ```bash
 docker compose up -d

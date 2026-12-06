@@ -6,7 +6,9 @@ This guide covers deploying Bryfo in production via hardened Docker Compose, con
 
 ## 1. Hardened Docker Compose Deployment
 
-Bryfo's reference production stack lives in [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) and pulls the pre-built multi-arch GHCR image (`${BRYFO_IMAGE:-ghcr.io/bryfo/bryfo:latest}`) alongside `pgvector/pgvector:pg17` and `valkey/valkey:8-alpine` out of the box.
+Bryfo ships two volume-compatible Compose files sharing the same `bryfo` project name and persistent volumes (`mail-blobs`, `pg-data`, `valkey-data`):
+- **Quick-Start Standard Stack ([`docker-compose.yml`](../docker-compose.yml))**: Clean ~55-line Compose file at the repository root for self-hosters, Portainer/Dockge/1Panel, and NAS setups without cloning the full repository.
+- **Hardened Production & Sidecar Stack ([`deploy/docker-compose.yml`](../deploy/docker-compose.yml))**: Full production stack pulling `${BRYFO_IMAGE:-ghcr.io/bryfo/bryfo:latest}` alongside `pgvector/pgvector:pg17` and `valkey/valkey:8-alpine`, with strict container sandboxing, memory limits, log rotation, and optional Stalwart / TEI sidecar overlays.
 
 ### Container Hardening Defaults
 

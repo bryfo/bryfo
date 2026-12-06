@@ -1,4 +1,5 @@
-# Set COMPOSE_PROJECT_NAME=deploy in deploy/.env only when attaching to legacy pre-v1 `deploy_*` volumes.
+# Hardened Production & Sidecar Stack (read-only rootfs, cap_drop: ALL, memory caps, log rotation).
+# For the minimal quick-start Compose file, see ../docker-compose.yml at the repository root.
 name: ${COMPOSE_PROJECT_NAME:-bryfo}
 
 x-logging: &default-logging

@@ -33,3 +33,5 @@ backups
 embedding-models
 *.log
 .env
+.env.example
+docker-compose.yml
