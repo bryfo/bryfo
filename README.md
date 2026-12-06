@@ -16,10 +16,10 @@
   <p>
     <a href="https://bryfo.com"><strong>Website</strong></a> ·
     <a href="https://app.bryfo.com"><strong>Bryfo Cloud</strong></a> ·
-    <a href="#quick-start-4-bootstrap-variables"><strong>Quick Start</strong></a> ·
+    <a href="https://docs.bryfo.com"><strong>Docs</strong></a> ·
+    <a href="#quick-start"><strong>Quick Start</strong></a> ·
     <a href="#system-architecture"><strong>Architecture</strong></a> ·
     <a href="./docs/API.md"><strong>API &amp; MCP</strong></a> ·
-    <a href="./docs/DEPLOYMENT.md"><strong>Deployment</strong></a> ·
     <a href="./SECURITY.md"><strong>Security</strong></a>
   </p>
 
@@ -89,9 +89,9 @@ flowchart LR
 
 ---
 
-## Quick Start (4 Bootstrap Variables)
+## Quick Start
 
-Bryfo keeps static `.env` files minimal — only **4 bootstrap values** are required to start. OIDC SSO, Google/Microsoft XOAUTH2, Cloudflare Turnstile, S3/R2 object storage, system SMTP, AI providers, Stalwart mailserver, and payment gateways are configured live (encrypted at rest + hot-reloaded via Valkey Pub/Sub) inside **`/admin`**.
+Bryfo keeps static `.env` files minimal — only infrastructure bootstrap keys plus your initial administrator credentials are needed on first boot. Operational integrations (OIDC SSO, Google/Microsoft XOAUTH2, Cloudflare Turnstile, S3/R2 object storage, system SMTP, AI providers, Stalwart mailserver, and payment gateways) are configured live and hot-reloaded inside **`/admin`**.
 
 ### 1. Download `docker-compose.yml` & `.env`
 
@@ -102,22 +102,29 @@ curl -fsSL https://raw.githubusercontent.com/bryfo/bryfo/main/.env.example -o .e
 chmod 600 .env
 ```
 
-Fill in the 4 bootstrap keys in `.env`:
+Edit `.env` and fill in your secrets and initial administrator credentials:
 
 ```dotenv
 DEPLOYMENT_MODE=self_hosted
 APP_PUBLIC_URL=https://mail.example.com
 POSTGRES_PASSWORD=<openssl rand -hex 24>
 CREDENTIALS_ENCRYPTION_KEYS=1:<openssl rand -base64 32>
+BOOTSTRAP_ADMIN_EMAIL=admin@example.com
+BOOTSTRAP_ADMIN_PASSWORD=<strong-8-to-128-char-password>
 ```
 
-> **Tip**: Root [`docker-compose.yml`](./docker-compose.yml) pulls the pre-built Cosign-signed multi-arch image (`ghcr.io/bryfo/bryfo:latest`, `linux/amd64` & `linux/arm64`) out of the box (compatible with CLI, Portainer, Dockge, and NAS). For hardened public-cloud deployments (`read_only` rootfs, `cap_drop: ALL`, memory caps, and Stalwart / TEI sidecar overlays), use [`deploy/docker-compose.yml`](./deploy/docker-compose.yml) as documented in [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md).
+> **Important — Initial Admin Login & LAN HTTP Notes**:
+> - **Zero Default Passwords**: Bryfo has **no hardcoded `admin/admin` account**, and `self_hosted` defaults to **invite-only registration** (`open_registration = false`). `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` (`8–128` chars; `ChangeMe123!` is rejected) seed your initial `admin` account when the `users` table is empty. If you already booted without setting them, add both lines to `.env` and run `docker compose up -d app` — once signed in, you can remove `BOOTSTRAP_ADMIN_PASSWORD` from `.env`.
+> - **LAN / Local HTTP vs. Production HTTPS**: `APP_PUBLIC_URL` must match the exact URL you open in your browser (`https://` automatically enables `Secure` cookies and enforces `Origin` CSRF checks). For direct LAN HTTP testing without a reverse proxy (e.g. `http://192.0.2.10:8080`), set `BRYFO_LISTEN_HOST=0.0.0.0` and `APP_PUBLIC_URL=http://192.0.2.10:8080`.
+> - **Compose Flavors**: Root [`docker-compose.yml`](./docker-compose.yml) pulls the Cosign-signed multi-arch image (`ghcr.io/bryfo/bryfo:latest`, `linux/amd64` & `linux/arm64`) for CLI, Portainer, Dockge, and NAS. For hardened cloud/production setups (`read_only` rootfs, `cap_drop: ALL`, memory caps, and Stalwart / TEI sidecar overlays), use [`deploy/docker-compose.yml`](./deploy/docker-compose.yml) as documented at **[docs.bryfo.com](https://docs.bryfo.com)** and [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md).
 
-### 2. Start Services
+### 2. Start Services & Sign In
 
 ```bash
 docker compose up -d
 ```
+
+Open `APP_PUBLIC_URL` in your browser, sign in with `BOOTSTRAP_ADMIN_EMAIL` + `BOOTSTRAP_ADMIN_PASSWORD`, enable **TOTP 2FA** in **Settings -> Security**, and open **`/admin`** to generate team invite codes or configure S3, OIDC, XOAUTH2, and AI providers.
 
 ### 3. Reverse Proxy (Nginx / Caddy)
 

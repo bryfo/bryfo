@@ -9,8 +9,9 @@ Bryfo intentionally keeps static `.env` files minimal (only **4 required bootstr
 ## 1. Admin Bootstrap & Step-Up Security (`X-Bryfo-Step-Up`)
 
 ### Creating the First Administrator
-- **Via Seed Variables (Recommended for Automation)**: Set `BOOTSTRAP_ADMIN_EMAIL=admin@example.com` and a strong `BOOTSTRAP_ADMIN_PASSWORD` in `.env` before first boot (`ChangeMe123!` is rejected). Once created, you can remove `BOOTSTRAP_ADMIN_*` from `.env`.
-- **First Registered Account (`self_hosted`)**: Check `/admin/security` immediately after signing in to enable **TOTP 2FA** (`Settings -> Security`) on every administrator account.
+- **Zero Default Credentials & Invite-Only Default**: Bryfo ships with **no hardcoded `admin/admin` login**, and `self_hosted` defaults to **invite-only registration** (`open_registration = false`, returning `403 INVALID_INVITE` on `/register` without a valid invite code).
+- **Seed on First Boot (`BOOTSTRAP_ADMIN_*`)**: Set `BOOTSTRAP_ADMIN_EMAIL=admin@example.com` and `BOOTSTRAP_ADMIN_PASSWORD=<8-128-char-password>` in `.env` before first boot (`ChangeMe123!` is rejected at startup; `BOOTSTRAP_ADMIN_NAME` defaults to `"Admin"`). When `SELECT COUNT(*) FROM users == 0`, Bryfo hashes the password with Argon2id and creates the verified `admin` account automatically. Once at least one user row exists, `BOOTSTRAP_ADMIN_*` is a no-op, so you can safely delete `BOOTSTRAP_ADMIN_PASSWORD` from `.env` after your first sign-in.
+- **Recovery If Omitted on First Boot**: If you already started the containers with an empty `users` table and cannot sign in or register without an invite code, add `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` to `.env` and run `docker compose up -d app`. Look for `"bootstrapped initial admin user"` in `docker compose logs app`, sign in, and enable **TOTP 2FA** (`Settings -> Security`) immediately.
 
 ### Step-Up Re-Verification (`X-Bryfo-Step-Up`)
 Viewing `/admin/*` dashboards only requires an active `admin` session, whereas **mutating privileged settings, credentials, users, mailserver resources, or orders** prompts for **Step-Up Authentication** (`POST /api/v1/auth/step-up`):

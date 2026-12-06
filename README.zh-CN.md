@@ -16,10 +16,10 @@
   <p>
     <a href="https://bryfo.com"><strong>官方网站</strong></a> ·
     <a href="https://app.bryfo.com"><strong>Bryfo 云端版</strong></a> ·
-    <a href="#快速开始仅需-4-项启动变量"><strong>2 分钟自建</strong></a> ·
+    <a href="https://docs.bryfo.com/zh"><strong>完整文档站</strong></a> ·
+    <a href="#快速开始"><strong>2 分钟自建</strong></a> ·
     <a href="#系统架构"><strong>系统架构</strong></a> ·
     <a href="./docs/API.md"><strong>API 与 MCP</strong></a> ·
-    <a href="./docs/DEPLOYMENT.md"><strong>部署指南</strong></a> ·
     <a href="./SECURITY.md"><strong>安全策略</strong></a>
   </p>
 
@@ -89,9 +89,9 @@ flowchart LR
 
 ---
 
-## 快速开始（仅需 4 项启动变量）
+## 快速开始
 
-Bryfo 将静态 `.env` 压缩至最少 **4 项基础设施引导配置**；OIDC 单点登录、Google/Microsoft XOAUTH2、Cloudflare Turnstile、S3/R2 对象存储、系统发信 SMTP、AI 服务商与模型定价、Stalwart 托管邮局及支付网关，均在登录 **`/admin` 管理控制台**后加密保存并经 Valkey Pub/Sub 实时热生效。
+Bryfo 将静态 `.env` 压缩至极简的基础设施引导与初始管理员配置；OIDC 单点登录、Google/Microsoft XOAUTH2、Cloudflare Turnstile、S3/R2 对象存储、系统发信 SMTP、AI 服务商与模型定价、Stalwart 托管邮局及支付网关，均在登录 **`/admin` 管理控制台**后加密保存并经 Valkey Pub/Sub 实时热生效。
 
 ### 1. 下载 `docker-compose.yml` 与 `.env`
 
@@ -104,22 +104,29 @@ curl -fsSL https://raw.githubusercontent.com/bryfo/bryfo/main/.env.example -o .e
 chmod 600 .env
 ```
 
-编辑 `.env` 填入 4 项引导参数：
+编辑 `.env` 填入数据库/加密密钥与**首次启动的初始管理员账号密码**：
 
 ```dotenv
 DEPLOYMENT_MODE=self_hosted
 APP_PUBLIC_URL=https://mail.example.com
 POSTGRES_PASSWORD=<通过 openssl rand -hex 24 生成>
 CREDENTIALS_ENCRYPTION_KEYS=1:<通过 openssl rand -base64 32 生成>
+BOOTSTRAP_ADMIN_EMAIL=admin@example.com
+BOOTSTRAP_ADMIN_PASSWORD=<8-128 位高强度密码>
 ```
 
-> **提示**：根目录 [`docker-compose.yml`](./docker-compose.yml) 为清爽标准版，默认直接拉取经 Cosign 签名的官方多架构预编译镜像（`ghcr.io/bryfo/bryfo:latest`，支持 `linux/amd64`、`linux/arm64`），可直接用于命令行、1Panel、Portainer、Dockge 或 NAS（局域网直连可在 `.env` 中设 `BRYFO_LISTEN_HOST=0.0.0.0`）。如需公网生产安全加固版（只读根文件系统、`cap_drop: ALL`、内存限额及 Stalwart 邮局 / BGE-M3 向量 Sidecar 编排），请使用 [`deploy/docker-compose.yml`](./deploy/docker-compose.yml)（详见 [部署指南](./docs/DEPLOYMENT.md)）。
+> **必读 — 初始管理员账号与局域网 HTTP 说明**：
+> - **无内置默认账号密码**：Bryfo **不存在 `admin/admin` 等硬编码默认口令**，且 `self_hosted` 默认开启**仅限邀请码注册**（`open_registration = false`）。首次启动空库（`users` 表为空）时，程序会读取 `BOOTSTRAP_ADMIN_EMAIL` 与 `BOOTSTRAP_ADMIN_PASSWORD`（`8–128` 个字符，禁止使用占位符 `ChangeMe123!`）自动创建首个 `admin` 管理员账号。如果你已经先启动了容器却未填写这两项，只需补进 `.env` 后执行 `docker compose up -d app` 即可补建；首次登录成功后可将 `.env` 中的 `BOOTSTRAP_ADMIN_PASSWORD` 删除。
+> - **局域网 HTTP 直连 vs. 公网 HTTPS 反代**：`APP_PUBLIC_URL` 必须与你在浏览器地址栏实际打开的协议、域名/IP 和端口完全一致（以 `https://` 开头会自动启用 `Secure` Cookie 并校验同源 CSRF）。若在 NAS 或内网无反代直接访问 `http://192.0.2.10:8080`，请将 `.env` 中的 `BRYFO_LISTEN_HOST` 设为 `0.0.0.0`，并将 `APP_PUBLIC_URL` 设为 `http://192.0.2.10:8080`。
+> - **Compose 编排选型**：根目录 [`docker-compose.yml`](./docker-compose.yml) 默认拉取经 Cosign 签名的多架构镜像（`ghcr.io/bryfo/bryfo:latest`，支持 `linux/amd64`、`linux/arm64`），适合命令行、1Panel、Portainer、Dockge 与 NAS。公网生产安全加固版（只读根文件系统、`cap_drop: ALL`、内存限额及 Stalwart 邮局 / BGE-M3 向量 Sidecar 编排）请使用 [`deploy/docker-compose.yml`](./deploy/docker-compose.yml)，详见 **[在线文档站 docs.bryfo.com/zh](https://docs.bryfo.com/zh)** 与 [部署指南](./docs/DEPLOYMENT.md)。
 
-### 2. 启动服务
+### 2. 启动服务并首次登录
 
 ```bash
 docker compose up -d
 ```
+
+打开 `APP_PUBLIC_URL`，使用刚才设置的 `BOOTSTRAP_ADMIN_EMAIL` 与 `BOOTSTRAP_ADMIN_PASSWORD` 登录；建议先在 **设置 -> 安全** 开启 **TOTP 两步验证（2FA）**，随后进入 **`/admin`** 生成团队注册邀请码或热配置 S3、OIDC、XOAUTH2 与 AI 模型池。
 
 ### 3. 配置 HTTPS 反向代理
 

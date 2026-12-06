@@ -34,12 +34,12 @@ The production compose configuration applies defense-in-depth container restrict
    cp .env.example .env
    chmod 600 .env
    ```
-   Set the minimal bootstrap variables in `.env` (operational integrations such as OIDC, Google/Microsoft XOAUTH2, Turnstile, S3 object storage, system SMTP, observability, and billing gateways can be configured and hot-reloaded in `/admin/*` after first sign-in):
-   - `APP_PUBLIC_URL=https://mail.example.com` (`COOKIE_SECURE` auto-enables on `https://`)
+   Set the bootstrap variables in `.env` (operational integrations such as OIDC, Google/Microsoft XOAUTH2, Turnstile, S3 object storage, system SMTP, observability, and billing gateways can be configured and hot-reloaded in `/admin/*` after first sign-in):
+   - `APP_PUBLIC_URL=https://mail.example.com` (`COOKIE_SECURE` auto-enables on `https://`; must match the exact scheme, host, and port opened in the browser — for direct LAN HTTP testing such as `http://192.0.2.10:8080`, set `BRYFO_LISTEN_HOST=0.0.0.0` and `APP_PUBLIC_URL=http://192.0.2.10:8080`, otherwise browsers drop `Secure` cookies and `CSRFMiddleware` returns `403`)
    - `TRUSTED_PROXIES=127.0.0.1/32,172.16.0.0/12` (exact CIDR of your reverse proxy)
    - `POSTGRES_PASSWORD=<strong-random-password>`
    - `CREDENTIALS_ENCRYPTION_KEYS=1:<32-byte-base64-key>` (generate via `echo "1:$(openssl rand -base64 32)"`; bare `<32-byte-base64>` and `v1:<base64>` are also accepted as version `1`, while all-zero placeholder keys are rejected at boot)
-   - Optional first-boot admin seed: `BOOTSTRAP_ADMIN_EMAIL=admin@example.com` and `BOOTSTRAP_ADMIN_PASSWORD=<strong-password>` (`ChangeMe123!` is rejected)
+   - **Initial Administrator (`BOOTSTRAP_ADMIN_EMAIL` & `BOOTSTRAP_ADMIN_PASSWORD`)**: Bryfo has **zero hardcoded default credentials**, and `self_hosted` defaults to **invite-only registration** (`open_registration = false`). Set `BOOTSTRAP_ADMIN_EMAIL=admin@example.com` and `BOOTSTRAP_ADMIN_PASSWORD=<8-128-char-password>` (`ChangeMe123!` is rejected; optional `BOOTSTRAP_ADMIN_NAME` defaults to `"Admin"`). On startup, `EnsureBootstrapAdmin` creates this `admin` user (`email_verified_at = now()`) **only when `SELECT COUNT(*) FROM users == 0`**. If you booted without setting them on an empty database, add both keys to `.env` and run `docker compose up -d app`; after signing in, you may delete `BOOTSTRAP_ADMIN_PASSWORD` from `.env`.
 
 2. Start PostgreSQL 17 (`pgvector`), Valkey 8, and Bryfo (to compile locally from source instead, uncomment `build:` in `docker-compose.yml` and pass `--build`):
    ```bash
