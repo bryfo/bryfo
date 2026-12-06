@@ -152,6 +152,8 @@ make build             # 构建前端静态资源与 Go 单文件二进制 (bin/
 
 | 文档 | 内容说明 |
 | :--- | :--- |
+| [工作台与 AI 使用指南](./docs/USER_GUIDE.md) | 邮箱接入、`Screener`、`The Feed`、`AI Briefs`、混合搜索语法、双向脱敏、`0` 积分 BYOK、`/mcp` 接入与快捷键速查 |
+| [管理后台配置手册](./docs/ADMIN_GUIDE.md) | 首次启动后 9 大 `/admin/*` 工作台热配置指南、`X-Bryfo-Step-Up` 提权、OIDC/XOAUTH2/S3/AI 路由与蓝队熔断开关 |
 | [系统架构指南](./docs/ARCHITECTURE.md) | 模块拓扑、`APP_MODE` 拆分部署、IDLE 同步、SHA-256 去重与 GC、AI 混合检索与双向脱敏数据流 |
 | [部署与运维指南](./docs/DEPLOYMENT.md) | Docker Compose 扩展编排（Stalwart 邮局与 TEI 向量服务）、`BRYFO_*` 变量、S3/OIDC 配置、Prometheus/Grafana 监控与 `age` 加密备份 |
 | [生产运维手册](./docs/operations.md) | 升级回滚、异机灾难恢复演练、`bryfo rotate-keys` 无停机密钥轮换与反代排障 |

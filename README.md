@@ -150,6 +150,8 @@ make build             # Production web assets + Go binary at bin/bryfo
 
 | Guide | Contents |
 | :--- | :--- |
+| [User Guide](./docs/USER_GUIDE.md) | Connecting mailboxes, `Screener`, `The Feed`, `AI Briefs`, hybrid search syntax, PII shield, `0`-credit BYOK, `/mcp` setup, and keyboard shortcuts |
+| [Admin Control Plane Guide](./docs/ADMIN_GUIDE.md) | First-boot setup across all 9 `/admin/*` workbenches, `X-Bryfo-Step-Up`, hot-reloaded OIDC/XOAUTH2/S3/AI, and emergency circuit breakers |
 | [Architecture Guide](./docs/ARCHITECTURE.md) | Component topology, `APP_MODE` split deployments, IDLE sync, blob dedup/GC, AI RRF search, and PII redaction flows |
 | [Deployment & Operations](./docs/DEPLOYMENT.md) | Docker Compose overlays (Stalwart mailserver & TEI embeddings), `BRYFO_*` variables, S3/OIDC setup, Prometheus/Grafana, and `age`-encrypted backups |
 | [Operations Runbook](./docs/operations.md) | Upgrades, rollbacks, disaster recovery drills, zero-downtime `bryfo rotate-keys`, and reverse-proxy configs |
