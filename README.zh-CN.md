@@ -111,7 +111,7 @@ POSTGRES_PASSWORD=<通过 openssl rand -hex 24 生成>
 CREDENTIALS_ENCRYPTION_KEYS=1:<通过 openssl rand -base64 32 生成>
 ```
 
-> **提示**：如需直接拉取经 Cosign 签名的官方多架构预编译镜像（`linux/amd64`、`linux/arm64`）免本地编译，取消 [`deploy/docker-compose.yml`](./deploy/docker-compose.yml) 中 `image: ghcr.io/bryfo/bryfo:latest` 的注释即可。
+> **提示**：[`deploy/docker-compose.yml`](./deploy/docker-compose.yml) 默认直接拉取经 Cosign 签名的官方多架构预编译镜像（`ghcr.io/bryfo/bryfo:latest`，支持 `linux/amd64`、`linux/arm64`），免本地编译开箱即用。生产环境可在 `.env` 中设置 `BRYFO_IMAGE=ghcr.io/bryfo/bryfo:0.2.1` 锁定版本；如需从源码本地构建，取消文件中 `build:` 块的注释即可。
 
 ### 2. 启动加固容器栈
 

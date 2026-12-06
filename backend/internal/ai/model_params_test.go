@@ -65,28 +65,28 @@ func TestApplyModelParamsFromPiCatalog(t *testing.T) {
 	}
 
 	// 2. OpenAI 非推理模型：max_completion_tokens=32
-	oaMatch := catalog.Lookup("https://api.openai.com/v1", "gpt-4.1-nano")
+	oaMatch := catalog.Lookup("https://api.openai.com/v1", "gpt-4.1-mini")
 	if !oaMatch.Matched || oaMatch.Model == nil {
-		t.Fatalf("expected gpt-4.1-nano in Pi catalog")
+		t.Fatalf("expected gpt-4.1-mini in Pi catalog")
 	}
 	var oaParams openai.ChatCompletionNewParams
 	_ = applyModelParams(&oaParams, oaMatch.Model, "classify")
 	if !oaParams.MaxCompletionTokens.Valid() || oaParams.MaxCompletionTokens.Value != 32 {
-		t.Fatalf("expected max_completion_tokens=32 for gpt-4.1-nano, got valid=%v val=%d", oaParams.MaxCompletionTokens.Valid(), oaParams.MaxCompletionTokens.Value)
+		t.Fatalf("expected max_completion_tokens=32 for gpt-4.1-mini, got valid=%v val=%d", oaParams.MaxCompletionTokens.Valid(), oaParams.MaxCompletionTokens.Value)
 	}
 
-	// 3. OpenAI 推理模型 o3-mini：reasoning_effort=low + max_completion_tokens=512
-	o3Match := catalog.Lookup("https://api.openai.com/v1", "o3-mini")
+	// 3. OpenAI 推理模型 o3：reasoning_effort=low + max_completion_tokens=512
+	o3Match := catalog.Lookup("https://api.openai.com/v1", "o3")
 	if !o3Match.Matched || o3Match.Model == nil {
-		t.Fatalf("expected o3-mini in Pi catalog")
+		t.Fatalf("expected o3 in Pi catalog")
 	}
 	var o3Params openai.ChatCompletionNewParams
 	_ = applyModelParams(&o3Params, o3Match.Model, "classify")
 	if o3Params.ReasoningEffort != "low" {
-		t.Fatalf("expected reasoning_effort=low for o3-mini, got %q", o3Params.ReasoningEffort)
+		t.Fatalf("expected reasoning_effort=low for o3, got %q", o3Params.ReasoningEffort)
 	}
 	if !o3Params.MaxCompletionTokens.Valid() || o3Params.MaxCompletionTokens.Value != 512 {
-		t.Fatalf("expected max_completion_tokens=512 for o3-mini, got %v", o3Params.MaxCompletionTokens.Value)
+		t.Fatalf("expected max_completion_tokens=512 for o3, got %v", o3Params.MaxCompletionTokens.Value)
 	}
 }
 

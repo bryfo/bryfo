@@ -114,7 +114,7 @@
   },
   "redeem": {
     "title": "Redeem Code",
-    "placeholder": "Enter redeem code (e.g. BRYFO-XXXX-XXXX)",
+    "placeholder": "Enter redeem code (e.g. BRYFO-XXXX-XXXX-XXXX)",
     "submit": "Redeem",
     "successCredits": "Redeemed! Added {{credits}} credits.",
     "successPlan": "Redeemed! Plan {{plan}} extended by {{days}} days."

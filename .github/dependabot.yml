@@ -52,9 +52,7 @@ updates:
       - "dependencies"
 
   - package-ecosystem: "docker"
-    directories:
-      - "/"
-      - "/deploy/postgres"
+    directory: "/"
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 1
@@ -69,5 +67,8 @@ updates:
       - dependency-name: "*"
         update-types:
           - "version-update:semver-major"
+      - dependency-name: "golang"
+        update-types:
+          - "version-update:semver-minor"
     labels:
       - "dependencies"

@@ -6,13 +6,13 @@ This guide covers deploying Bryfo in production via hardened Docker Compose, con
 
 ## 1. Hardened Docker Compose Deployment
 
-Bryfo's reference production stack lives in [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) (with custom `pgvector` PostgreSQL image in [`deploy/postgres/Dockerfile`](../deploy/postgres/Dockerfile)).
+Bryfo's reference production stack lives in [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) and pulls the pre-built multi-arch GHCR image (`${BRYFO_IMAGE:-ghcr.io/bryfo/bryfo:latest}`) alongside `pgvector/pgvector:pg17` and `valkey/valkey:8-alpine` out of the box.
 
 ### Container Hardening Defaults
 
 The production compose configuration applies defense-in-depth container restrictions out of the box:
 
-- **Non-Root Runtime**: Multi-stage [`Dockerfile`](../Dockerfile) (`node:22-alpine` + `pnpm@10.32.1` -> `golang:1.26-alpine` `CGO_ENABLED=0` -> `alpine:3.21`) runs as non-root `USER bryfo`.
+- **Non-Root Runtime**: Multi-stage [`Dockerfile`](../Dockerfile) (`node:22-alpine` + `pnpm@10.32.1` -> `golang:1.26-alpine` `CGO_ENABLED=0` -> `alpine:3.24`) runs as non-root `USER bryfo`.
 - **Filesystem & Capabilities**:
   - `cap_drop: [ALL]`
   - `security_opt: [no-new-privileges:true]`
@@ -38,9 +38,9 @@ The production compose configuration applies defense-in-depth container restrict
    - `CREDENTIALS_ENCRYPTION_KEYS=1:<32-byte-base64-key>` (generate via `echo "1:$(openssl rand -base64 32)"`; bare `<32-byte-base64>` and `v1:<base64>` are also accepted as version `1`, while all-zero placeholder keys are rejected at boot)
    - Optional first-boot admin seed: `BOOTSTRAP_ADMIN_EMAIL=admin@example.com` and `BOOTSTRAP_ADMIN_PASSWORD=<strong-password>` (`ChangeMe123!` is rejected)
 
-2. Start PostgreSQL 17 (`pgvector`), Valkey 8, and Bryfo:
+2. Start PostgreSQL 17 (`pgvector`), Valkey 8, and Bryfo (to compile locally from source instead, uncomment `build:` in `docker-compose.yml` and pass `--build`):
    ```bash
-   docker compose up -d --build
+   docker compose up -d
    ```
 
 3. Verify readiness:
@@ -105,7 +105,7 @@ To rotate `CREDENTIALS_ENCRYPTION_KEYS`:
 | `STORAGE_ONDEMAND_THRESHOLD_BYTES` | `0` (stores all attachments eagerly in blob store) | `2097152` (`2 MiB`; larger attachments fetched on-demand from IMAP up to 35 MiB, cached 7d) |
 | IMAP `IDLE` Policy | Persistent per-account connections (`IDLE_*` tuning) | Active-window tiering driven by Valkey `user:active:<uid>` |
 
-For `cloud` registrations, password reset emails, and bot mitigation, configure `SYSTEM_SMTP_*` and `TURNSTILE_*` variables from `deploy/.env.example`.
+For `cloud` registrations, password reset emails, and bot mitigation, configure System SMTP and Cloudflare Turnstile in `/admin/security` (or via optional `SYSTEM_SMTP_*` and `TURNSTILE_*` seed variables; see Section 9).
 
 ---
 
@@ -276,6 +276,7 @@ Most operational integrations are stored encrypted in `system_settings` and hot-
 | `DEPLOYMENT_MODE` | Bootstrap | `self_hosted` (`self_hosted` \| `cloud`) | Selects single-tenant vs multi-tenant SaaS defaults. |
 | `DATABASE_URL` / `PG*` | Bootstrap | Assembled from `PGHOST`..`PGDATABASE` | PostgreSQL 17 (`pgvector`) connection DSN (`DB_MAX_CONNS=16`, `AUTO_MIGRATE=true`). |
 | `REDIS_ADDR` / `REDIS_PASSWORD` / `REDIS_DB` | Bootstrap | `valkey:6379` / empty / `0` | Valkey 8 (`noeviction`) connection parameters. |
+| `BRYFO_IMAGE` | Optional Bootstrap | `ghcr.io/bryfo/bryfo:latest` | Container image tag pulled by `deploy/docker-compose.yml` (pin explicit semver tags in production). |
 | `BRYFO_LISTEN_HOST` / `BRYFO_HTTP_PORT` / `LISTEN_ADDR` | Bootstrap | `127.0.0.1` / `8080` (`:8080`) | Bind address for both Docker host port mapping and direct `bryfo` binary execution. |
 | `SESSION_SECRET` | Optional Bootstrap | Derived via HKDF from primary keyring key | Explicit override optional. |
 | `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` | Optional First-Boot | Empty | Seeds initial admin when `users` table is empty (`ChangeMe123!` rejected). |
@@ -284,4 +285,4 @@ Most operational integrations are stored encrypted in `system_settings` and hot-
 | `STORAGE_BACKEND`, `S3_*`, `STORAGE_ONDEMAND_THRESHOLD_BYTES` | Optional Seed (UI: `/admin/infra`) | `local`, `/data/blobs`, `0` (`2 MiB` in `cloud`) | Hot-reloadable via `/admin/infra` (`DynamicStore`). |
 | `LOG_LEVEL`, `SENTRY_DSN`, `METRICS_TOKEN`, `IDLE_*` | Optional Seed (UI: `/admin/infra`) | `info`, empty, empty, `30m` / `15m` | Hot-reloadable across `api` & `worker` via Valkey pub/sub. |
 | `PUBLIC_CORS_ORIGINS` | Optional Bootstrap | Sibling apex & `www` auto-allowed | Comma-separated extra origins permitted on `/api/v1/public/plans` & `/api/v1/auth/providers`. |
-| `MAILSERVER_SIDECAR_HOSTS` / `AI_EMBEDDING_SIDECAR_HOSTS` | Optional Bootstrap | `stalwart` / `tei-embedding,embedding` | Approved internal sidecar container hostnames. |
+| `MAILSERVER_SIDECAR_HOSTS` / `AI_EMBEDDING_SIDECAR_HOSTS` | Optional Bootstrap | `stalwart` / `embedding,ollama` | Approved internal sidecar container hostnames. |

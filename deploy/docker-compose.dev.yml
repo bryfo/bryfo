@@ -8,8 +8,7 @@ x-logging: &default-logging
 
 services:
   postgres:
-    build:
-      context: ./postgres
+    image: pgvector/pgvector:pg17
     restart: unless-stopped
     mem_limit: ${BRYFO_PG_MEM_LIMIT:-1536m}
     shm_size: 256m

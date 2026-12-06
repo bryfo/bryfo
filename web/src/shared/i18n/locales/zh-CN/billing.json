@@ -114,7 +114,7 @@
   },
   "redeem": {
     "title": "卡密 / 兑换码",
-    "placeholder": "输入兑换码（如 BRYFO-XXXX-XXXX）",
+    "placeholder": "输入兑换码（如 BRYFO-XXXX-XXXX-XXXX）",
     "submit": "立即兑换",
     "successCredits": "兑换成功！已到账 {{credits}} 点数",
     "successPlan": "兑换成功！已开通/续期套餐 {{plan}}（{{days}} 天）"

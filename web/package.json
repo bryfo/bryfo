@@ -60,6 +60,10 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild"
-    ]
+    ],
+    "overrides": {
+      "cross-spawn": ">=7.1.2",
+      "workbox-build>glob": "^14.0.7"
+    }
   }
 }

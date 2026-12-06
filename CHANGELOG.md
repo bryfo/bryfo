@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-06
+
+### Changed
+- **Pre-Built Multi-Arch Images by Default (`deploy/docker-compose.yml`)**: Switched `app` to pull `${BRYFO_IMAGE:-ghcr.io/bryfo/bryfo:latest}` by default (keeping local `build:` commented out for source builds) and pointed `postgres` directly at `pgvector/pgvector:pg17`, removing the redundant `deploy/postgres/Dockerfile` wrapper so self-hosters can launch without local compilation.
+- **High Contrast Default Skin & Synced Model Catalog**: Defaulted new sessions to the WCAG AAA High Contrast theme skin and updated the embedded `@earendil-works/pi-ai` catalog to `v1.8.0` (`43` providers, `1,839` models).
+
+### Fixed
+- **AI Digest Truncation & Locale Lookup**: Increased reasoning token headroom to prevent premature truncation during `AI Briefs` generation and tightened locale fallback resolution.
+- **CI Dependency Audit, Model Sync Workflow & Documentation Alignment**: Pinned patched `cross-spawn` (`>=7.1.2`) and `glob` (`^14.0.7`) overrides in `web/package.json` (`0` audit advisories), updated AI catalog tests and `sync-models.yml` coverage, aligned redeem code placeholders (`BRYFO-XXXX-XXXX-XXXX`), and synced `DEPLOYMENT.md` / `operations.md`.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added
@@ -18,6 +28,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **No-Reply Follow-Up Reminders (`Awaiting Reply`)**: Per-thread and outbound send `followup_at` (`1d` / `3d` / `7d`) reminders that auto-clear upon external replies and bump overdue threads back to `Inbox` via `TaskFollowupWakeup`.
   - **PII-Redacted Personal Writing Style & Plain-English Rule Compiler**: `POST /api/v1/ai/my-style/learn` strips quotes/signatures from `Sent` mail and passes text through mandatory PII redaction before extracting user voice preferences; `POST /api/v1/ai/rules/generate` compiles plain-English prompts into validated `MailRuleInput` filter rules.
   - **Bounded Local Attachment Hybrid Search (`<= 2 MiB`)**: Pure-Go streaming text extraction (`8 MiB` zip-bomb guard, `4,000`-rune cap) for `.txt`, `.csv`, `.html`, `.docx`, `.xlsx`, `.pptx`, and `.pdf` attachments into `pg_trgm` lexical and `pgvector` HNSW semantic search.
+
+## [0.1.1] - 2026-11-28
+
+### Changed
+- Adopted the isometric folded-envelope **B** brand mark across the web workspace and documentation, and refreshed bilingual `README.md` / `README.zh-CN.md` with adaptive light/dark visuals.
+
+### Fixed
+- Prevented duplicate PWA service-worker update prompts, fixed mobile `SettingsModal` viewport overflow, bumped Go to `1.26.11` and `go-jose` to `v4.1.9`, and configured Dependabot to ignore major-version jumps.
 
 ## [0.1.0] - 2026-11-28
 
@@ -59,11 +77,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed SMTP `multipart/alternative` part ordering (`text/plain` before `text/html`) per RFC 2046 section 5.1.4.
 - Fixed MCP auth error JSON serialization and missing `ai.classify_progress` SSE subscription.
 - Hardened Turnstile single-use token reset during cloud signup, OIDC auto-link protection & `nonce`/cookie state binding, Stripe `$0` portal invoice & currency checks, `settings.Store` in-memory caching with fail-closed kill-switches, `DynamicStore` S3 tombstone cleanup, CSS control-escape & remote tracker sanitization, Workbox `navigateFallbackDenylist` & asset cache guards, and Stalwart/backup/restore verification (`0016`-`0017`).
-
-## [0.1.0] - 2026-11-25
-
-### Added
-- Initial self-hosted multi-account webmail client baseline built with Go, PostgreSQL (`pgvector`), Valkey (`asynq`), and React 19 / HeroUI v3 / Tailwind v4.
-- Unified multi-account IMAP/SMTP inbox with per-account IMAP IDLE, incremental UID sync, backfill, drafts, attachments, labels, snooze, scheduled send, private thread notes, templates, BIMI/Favicon caching, and Web Push notifications.
-- Multi-user authentication with Argon2id passwords, TOTP 2FA, OIDC SSO, invite-code registration, and AES-256-GCM credential encryption.
-- Streaming AI sidebar assistant with Tool Calling, auto-classification, summarization, compose assist, variable-dimension pgvector hybrid RAG, embedded model catalog, and Streamable HTTP MCP Server (`/mcp`) with web-based write approvals.
+- Initial self-hosted multi-account webmail baseline built with Go, PostgreSQL (`pgvector`), Valkey (`asynq`), and React 19 / HeroUI v3 / Tailwind v4 (IMAP `IDLE`, incremental UID sync, drafts, attachments, labels, snooze, scheduled send, private thread notes, templates, BIMI/Favicon caching, Web Push, streaming AI sidebar with Tool Calling, hybrid RAG, and `/mcp` server).

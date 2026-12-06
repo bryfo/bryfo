@@ -22,7 +22,7 @@ This day-2 operations guide covers container resource baselines, rolling upgrade
 
 ### 2.1 Zero-Friction Upgrade via GHCR Multi-Arch Image (Recommended)
 
-When running the pre-built GHCR image (`image: ghcr.io/bryfo/bryfo:<tag>`, `linux/amd64` and `linux/arm64`) in `deploy/docker-compose.yml`:
+When running the default pre-built GHCR image (`image: ${BRYFO_IMAGE:-ghcr.io/bryfo/bryfo:latest}`, `linux/amd64` and `linux/arm64`) in `deploy/docker-compose.yml`:
 
 ```bash
 # 1. Always take a verified snapshot before upgrading
@@ -32,7 +32,7 @@ When running the pre-built GHCR image (`image: ghcr.io/bryfo/bryfo:<tag>`, `linu
 cd deploy
 docker compose pull app
 
-# 3. Recreate the app container (runs advisory-locked SQL migrations 0001..0017 with SHA-256 checksum checks)
+# 3. Recreate the app container (runs advisory-locked SQL migrations 0001..0019 with SHA-256 checksum checks)
 docker compose up -d app
 
 # 4. Verify health/readiness probes (substitute 18090 if BRYFO_HTTP_PORT=18090)

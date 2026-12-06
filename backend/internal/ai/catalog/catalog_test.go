@@ -38,9 +38,9 @@ func TestCatalogLoadAndLookup(t *testing.T) {
 	}
 
 	// 4. 自建中转站精确原厂匹配（含 compat 隔离验证）
-	mRelay := Lookup("https://my-new-api.internal/v1", "o3-mini")
+	mRelay := Lookup("https://my-new-api.internal/v1", "o3")
 	if !mRelay.Matched || mRelay.Source != "canonical_exact" || mRelay.Model == nil || !mRelay.Model.Reasoning {
-		t.Fatalf("expected reasoning match for o3-mini on relay, got %+v", mRelay)
+		t.Fatalf("expected reasoning match for o3 on relay, got %+v", mRelay)
 	}
 
 	// 4b. 中转站 deepseek-v4.1-flash 绝不能误配到 qwen-token-plan 或带 thinking:qwen

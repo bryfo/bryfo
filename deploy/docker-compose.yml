@@ -9,12 +9,12 @@ x-logging: &default-logging
 
 services:
   app:
-    # To pull the pre-built multi-arch image from GHCR instead of building locally,
-    # uncomment the image line below and comment out the build block:
-    # image: ghcr.io/bryfo/bryfo:latest
-    build:
-      context: ..
-      dockerfile: Dockerfile
+    image: ${BRYFO_IMAGE:-ghcr.io/bryfo/bryfo:latest}
+    # To build locally from source instead of pulling the pre-built multi-arch GHCR image,
+    # comment out `image:` above and uncomment the `build:` block below:
+    # build:
+    #   context: ..
+    #   dockerfile: Dockerfile
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: ${BRYFO_APP_MEM_LIMIT:-1g}
@@ -75,8 +75,7 @@ services:
       start_period: 15s
 
   postgres:
-    build:
-      context: ./postgres
+    image: pgvector/pgvector:pg17
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true

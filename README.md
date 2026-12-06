@@ -111,7 +111,7 @@ POSTGRES_PASSWORD=<openssl rand -hex 24>
 CREDENTIALS_ENCRYPTION_KEYS=1:<openssl rand -base64 32>
 ```
 
-> **Tip**: To pull the pre-built Cosign-signed multi-arch image (`linux/amd64`, `linux/arm64`) instead of building locally, uncomment `image: ghcr.io/bryfo/bryfo:latest` in [`deploy/docker-compose.yml`](./deploy/docker-compose.yml).
+> **Tip**: [`deploy/docker-compose.yml`](./deploy/docker-compose.yml) pulls the pre-built Cosign-signed multi-arch image (`ghcr.io/bryfo/bryfo:latest`, `linux/amd64` & `linux/arm64`) out of the box. Pin a specific release via `BRYFO_IMAGE=ghcr.io/bryfo/bryfo:0.2.1` in `.env`, or uncomment the `build:` block to compile from source.
 
 ### 2. Launch the Hardened Stack
 
