@@ -12,10 +12,12 @@ Open **Settings (`⌘K` -> Settings -> Accounts)** or click **Add Account** in t
 
 | Method | Supported Providers | Notes |
 | :--- | :--- | :--- |
-| **OAuth 2.0 (`XOAUTH2`)** | Google (`Gmail` / Workspace), Microsoft (`Outlook` / Microsoft 365) | One-click browser authorization when enabled by the instance administrator in `/admin/security`. Refresh tokens are encrypted at rest and refreshed under distributed locks. |
-| **Built-In IMAP/SMTP Presets** | `Gmail`, `Outlook / Microsoft 365`, `LarkSuite`, `QQ Mail`, `NetEase 163 Mail`, `iCloud Mail` | Pre-fills TLS/STARTTLS ports (`993` / `465` / `587`) and `server_saves_sent` behavior. Use an app-specific password or client authorization code when 2FA is active on your mail provider (for NetEase 163/126, also set sync range to **All** and approve new-IP access if `Unsafe Login` appears). |
-| **Custom IMAP/SMTP** | Any RFC-compliant IMAP4rev1 + SMTP server (Fastmail, Proton Bridge on LAN in `self_hosted`, Migadu, Purelymail, Poste.io, Dovecot/Postfix) | Supports implicit `TLS` and `STARTTLS`. Outbound connections are protected against SSRF and DNS rebinding by `netguard`. |
+| **OAuth 2.0 (`XOAUTH2`)** | Google (`Gmail` / Workspace), Microsoft (`Outlook` / Hotmail / Microsoft 365) | One-click browser authorization when enabled in `/admin/security`. **Required for personal Outlook/Hotmail** (Microsoft retired password & legacy app-password IMAP/SMTP; for M365 work mailboxes, ensure tenant admin enables `Authenticated SMTP`). |
+| **Built-In IMAP/SMTP Presets** | `Gmail`, `Outlook / Microsoft 365`, `LarkSuite` *(override hosts to `imap.feishu.cn` / `smtp.feishu.cn` for Feishu CN)*, `QQ Mail` / `Foxmail`, `NetEase 163 Mail` *(override hosts for `126.com` / `yeah.net`)*, `iCloud Mail` | Pre-fills TLS/STARTTLS ports (`993` / `465` / `587`) and `server_saves_sent` behavior. Use an app-specific password or client authorization code (for QQ and NetEase 163/126/yeah, set IMAP sync range to **All**; on NetEase `Unsafe Login`, approve new-IP login in webmail security alerts; on iCloud, authenticate with your primary `@icloud.com` address). |
+| **Custom IMAP/SMTP** | Work & independent servers (`imap.exmail.qq.com` / `smtp.exmail.qq.com` for Tencent Exmail, `imap.qiye.aliyun.com` / `smtp.qiye.aliyun.com` for Aliyun QiYe, Fastmail, Proton Bridge on LAN in `self_hosted` with Bridge CA trust, Migadu, Dovecot/Postfix) | Supports implicit `TLS` and `STARTTLS`. Enable `server_saves_sent` on Exmail, Aliyun QiYe, and Fastmail. Outbound connections are protected against SSRF and DNS rebinding by `netguard`. |
 | **Managed Domain Mailboxes** | Domains hosted on the instance's Stalwart v1.2.1 control plane | Claim an `@your-domain.example` address directly inside **Add Account** when `self_claim` domains are enabled. In `self_hosted` mode, if external client access is permitted, generate a one-time `AppPassword` via **Reset External Password** (requires Step-Up verification). |
+
+> Step-by-step per-provider setup instructions and error troubleshooting are available at **[docs.bryfo.com/docs/guides/connecting-mail](https://docs.bryfo.com/docs/guides/connecting-mail)** ([中文版](https://docs.bryfo.com/zh/docs/guides/connecting-mail)).
 
 ### Per-Account Profiles, Aliases & Archive Import
 
@@ -50,6 +52,8 @@ Bryfo separates high-signal conversations from newsletters, strangers, and low-p
   - Save reusable reply **Templates** and attach private, local-only **Thread Notes** (never sent over SMTP).
   - Build deterministic server-side **Mail Rules** (or compile them from plain English — see Section 4).
   - Respond to `.ics` calendar invitations inline (`Accept`, `Tentative`, `Decline`) via standard `METHOD:REPLY`.
+- **Outer One-Click Verification Code (OTP) Copy**:
+  - Thread list rows and `AI Search` hits render a one-click copy pill when the latest inbound message contains a verification code (`4–8` chars, `G-482910`, `482-910`, `4829-1038`). Copying marks unread threads as read without opening detail or clearing batch selections; live unread arrivals (`<= 15m`) surface a non-replayable `mail.otp` toast, and Web Push prepends the code unless `hide_preview` is active. Suppressed automatically in `Spam`, `Trash`, and on `DMARC`/`SPF` failures lacking `DKIM=pass`.
 
 ---
 
@@ -146,7 +150,7 @@ Bryfo includes a built-in **Streamable HTTP Model Context Protocol (MCP)** serve
 
 - **5 Theme Skins × 3 Color Modes**: Switch between `High Contrast` (default, WCAG AAA with crisp `1.5px` borders), `Default`, `Glass`, `Mouve`, and `Brutalism` across `Light`, `Dark`, and `System` modes (`⌘K` -> Theme, or sidebar theme switcher).
 - **Languages**: English (`en`, default) and Simplified Chinese (`zh-CN`).
-- **Offline PWA & VAPID Web Push**: Install Bryfo as a desktop or mobile PWA; configure browser Web Push notifications and timezone-aware quiet hours in **Settings -> Security / Notifications**.
+- **Offline PWA & VAPID Web Push**: Install Bryfo as a desktop or mobile PWA (on iOS/iPadOS Safari, tap **Share -> Add to Home Screen** first to unlock Web Push); configure per-device notifications, `hide_preview` lock-screen masking, and timezone-aware quiet hours in **Settings -> Security / Notifications** (on Brave, enable *"Use Google services for push messaging"* in `brave://settings/privacy`).
 - **GDPR Data Export & Account Deletion**: Export a complete portable `.zip` archive of your profile, settings, rules, notes, and `.eml` messages (`POST /api/v1/account/export`), or permanently erase your account (`DELETE /api/v1/account`) with Step-Up verification.
 
 ### Keyboard Shortcuts Reference

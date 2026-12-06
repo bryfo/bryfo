@@ -1,6 +1,6 @@
 # Bryfo `/admin` Control Plane & Administrator Guide
 
-Bryfo intentionally keeps static `.env` files minimal (only **4 required bootstrap variables**). Operational integrations — including OIDC SSO, Google/Microsoft Mail XOAUTH2, Cloudflare Turnstile, S3/R2 object storage, transactional SMTP, AI routing & pricing, Stalwart managed mail servers, emergency circuit breakers, and payment gateways — are stored encrypted in PostgreSQL (`system_settings` and domain tables) and **hot-reloaded live across API and worker nodes via Valkey Pub/Sub**.
+Bryfo intentionally keeps static `.env` files minimal (only infrastructure bootstrap keys plus your first-boot administrator seed). Operational integrations — including OIDC SSO, Google/Microsoft Mail XOAUTH2, Cloudflare Turnstile, S3/R2 object storage, transactional SMTP, AI routing & pricing, Stalwart managed mail servers, emergency circuit breakers, and payment gateways — are stored encrypted in PostgreSQL (`system_settings` and domain tables) and **hot-reloaded live across API and worker nodes via Valkey Pub/Sub**.
 
 > For Docker Compose setup, reverse-proxy templates, backups, and key rotation, see [DEPLOYMENT.md](./DEPLOYMENT.md) and [operations.md](./operations.md).
 
@@ -34,9 +34,9 @@ After `docker compose up -d` and reverse-proxy TLS setup, complete these steps i
    - Keep `local` (`/data/blobs`) for single-node self-hosting, or switch live to **S3-compatible storage** (Cloudflare R2, AWS S3, Aliyun OSS, Garage, SeaweedFS). All blobs are content-addressed and deduplicated by SHA-256 (`blob_objects`).
 3. **Configure Authentication & OAuth (`/admin/security`)**:
    - Optional **OIDC Single Sign-On** (Pocket ID, Authentik, Keycloak, Okta, Authelia).
-   - Optional **Google & Microsoft Mail XOAUTH2** client credentials so users can connect Gmail and Outlook accounts with one click.
+   - Optional **Google & Microsoft Mail XOAUTH2** client credentials so users can connect Gmail and Outlook accounts with one click (for private Google `External` OAuth apps, click **Publish App** on the consent screen so Google does not expire refresh tokens after 7 days; for Microsoft Entra, select `/common` multitenant + personal accounts and ensure M365 work mailboxes have `Authenticated SMTP` enabled).
 4. **Configure Site AI Pool (`/admin/ai` & `/admin/privacy`)**:
-   - Add your primary chat, classification, and embedding provider(s) from the built-in `@earendil-works/pi-ai` catalog (or custom OpenAI-compatible gateway; `self_hosted` admins may optionally allow private LAN Ollama/vLLM endpoints via `AI_ALLOW_PRIVATE_ENDPOINTS`).
+   - Add your primary chat, classification, and embedding provider(s) from the built-in `@earendil-works/pi-ai` catalog (or custom OpenAI-compatible gateway; `self_hosted` admins default to `AI_ALLOW_PRIVATE_ENDPOINTS=true` and can connect host Ollama/vLLM via reachable LAN/bridge IP such as `http://192.0.2.10:11434/v1` while user BYOK stays strictly public-only).
    - Review the **Global Privacy Baseline** in `/admin/privacy` (`EMAIL`, `PHONE`, `ID_CARD`, `BANK_CARD`, `OTP`, `SECRET`, `IP`).
 5. **Optional Managed Domain Mail Server (`/admin/mailserver`)**:
    - Connect a Stalwart v1.2.1 sidecar (`deploy/docker-compose.mailserver.yml`) or external Stalwart cluster, add your domain, publish the generated `TXT`/`MX`/DKIM records, and run **Verify DNS**.
@@ -88,5 +88,5 @@ After `docker compose up -d` and reverse-proxy TLS setup, complete these steps i
 - Manage subscription tiers (`free`, `pro`, `ultra`, or custom lowercase slugs) with dual-currency integer minor-unit pricing (`CNY` fen & `USD` cents), storage/account quotas, monthly bonus credit grants, MCP/personal-privacy feature entitlements, and batch-generated SHA-256 hashed redeem codes (`BRYFO-XXXX-XXXX-XXXX`) with CSV export.
 
 ### 3.9 Orders & Payment Gateways (`/admin/orders`, `BILLING_ENABLED=true`)
-- Configure encrypted credentials for **Stripe Checkout (`USD`)**, **Official Alipay (`CNY`)**, **WeChat Pay V3 (`CNY`)**, and **EPay (`CNY`)**.
+- Configure encrypted credentials for **Stripe Checkout (`USD`)** (subscribe webhook `/api/v1/webhooks/stripe` to `checkout.session.completed` and `invoice.paid`, and enable Customer Portal), **Official Alipay (`CNY`)** (use Alipay's generated `alipay_public_key`, not your app public key), **WeChat Pay V3 (`CNY`)** (with platform certificate map), and **EPay (`CNY`)**.
 - Inspect order lifecycles (`pending`, `paid`, `refunded`, `expired`), execute Step-Up audited **Manual Fulfillment** for verified bank/offline transfers, or run **Order Refunds** (`POST /api/v1/admin/orders/{order_no}/refund` performs atomic local credit clawback and restores `prev_plan_snapshot`, after which the operator completes the upstream monetary refund in the payment merchant dashboard).
