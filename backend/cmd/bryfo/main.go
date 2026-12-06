@@ -192,6 +192,16 @@ func main() {
 		logger.Error("init local blob storage failed", "err", err)
 		os.Exit(1)
 	}
+	if storageInit.Backend != "s3" {
+		if wErr := localStore.ProbeWritable(); wErr != nil {
+			logger.Warn(
+				"local blob storage directory is not writable; mail sync and attachment storage will fail until directory ownership is fixed",
+				"blob_dir", cfg.BlobDir,
+				"remediation", "use named volume mail-blobs or run: docker compose exec -u 0 app chown -R bryfo:bryfo /data/blobs",
+				"err", wErr,
+			)
+		}
+	}
 	dynStore := storage.NewDynamicStore(localStore)
 	if storageInit.Backend == "s3" {
 		s3Cfg := storage.S3Config{

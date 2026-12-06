@@ -22,6 +22,8 @@
     "instantSend": "Instant send",
     "syncNow": "Sync now",
     "syncTriggered": "Incremental sync triggered",
+    "hintStoragePerm": "Tip: Local blob directory (/data/blobs) is not writable by container user bryfo. Switch back to the named mail-blobs volume or run: docker compose exec -u 0 app chown -R bryfo:bryfo /data/blobs",
+    "hintUnsafeLogin": "Tip: NetEase 163/126 blocked IMAP SELECT (Unsafe Login). Verify you entered a client authorization password, set webmail sync range to All, and approve new-IP login in NetEase Security Center.",
     "backfillTitle": "Fetch older mail by folder",
     "backfillAria": "Backfill older mail by folder",
     "profileTitle": "Signatures, Send-As & Undo Send",

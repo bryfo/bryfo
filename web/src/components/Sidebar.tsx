@@ -788,6 +788,18 @@ function SidebarInner({
               {accounts.map((acc) => {
                 const cnt = unread?.by_account?.[acc.id] ?? 0;
                 const isSelected = activeScope === acc.id;
+                const hasSyncError =
+                  acc.sync_status === 'error' ||
+                  acc.sync_status === 'auth_required' ||
+                  Boolean(acc.last_error);
+                const rawErrLower = (acc.last_error ?? '').toLowerCase();
+                const syncErrorHint =
+                  rawErrLower.includes('permission denied') &&
+                  (rawErrLower.includes('storage.') || rawErrLower.includes('/data/blobs'))
+                    ? t('mail:sidebar.syncHintStoragePerm')
+                    : rawErrLower.includes('unsafe login')
+                      ? t('mail:sidebar.syncHintUnsafeLogin')
+                      : acc.last_error || acc.sync_status;
                 return (
                   <div key={acc.id} className="group relative z-10 flex h-9 items-center gap-0.5">
                     <button
@@ -816,6 +828,29 @@ function SidebarInner({
                         </Chip>
                       )}
                     </button>
+
+                    {hasSyncError && (
+                      <Tooltip delay={200}>
+                        <Tooltip.Trigger>
+                          <Button
+                            isIconOnly
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('mail:sidebar.syncErrorAria')}
+                            className="size-7 min-w-7 shrink-0 text-danger"
+                            onPress={() => {
+                              onOpenSettings();
+                              onCloseMobile?.();
+                            }}
+                          >
+                            <SquareExclamation className="size-3.5" />
+                          </Button>
+                        </Tooltip.Trigger>
+                        <Tooltip.Content className="max-w-xs">
+                          <p className="text-xs leading-relaxed">{syncErrorHint}</p>
+                        </Tooltip.Content>
+                      </Tooltip>
+                    )}
 
                     {acc.sync_status === 'syncing' ? (
                       <span className="flex size-7 shrink-0 items-center justify-center">

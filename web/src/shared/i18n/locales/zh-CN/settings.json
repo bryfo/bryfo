@@ -22,6 +22,8 @@
     "instantSend": "即时发送",
     "syncNow": "立即同步",
     "syncTriggered": "已触发增量同步",
+    "hintStoragePerm": "排查提示：本地存储目录 (/data/blobs) 无写权限，导致收信无法落盘。请改用默认命名卷 mail-blobs，或在宿主机执行：docker compose exec -u 0 app chown -R bryfo:bryfo /data/blobs",
+    "hintUnsafeLogin": "排查提示：网易 163/126 拦截了 IMAP 拉取（Unsafe Login）。请确认填写的是客户端授权密码，在网页版「设置 → POP3/SMTP/IMAP」将收取范围改为「全部」，并在网易安全中心解除异常登录拦截。",
     "backfillTitle": "按文件夹拉取更早历史",
     "backfillAria": "按文件夹回填历史邮件",
     "profileTitle": "签名、发件别名与撤回发送",

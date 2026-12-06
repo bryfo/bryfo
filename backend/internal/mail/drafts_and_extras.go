@@ -1618,13 +1618,16 @@ func (s *Service) finalizeDeferredSendSuccess(
 	if len(rawMIME) > 0 && s.blobs != nil {
 		k, pErr := s.blobs.Put(userID.String(), "raw", rawMIME)
 		if pErr != nil {
-			return fmt.Errorf("mail.finalizeDeferredSendSuccess: store raw mime: %w", pErr)
+			if s.logger != nil {
+				s.logger.Warn("mail.finalizeDeferredSendSuccess: store raw mime failed after smtp delivery; finalizing sent state without raw blob", "account_id", accID, "message_id", messageID, "err", pErr)
+			}
+		} else {
+			writtenBlobs = append(writtenBlobs, k)
+			rawBlobKey = &k
+			sha := storage.SHA256Hex(rawMIME)
+			rawBlobSHA = &sha
+			rawSizeBytes = int64(len(rawMIME))
 		}
-		writtenBlobs = append(writtenBlobs, k)
-		rawBlobKey = &k
-		sha := storage.SHA256Hex(rawMIME)
-		rawBlobSHA = &sha
-		rawSizeBytes = int64(len(rawMIME))
 	}
 
 	tx, err := s.db.Begin(ctx)

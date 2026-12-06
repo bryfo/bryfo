@@ -50,6 +50,9 @@ func TestLocalStorePutKeyAndOpenDelete(t *testing.T) {
 	if _, err := st.Open(key); err == nil {
 		t.Fatal("expected deleted key to return error")
 	}
+	if err := st.ProbeWritable(); err != nil {
+		t.Fatalf("ProbeWritable on writable dir failed: %v", err)
+	}
 }
 
 func TestS3StoreAgainstMockServer(t *testing.T) {

@@ -3065,13 +3065,16 @@ func (s *Service) persistInstantSentMessage(
 	if len(res.RawMIME) > 0 && s.blobs != nil {
 		k, pErr := s.blobs.Put(userID.String(), "raw", res.RawMIME)
 		if pErr != nil {
-			return fmt.Errorf("mail.SendEmail: store sent raw mime: %w", pErr)
+			if s.logger != nil {
+				s.logger.Warn("mail.SendEmail: store sent raw mime failed after smtp delivery; persisting sent row without raw blob", "account_id", acc.ID, "err", pErr)
+			}
+		} else {
+			writtenBlobs = append(writtenBlobs, k)
+			rawBlobKey = &k
+			sha := storage.SHA256Hex(res.RawMIME)
+			rawBlobSHA = &sha
+			rawSizeBytes = int64(len(res.RawMIME))
 		}
-		writtenBlobs = append(writtenBlobs, k)
-		rawBlobKey = &k
-		sha := storage.SHA256Hex(res.RawMIME)
-		rawBlobSHA = &sha
-		rawSizeBytes = int64(len(res.RawMIME))
 	}
 
 	tx, err := s.db.Begin(ctx)

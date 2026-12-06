@@ -20,6 +20,7 @@ The production compose configuration applies defense-in-depth container restrict
   - `security_opt: [no-new-privileges:true]`
   - `read_only: true` with bounded ephemeral `tmpfs` (`/tmp:size=128m,mode=1777`)
   - Persistent named volumes: `mail-blobs` (`/data/blobs`), `pg-data`, `valkey-data`.
+  - **Host Bind-Mount Note (`/data/blobs`)**: Because the container runs as non-root `USER bryfo`, keep the default named volume `mail-blobs:/data/blobs` whenever possible. If you replace it with a host directory bind mount (e.g., `./blobs:/data/blobs`), grant ownership to `bryfo` (`docker compose exec -u 0 app chown -R bryfo:bryfo /data/blobs`); otherwise local blob writes fail with `permission denied` (`GET /api/v1/admin/system/status` and mailbox sync indicators surface a warning automatically).
 - **Probes & Graceful Shutdown**: Image `HEALTHCHECK` probes `/healthz` on `${WORKER_METRICS_ADDR:-${LISTEN_ADDR:-:8080}}`, while Docker Compose / load-balancer readiness checks probe `/readyz` (`stop_grace_period: 30s`). On `SIGTERM`/`SIGINT`, `bryfo` toggles `/readyz` to `503 shutting_down` immediately, stops the SSE hub (`sseHub.Shutdown()`), shuts down HTTP (`15s` timeout), closes IMAP `IDLE` connections (`idleMgr.StopAll()`), and drains Asynq workers (`worker.Shutdown()`).
 - **Resource Limits & Logging**:
   - Default container memory limits (configurable via `BRYFO_*_MEM_LIMIT` variables in `deploy/.env.example`): App `1g`, PostgreSQL `1536m` (`shm_size: 256m`), Valkey `512m`.

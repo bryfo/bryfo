@@ -602,7 +602,23 @@ export function AccountsSettingsPanel({
                         })}`
                       : ''}
                   </div>
-                  {acc.last_error && <div className="mt-1 text-xs text-danger">{acc.last_error}</div>}
+                  {acc.last_error && (
+                    <div className="mt-1 space-y-1">
+                      <div className="text-xs text-danger">{acc.last_error}</div>
+                      {acc.last_error.toLowerCase().includes('permission denied') &&
+                        (acc.last_error.toLowerCase().includes('storage.') ||
+                          acc.last_error.toLowerCase().includes('/data/blobs')) && (
+                          <div className="rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[11px] leading-relaxed text-foreground">
+                            {t('settings:accounts.hintStoragePerm')}
+                          </div>
+                        )}
+                      {acc.last_error.toLowerCase().includes('unsafe login') && (
+                        <div className="rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[11px] leading-relaxed text-foreground">
+                          {t('settings:accounts.hintUnsafeLogin')}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex shrink-0 items-center gap-0.5">

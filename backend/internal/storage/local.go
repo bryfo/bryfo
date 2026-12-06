@@ -38,6 +38,25 @@ func NewLocalStore(baseDir string) (*LocalStore, error) {
 	return &LocalStore{baseDir: abs}, nil
 }
 
+// ProbeDirWritable verifies that dir can accept newly created files and removes the probe immediately.
+func ProbeDirWritable(dir string) error {
+	f, err := os.CreateTemp(dir, ".write-probe-*")
+	if err != nil {
+		return fmt.Errorf("storage.ProbeDirWritable(%q): %w", dir, err)
+	}
+	probeName := f.Name()
+	_ = f.Close()
+	if rErr := os.Remove(probeName); rErr != nil && !os.IsNotExist(rErr) {
+		return fmt.Errorf("storage.ProbeDirWritable(%q): remove probe: %w", dir, rErr)
+	}
+	return nil
+}
+
+// ProbeWritable checks whether the local blob directory is writable by the running process user.
+func (s *LocalStore) ProbeWritable() error {
+	return ProbeDirWritable(s.baseDir)
+}
+
 func (s *LocalStore) Put(userID, category string, data []byte) (string, error) {
 	now := time.Now().UTC()
 	key := filepath.ToSlash(filepath.Join(

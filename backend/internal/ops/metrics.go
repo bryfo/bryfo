@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"bryfo/internal/i18n"
+	"bryfo/internal/storage"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -810,7 +811,14 @@ func (s *Service) CollectSystemStatus(ctx context.Context) SystemStatus {
 		}
 	}
 	if st.BlobStorage.Error != "" {
-		if useZH {
+		st.Status = "degraded"
+		if strings.Contains(strings.ToLower(st.BlobStorage.Error), "permission denied") {
+			if useZH {
+				st.Warnings = append(st.Warnings, fmt.Sprintf("本地存储目录不可写（%s）：请改用命名卷 mail-blobs 或执行 docker compose exec -u 0 app chown -R bryfo:bryfo %s（%s）", st.BlobStorage.Dir, st.BlobStorage.Dir, st.BlobStorage.Error))
+			} else {
+				st.Warnings = append(st.Warnings, fmt.Sprintf("Local blob directory is not writable (%s): use named volume mail-blobs or run `docker compose exec -u 0 app chown -R bryfo:bryfo %s` (%s)", st.BlobStorage.Dir, st.BlobStorage.Dir, st.BlobStorage.Error))
+			}
+		} else if useZH {
 			st.Warnings = append(st.Warnings, "Blob 存储统计异常: "+st.BlobStorage.Error)
 		} else {
 			st.Warnings = append(st.Warnings, "Blob storage stats error: "+st.BlobStorage.Error)
@@ -976,6 +984,8 @@ func (s *Service) collectBlobStorage(now time.Time, dbStats blobObjectStats) Blo
 		res.FileCount = fileCount
 		if walkErr != nil {
 			res.Error = walkErr.Error()
+		} else if wErr := storage.ProbeDirWritable(s.blobDir); wErr != nil {
+			res.Error = wErr.Error()
 		}
 
 		if fsTotal, fsAvail, fsErr := statFilesystem(s.blobDir); fsErr == nil && fsTotal > 0 {
