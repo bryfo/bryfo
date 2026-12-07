@@ -300,6 +300,9 @@ func (s *Service) GetEffectiveUserStatus(ctx context.Context, userID uuid.UUID) 
 		if cfg != nil {
 			siteChatModel = strings.TrimSpace(cfg.ChatModel)
 			siteClassifyModel = strings.TrimSpace(cfg.ClassifyModel)
+			if cfg.JevEnabled && cfg.HasJevAPIKey && strings.TrimSpace(cfg.JevModel) != "" {
+				siteClassifyModel = strings.TrimSpace(cfg.JevModel)
+			}
 			siteConfigured = strings.TrimSpace(cfg.APIKey) != "" && siteChatModel != ""
 		}
 	}

@@ -791,6 +791,11 @@ export interface AdminAIConfigPatchPayload {
   clear_embedding_api_key?: boolean;
   embedding_model?: string;
   embedding_user_agent?: string;
+  jev_enabled?: boolean;
+  jev_base_url?: string;
+  jev_api_key?: string;
+  clear_jev_api_key?: boolean;
+  jev_model?: string;
   reset_to_defaults?: boolean;
 }
 

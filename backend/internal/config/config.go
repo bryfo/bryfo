@@ -96,6 +96,10 @@ type Config struct {
 	AIEmbeddingAPIKey       string
 	AIEmbeddingModel        string
 	AIEmbeddingUserAgent    string
+	AIJevEnabled            bool
+	AIJevBaseURL            string
+	AIJevAPIKey             string
+	AIJevModel              string
 	AIAllowPrivateEndpoints bool
 	AIEmbeddingSidecarHosts string
 	MailserverSidecarHosts  string
@@ -240,6 +244,10 @@ func Load() (*Config, error) {
 		AIEmbeddingAPIKey:       strings.TrimSpace(os.Getenv("AI_EMBEDDING_API_KEY")),
 		AIEmbeddingModel:        envOr("AI_EMBEDDING_MODEL", "openai/text-embedding-3-small"),
 		AIEmbeddingUserAgent:    strings.TrimSpace(os.Getenv("AI_EMBEDDING_USER_AGENT")),
+		AIJevEnabled:            parseBoolDefault(os.Getenv("AI_JEV_ENABLED"), false),
+		AIJevBaseURL:            strings.TrimRight(envOr("AI_JEV_BASE_URL", "https://api.typesafe.ai/v1"), "/"),
+		AIJevAPIKey:             strings.TrimSpace(os.Getenv("AI_JEV_API_KEY")),
+		AIJevModel:              envOr("AI_JEV_MODEL", "jev-latest"),
 		AIAllowPrivateEndpoints: parseBoolDefault(os.Getenv("AI_ALLOW_PRIVATE_ENDPOINTS"), defaultAllowPrivate),
 		AIEmbeddingSidecarHosts: envOr("AI_EMBEDDING_SIDECAR_HOSTS", "embedding,ollama"),
 		MailserverSidecarHosts:  envOr("MAILSERVER_SIDECAR_HOSTS", "stalwart"),

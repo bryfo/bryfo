@@ -416,6 +416,18 @@ export interface AIConfig {
   has_embedding_api_key: boolean;
   embedding_model: string;
   embedding_user_agent: string;
+  jev_enabled?: boolean;
+  jev_base_url?: string;
+  has_jev_api_key?: boolean;
+  jev_model?: string;
+}
+
+export interface JevProbeResult {
+  ok: boolean;
+  base_url: string;
+  requested_model: string;
+  resolved_model: string;
+  latency_ms: number;
 }
 
 export interface PiModelCompat {

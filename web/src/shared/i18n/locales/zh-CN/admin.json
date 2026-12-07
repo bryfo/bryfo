@@ -358,6 +358,23 @@
     "resetToEnvConfirmDesc": "确认清除已保存的站点 AI 覆盖配置，并恢复内置默认模型设置吗？",
     "keyClearedSuccess": "已清除保存的 API Key",
     "resetDefaultsSuccess": "已恢复默认 AI 模型配置",
+    "jev": {
+      "sectionTitle": "Jev 高速决策引擎（System One）",
+      "sectionDesc": "百毫秒级非自回归结构化决策模型，单次并行完成收件箱五分类、零明文验证码槽位裁决、自动预拟稿前置门控与防注入安检，异常时自动回退至常规生成式模型。",
+      "enabledSwitch": "启用 Jev 接管后台邮件分拣与验证码裁决",
+      "activeBadge": "已启用",
+      "keySetBadge": "密钥已存",
+      "disabledBadge": "未启用",
+      "baseUrlLabel": "Jev API 地址（Base URL）",
+      "modelLabel": "决策模型标识",
+      "apiKeyLabel": "Jev API Key",
+      "apiKeyKeepPlaceholder": "已保存（留空则保留现有密钥）",
+      "apiKeyPlaceholder": "apikey_...",
+      "probeButton": "测试连通与延迟",
+      "probeOk": "连通正常：{{model}}（{{ms}} ms）",
+      "saveButton": "保存 Jev 配置",
+      "savedSuccess": "Jev 决策引擎配置已保存"
+    },
     "usage": {
       "sectionTitle": "站点 AI 每日限额护栏与调用遥测看板",
       "limitsTitle": "全局 AI 每日调用上限（防刷护栏）",

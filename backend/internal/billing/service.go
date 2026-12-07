@@ -1543,7 +1543,17 @@ func (s *Service) isSiteDefaultModel(ctx context.Context, feature, modelID strin
 	defChat, defClassify, defEmb := s.siteDefaultModels(ctx)
 	switch feature {
 	case "classify":
-		return (defClassify != "" && modelID == defClassify) || (defChat != "" && modelID == defChat)
+		if (defClassify != "" && modelID == defClassify) || (defChat != "" && modelID == defChat) {
+			return true
+		}
+		if s != nil && s.settings != nil {
+			if aiCfg, err := s.settings.GetAIConfig(ctx); err == nil && aiCfg != nil && aiCfg.JevEnabled && aiCfg.HasJevAPIKey {
+				if v := strings.TrimSpace(aiCfg.JevModel); v != "" && modelID == v {
+					return true
+				}
+			}
+		}
+		return false
 	case "embedding":
 		return defEmb != "" && modelID == defEmb
 	default:

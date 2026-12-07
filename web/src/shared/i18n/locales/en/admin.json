@@ -358,6 +358,23 @@
     "resetToEnvConfirmDesc": "Remove saved AI endpoint overrides and revert to the built-in default model configuration?",
     "keyClearedSuccess": "Saved API key cleared",
     "resetDefaultsSuccess": "Reset to default AI model configuration",
+    "jev": {
+      "sectionTitle": "Jev Decision Engine (System One)",
+      "sectionDesc": "Sub-100ms non-autoregressive decision model for parallel inbox classification, zero-leak OTP slot arbitration, auto-predraft gating, and prompt-injection screening, with automatic fallback to your generative model.",
+      "enabledSwitch": "Route background triage & OTP arbitration through Jev",
+      "activeBadge": "Active",
+      "keySetBadge": "Key Configured",
+      "disabledBadge": "Disabled",
+      "baseUrlLabel": "Jev API Base URL",
+      "modelLabel": "Decision Model ID",
+      "apiKeyLabel": "Jev API Key",
+      "apiKeyKeepPlaceholder": "Saved (leave blank to keep existing key)",
+      "apiKeyPlaceholder": "apikey_...",
+      "probeButton": "Test Connection",
+      "probeOk": "Connected: {{model}} ({{ms}} ms)",
+      "saveButton": "Save Jev Settings",
+      "savedSuccess": "Jev decision engine settings saved"
+    },
     "usage": {
       "sectionTitle": "Daily AI Rate Guardrails & Usage Telemetry",
       "limitsTitle": "Global Per-User Daily AI Rate Limits",

@@ -23,9 +23,13 @@ import (
 
 type resolvedAIRoute struct {
 	Mode            string // "site" | "byok"
+	Provider        string // "" (openai-compat) | "jev" (TypeSafe System One)
 	BaseURL         string
 	APIKey          string
 	Model           string
+	FallbackBaseURL string
+	FallbackAPIKey  string
+	FallbackModel   string
 	UserAgent       string
 	ForcePublicOnly bool
 	Billed          bool
@@ -176,8 +180,13 @@ func (s *Service) resolveAIRoute(ctx context.Context, userID uuid.UUID, feature 
 			}
 			slotRelease = rel
 		}
+		provider := ""
+		if feature == "classify" && isTypeSafeJevEndpoint(userCfg.BYOKBaseURL) {
+			provider = "jev"
+		}
 		return &resolvedAIRoute{
 			Mode:            "byok",
+			Provider:        provider,
 			BaseURL:         userCfg.BYOKBaseURL,
 			APIKey:          userCfg.BYOKAPIKeyPlain,
 			Model:           model,
@@ -197,7 +206,8 @@ func (s *Service) resolveAIRoute(ctx context.Context, userID uuid.UUID, feature 
 	if err != nil {
 		return nil, fmt.Errorf("ai.resolveAIRoute: load site config: %w", err)
 	}
-	if cfg.APIKey == "" {
+	useSiteJev := feature == "classify" && cfg.JevEnabled && cfg.HasJevAPIKey && strings.TrimSpace(cfg.JevAPIKey) != ""
+	if cfg.APIKey == "" && !useSiteJev {
 		if feature == "classify" {
 			return nil, nil
 		}
@@ -207,10 +217,31 @@ func (s *Service) resolveAIRoute(ctx context.Context, userID uuid.UUID, feature 
 		return nil, fmt.Errorf("please configure a site AI API key in Admin Console, or enable BYOK in Settings -> My AI")
 	}
 
+	provider := ""
+	baseURL := cfg.BaseURL
+	apiKey := cfg.APIKey
+	fallbackBaseURL, fallbackAPIKey, fallbackModel := "", "", ""
 	model := strings.TrimSpace(cfg.ChatModel)
 	if feature == "classify" {
-		if strings.TrimSpace(cfg.ClassifyModel) != "" {
-			model = strings.TrimSpace(cfg.ClassifyModel)
+		genClassifyModel := strings.TrimSpace(cfg.ClassifyModel)
+		if genClassifyModel == "" {
+			genClassifyModel = model
+		}
+		if useSiteJev {
+			provider = "jev"
+			baseURL = cfg.JevBaseURL
+			apiKey = cfg.JevAPIKey
+			model = strings.TrimSpace(cfg.JevModel)
+			if model == "" {
+				model = "jev-latest"
+			}
+			if strings.TrimSpace(cfg.APIKey) != "" && genClassifyModel != "" {
+				fallbackBaseURL = cfg.BaseURL
+				fallbackAPIKey = cfg.APIKey
+				fallbackModel = genClassifyModel
+			}
+		} else {
+			model = genClassifyModel
 		}
 	} else if userCfg != nil && strings.TrimSpace(userCfg.SiteChatModel) != "" {
 		userSelectedModel := strings.TrimSpace(userCfg.SiteChatModel)
@@ -248,9 +279,13 @@ func (s *Service) resolveAIRoute(ctx context.Context, userID uuid.UUID, feature 
 
 	return &resolvedAIRoute{
 		Mode:            "site",
-		BaseURL:         cfg.BaseURL,
-		APIKey:          cfg.APIKey,
+		Provider:        provider,
+		BaseURL:         baseURL,
+		APIKey:          apiKey,
 		Model:           model,
+		FallbackBaseURL: fallbackBaseURL,
+		FallbackAPIKey:  fallbackAPIKey,
+		FallbackModel:   fallbackModel,
 		UserAgent:       cfg.UserAgent,
 		ForcePublicOnly: false,
 		Billed:          billed,

@@ -263,6 +263,7 @@ func NewRouter(
 				r.Get("/ai/config", s.handleGetAIConfig)
 				r.With(s.withAdminStepUp).Patch("/ai/config", s.handleUpdateAIConfig)
 				r.With(s.withAdminStepUp).Post("/ai/models/probe", s.handleProbeAIModels)
+				r.With(s.withAdminStepUp).Post("/ai/jev/probe", s.handleProbeJev)
 				r.Get("/ai/models/lookup", s.handleLookupAIModel)
 				r.With(s.withAdminStepUp).Post("/ai/classify", s.handleAdminClassifyHistory)
 				r.Get("/ai/embeddings", s.handleListEmbeddingModels)
@@ -957,6 +958,11 @@ func (s *Server) handleUpdateAIConfig(w http.ResponseWriter, r *http.Request) {
 		ClearEmbeddingAPIKey bool    `json:"clear_embedding_api_key"`
 		EmbeddingModel       *string `json:"embedding_model"`
 		EmbeddingUserAgent   *string `json:"embedding_user_agent"`
+		JevEnabled           *bool   `json:"jev_enabled"`
+		JevBaseURL           *string `json:"jev_base_url"`
+		JevAPIKey            *string `json:"jev_api_key"`
+		ClearJevAPIKey       bool    `json:"clear_jev_api_key"`
+		JevModel             *string `json:"jev_model"`
 		ResetToDefaults      bool    `json:"reset_to_defaults"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
@@ -975,6 +981,11 @@ func (s *Server) handleUpdateAIConfig(w http.ResponseWriter, r *http.Request) {
 		ClearEmbeddingAPIKey: body.ClearEmbeddingAPIKey,
 		EmbeddingModel:       body.EmbeddingModel,
 		EmbeddingUserAgent:   body.EmbeddingUserAgent,
+		JevEnabled:           body.JevEnabled,
+		JevBaseURL:           body.JevBaseURL,
+		JevAPIKey:            body.JevAPIKey,
+		ClearJevAPIKey:       body.ClearJevAPIKey,
+		JevModel:             body.JevModel,
 		ResetToDefaults:      body.ResetToDefaults,
 	})
 	if err != nil {
@@ -987,9 +998,9 @@ func (s *Server) handleUpdateAIConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	classifyQueued := 0
-	chatTouched := body.BaseURL != nil || body.APIKey != nil || body.ChatModel != nil || body.ClassifyModel != nil || body.UserAgent != nil
+	chatTouched := body.BaseURL != nil || body.APIKey != nil || body.ChatModel != nil || body.ClassifyModel != nil || body.UserAgent != nil || body.JevEnabled != nil || body.JevBaseURL != nil || body.JevAPIKey != nil || body.JevModel != nil
 	isCommercialBilling := s.billingSvc != nil && s.billingSvc.IsEnabled()
-	if chatTouched && cfg.HasAPIKey && !isCommercialBilling {
+	if chatTouched && (cfg.HasAPIKey || (cfg.JevEnabled && cfg.HasJevAPIKey)) && !isCommercialBilling {
 		n, err := s.aiSvc.StartClassifyBackfill(r.Context(), nil, false)
 		if err != nil {
 			s.logger.Warn("api.handleUpdateAIConfig: auto classify backfill skipped", "err", err)
@@ -1001,8 +1012,12 @@ func (s *Server) handleUpdateAIConfig(w http.ResponseWriter, r *http.Request) {
 		"base_url":                cfg.BaseURL,
 		"chat_model":              cfg.ChatModel,
 		"classify_model":          cfg.ClassifyModel,
+		"jev_enabled":             cfg.JevEnabled,
+		"jev_base_url":            cfg.JevBaseURL,
+		"jev_model":               cfg.JevModel,
 		"clear_api_key":           body.ClearAPIKey,
 		"clear_embedding_api_key": body.ClearEmbeddingAPIKey,
+		"clear_jev_api_key":       body.ClearJevAPIKey,
 		"reset_to_defaults":       body.ResetToDefaults,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -1056,6 +1071,39 @@ func (s *Server) handleProbeAIModels(w http.ResponseWriter, r *http.Request) {
 	s.recordAudit(r, "admin.ai.models.probe", "ai_provider", res.BaseURL, "success", map[string]any{
 		"kind":  res.Kind,
 		"total": res.Total,
+	})
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleProbeJev(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		BaseURL   string `json:"base_url"`
+		APIKey    string `json:"api_key"`
+		Model     string `json:"model"`
+		UserAgent string `json:"user_agent"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	res, err := s.aiSvc.ProbeJev(r.Context(), body.BaseURL, body.APIKey, body.Model, body.UserAgent)
+	if err != nil {
+		s.recordAudit(r, "admin.ai.jev.probe", "ai_provider", body.BaseURL, "failure", map[string]any{
+			"reason": err.Error(),
+		})
+		if errors.Is(err, settings.ErrAPIKeyRequiredOnOriginChange) {
+			writeAPIError(w, http.StatusBadRequest, "API_KEY_REQUIRED_ON_ORIGIN_CHANGE", err.Error(), nil)
+			return
+		}
+		if writeAIDomainError(w, err) {
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.recordAudit(r, "admin.ai.jev.probe", "ai_provider", res.BaseURL, "success", map[string]any{
+		"resolved_model": res.ResolvedModel,
+		"latency_ms":     res.LatencyMs,
 	})
 	writeJSON(w, http.StatusOK, res)
 }

@@ -76,6 +76,9 @@ type Service struct {
 	classifyLocks  map[string]bool
 	classifyStates map[string]classifyProgressState
 
+	jevMu      sync.RWMutex
+	jevSignals map[uuid.UUID]JevTriageSignal
+
 	usageMu       sync.Mutex
 	memDailyCalls map[string]int
 

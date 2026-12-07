@@ -394,9 +394,10 @@ All routes below require an authenticated Admin user (`role=admin`). Routes mark
 
 | Method | Path | Step-Up | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/ai/config` | No | Reads site AI/embedding configuration (secrets masked). |
-| `PATCH` | `/ai/config` | **Yes** | Updates encrypted site AI/embedding provider settings (`400 API_KEY_REQUIRED_ON_ORIGIN_CHANGE` if endpoint origin changes without re-supplying key; skips silent global auto-backfill when `BILLING_ENABLED=true`). |
+| `GET` | `/ai/config` | No | Reads site AI/embedding/Jev decision configuration (secrets masked). |
+| `PATCH` | `/ai/config` | **Yes** | Updates encrypted site AI, embedding, and Jev System One settings (`400 API_KEY_REQUIRED_ON_ORIGIN_CHANGE` if endpoint origin changes without re-supplying key; skips silent global auto-backfill when `BILLING_ENABLED=true`). |
 | `POST` | `/ai/models/probe` | **Yes** | Tests connectivity and capabilities against configured AI provider. |
+| `POST` | `/ai/jev/probe` | **Yes** | Tests connectivity, resolved model version, and round-trip latency against TypeSafe Jev System One (`/v1/systemone`). |
 | `GET` | `/ai/models/lookup` | No | Queries model metadata/context limits. |
 | `POST` | `/ai/classify` | **Yes** | Enqueues administrative historical classification backfill. |
 | `GET` | `/ai/embeddings` | No | Inspects vector index statistics and status. |

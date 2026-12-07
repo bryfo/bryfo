@@ -24,6 +24,7 @@ import { showErrorToast } from '@/lib/api/errorFeedback';
 import type { PiModelMatch, PiModelMeta, ProbeModelsResult } from '@/lib/api/types';
 import { AIModelPicker, type ModelOption } from '@/components/AIModelPicker';
 import { useInlineStepUp } from '@/components/settings/SecuritySettingsPanel';
+import { JevDecisionPanel } from './JevDecisionPanel';
 
 interface AISettingsPanelProps {
   onError: (msg: string | null) => void;
@@ -390,6 +391,8 @@ export function AISettingsPanel({ onError }: AISettingsPanelProps) {
 
   const defaultUA = aiConfigQuery.data?.default_user_agent ?? 'Bryfo/1.0';
   const hasChatKey = !!aiConfigQuery.data?.config.has_api_key;
+  const hasJevReady = !!(aiConfigQuery.data?.config.jev_enabled && aiConfigQuery.data?.config.has_jev_api_key);
+  const hasClassifyReady = hasChatKey || hasJevReady;
   const hasEmbKey = !!aiConfigQuery.data?.config.has_embedding_api_key;
   const hasEmbReady = !!(hasEmbKey && aiConfigQuery.data?.config.embedding_base_url);
 
@@ -554,6 +557,13 @@ export function AISettingsPanel({ onError }: AISettingsPanelProps) {
         </div>
       </Surface>
 
+      {/* 1.5 Jev Decision Engine */}
+      <JevDecisionPanel
+        config={aiConfigQuery.data?.config}
+        runWithStepUp={runWithStepUp}
+        onError={onError}
+      />
+
       {/* 2. Inbox AI Classification */}
       <Surface variant="secondary" className="rounded-2xl p-4 space-y-3">
         <div className="space-y-0.5">
@@ -566,7 +576,7 @@ export function AISettingsPanel({ onError }: AISettingsPanelProps) {
               size="sm"
               variant="soft"
               color={
-                !hasChatKey
+                !hasClassifyReady
                   ? 'warning'
                   : clsRunning
                     ? 'accent'
@@ -576,7 +586,7 @@ export function AISettingsPanel({ onError }: AISettingsPanelProps) {
               }
               className="shrink-0"
             >
-              {!hasChatKey
+              {!hasClassifyReady
                 ? t('settings:aiSettings.chatKeyUnset')
                 : clsRunning
                   ? t('settings:aiSettings.classifyRunning')
@@ -627,7 +637,7 @@ export function AISettingsPanel({ onError }: AISettingsPanelProps) {
           <Button
             size="sm"
             variant="secondary"
-            isDisabled={!hasChatKey || clsRunning || inboxTotal === 0}
+            isDisabled={!hasClassifyReady || clsRunning || inboxTotal === 0}
             isPending={classifyingMode === 'all'}
             onPress={() => void handleClassifyHistory(true)}
           >
@@ -641,7 +651,7 @@ export function AISettingsPanel({ onError }: AISettingsPanelProps) {
           <Button
             size="sm"
             variant="primary"
-            isDisabled={!hasChatKey || clsRunning || inboxUnclassified === 0}
+            isDisabled={!hasClassifyReady || clsRunning || inboxUnclassified === 0}
             isPending={classifyingMode === 'unclassified'}
             onPress={() => void handleClassifyHistory(false)}
           >

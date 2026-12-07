@@ -15,6 +15,7 @@ import type {
   Draft,
   EmbeddingModelRecord,
   Invite,
+  JevProbeResult,
   Label,
   MailAccount,
   MailOAuthProviderInfo,
@@ -222,6 +223,11 @@ export const api = {
     embedding_api_key?: string;
     embedding_model?: string;
     embedding_user_agent?: string;
+    jev_enabled?: boolean;
+    jev_base_url?: string;
+    jev_api_key?: string;
+    clear_jev_api_key?: boolean;
+    jev_model?: string;
   }) =>
     request<{
       config: AIConfig;
@@ -230,6 +236,16 @@ export const api = {
       classify_queued?: number;
     }>('/admin/ai/config', {
       method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  probeJev: (payload: {
+    base_url?: string;
+    api_key?: string;
+    model?: string;
+    user_agent?: string;
+  }) =>
+    request<JevProbeResult>('/admin/ai/jev/probe', {
+      method: 'POST',
       body: JSON.stringify(payload),
     }),
   probeAIModels: (payload: {

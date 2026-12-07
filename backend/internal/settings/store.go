@@ -67,6 +67,11 @@ type AIConfig struct {
 	HasEmbeddingAPIKey bool   `json:"has_embedding_api_key"`
 	EmbeddingModel     string `json:"embedding_model"`
 	EmbeddingUserAgent string `json:"embedding_user_agent"`
+	JevEnabled         bool   `json:"jev_enabled"`
+	JevBaseURL         string `json:"jev_base_url"`
+	JevAPIKey          string `json:"-"`
+	HasJevAPIKey       bool   `json:"has_jev_api_key"`
+	JevModel           string `json:"jev_model"`
 	DailyChatLimit     int    `json:"daily_chat_limit"`
 	DailyClassifyLimit int    `json:"daily_classify_limit"`
 }
@@ -83,6 +88,11 @@ type AIConfigPatch struct {
 	ClearEmbeddingAPIKey bool
 	EmbeddingModel       *string
 	EmbeddingUserAgent   *string
+	JevEnabled           *bool
+	JevBaseURL           *string
+	JevAPIKey            *string
+	ClearJevAPIKey       bool
+	JevModel             *string
 	DailyChatLimit       *int
 	DailyClassifyLimit   *int
 	ResetToDefaults      bool
@@ -715,6 +725,16 @@ func (s *Store) GetAIConfig(ctx context.Context) (*AIConfig, error) {
 		EmbeddingAPIKey:    s.cfg.AIEmbeddingAPIKey,
 		EmbeddingModel:     s.cfg.AIEmbeddingModel,
 		EmbeddingUserAgent: s.cfg.AIEmbeddingUserAgent,
+		JevEnabled:         s.cfg.AIJevEnabled,
+		JevBaseURL:         s.cfg.AIJevBaseURL,
+		JevAPIKey:          s.cfg.AIJevAPIKey,
+		JevModel:           s.cfg.AIJevModel,
+	}
+	if out.JevBaseURL == "" {
+		out.JevBaseURL = "https://api.typesafe.ai/v1"
+	}
+	if out.JevModel == "" {
+		out.JevModel = "jev-latest"
 	}
 	if v, ok, err := s.Get(ctx, "ai_base_url"); err == nil && ok && v != "" {
 		out.BaseURL = strings.TrimRight(v, "/")
@@ -743,6 +763,18 @@ func (s *Store) GetAIConfig(ctx context.Context) (*AIConfig, error) {
 	if v, ok, err := s.Get(ctx, "ai_embedding_user_agent"); err == nil && ok && v != "" {
 		out.EmbeddingUserAgent = v
 	}
+	if v, ok, err := s.Get(ctx, "ai_jev_enabled"); err == nil && ok {
+		out.JevEnabled = strings.EqualFold(strings.TrimSpace(v), "true") || strings.TrimSpace(v) == "1"
+	}
+	if v, ok, err := s.Get(ctx, "ai_jev_base_url"); err == nil && ok && v != "" {
+		out.JevBaseURL = strings.TrimRight(v, "/")
+	}
+	if v, ok, err := s.Get(ctx, "ai_jev_api_key"); err == nil && ok {
+		out.JevAPIKey = v
+	}
+	if v, ok, err := s.Get(ctx, "ai_jev_model"); err == nil && ok && v != "" {
+		out.JevModel = v
+	}
 	if v, ok, err := s.Get(ctx, "ai_daily_chat_limit"); err == nil && ok {
 		if n, convErr := strconv.Atoi(strings.TrimSpace(v)); convErr == nil && n >= 0 {
 			out.DailyChatLimit = n
@@ -755,6 +787,7 @@ func (s *Store) GetAIConfig(ctx context.Context) (*AIConfig, error) {
 	}
 	out.HasAPIKey = out.APIKey != ""
 	out.HasEmbeddingAPIKey = out.EmbeddingAPIKey != ""
+	out.HasJevAPIKey = out.JevAPIKey != ""
 	return out, nil
 }
 
@@ -797,6 +830,10 @@ func normalizeSettingsOrigin(rawURL string) (string, error) {
 		port = strconv.Itoa(pNum)
 	}
 	return scheme + "://" + net.JoinHostPort(host, port), nil
+}
+
+func SameEndpointOrigin(rawA, rawB string) bool {
+	return sameSettingsEndpointOrigin(rawA, rawB)
 }
 
 func sameSettingsEndpointOrigin(rawA, rawB string) bool {
@@ -905,12 +942,31 @@ func (s *Store) UpdateAIConfig(ctx context.Context, p AIConfigPatch) (*AIConfig,
 				}
 			}
 		}
+
+		if p.JevBaseURL != nil {
+			newJevBase := strings.TrimRight(strings.TrimSpace(*p.JevBaseURL), "/")
+			if newJevBase != "" {
+				if err := validateSettingsEndpointURL(ctx, newJevBase, allowPrivate); err != nil {
+					return nil, fmt.Errorf("invalid ai jev_base_url: %w", err)
+				}
+				clearingJevKey := p.ClearJevAPIKey || (p.JevAPIKey != nil && strings.TrimSpace(*p.JevAPIKey) == "__clear__")
+				hasNewJevKey := p.JevAPIKey != nil && strings.TrimSpace(*p.JevAPIKey) != "" && strings.TrimSpace(*p.JevAPIKey) != "__clear__"
+				_, hasStoredDBJevKey, _ := s.Get(ctx, "ai_jev_api_key")
+				oldJevBase := strings.TrimRight(strings.TrimSpace(cur.JevBaseURL), "/")
+				if !clearingJevKey && !hasNewJevKey && (hasStoredDBJevKey || cur.HasJevAPIKey) {
+					if oldJevBase == "" || !sameSettingsEndpointOrigin(oldJevBase, newJevBase) {
+						return nil, fmt.Errorf("%w: jev_base_url origin changed; please re-enter jev_api_key for the new endpoint", ErrAPIKeyRequiredOnOriginChange)
+					}
+				}
+			}
+		}
 	}
 
 	if p.ResetToDefaults {
 		for _, k := range []string{
 			"ai_base_url", "ai_api_key", "ai_chat_model", "ai_classify_model", "ai_user_agent",
 			"ai_embedding_base_url", "ai_embedding_api_key", "ai_embedding_model", "ai_embedding_user_agent",
+			"ai_jev_enabled", "ai_jev_base_url", "ai_jev_api_key", "ai_jev_model",
 		} {
 			if err := s.Delete(ctx, k); err != nil {
 				return nil, err
@@ -974,6 +1030,37 @@ func (s *Store) UpdateAIConfig(ctx context.Context, p AIConfigPatch) (*AIConfig,
 	}
 	if p.EmbeddingUserAgent != nil {
 		if err := s.setOrDeleteStringOverride(ctx, "ai_embedding_user_agent", strings.TrimSpace(*p.EmbeddingUserAgent)); err != nil {
+			return nil, err
+		}
+	}
+	if p.JevEnabled != nil {
+		val := "false"
+		if *p.JevEnabled {
+			val = "true"
+		}
+		if err := s.Set(ctx, "ai_jev_enabled", val, false); err != nil {
+			return nil, err
+		}
+	}
+	if p.JevBaseURL != nil {
+		v := strings.TrimRight(strings.TrimSpace(*p.JevBaseURL), "/")
+		if err := s.setOrDeleteStringOverride(ctx, "ai_jev_base_url", v); err != nil {
+			return nil, err
+		}
+	}
+	if p.ClearJevAPIKey || (p.JevAPIKey != nil && strings.TrimSpace(*p.JevAPIKey) == "__clear__") {
+		if err := s.Delete(ctx, "ai_jev_api_key"); err != nil {
+			return nil, err
+		}
+	} else if p.JevAPIKey != nil {
+		if v := strings.TrimSpace(*p.JevAPIKey); v != "" {
+			if err := s.Set(ctx, "ai_jev_api_key", v, true); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if p.JevModel != nil {
+		if err := s.setOrDeleteStringOverride(ctx, "ai_jev_model", strings.TrimSpace(*p.JevModel)); err != nil {
 			return nil, err
 		}
 	}

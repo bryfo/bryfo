@@ -707,6 +707,9 @@ func (s *Service) ProcessAutoPreDraft(ctx context.Context, userID, threadID uuid
 	if err := s.checkAIGuards(ctx, userID); err != nil {
 		return err
 	}
+	if s.shouldSkipAutoPreDraftViaJev(ctx, userID, threadID, cand) {
+		return nil
+	}
 	route, err := s.resolveAIRoute(ctx, userID, "compose")
 	if err != nil {
 		return err
@@ -1144,11 +1147,16 @@ func (s *Service) GenerateDigest(ctx context.Context, userID uuid.UUID, periodLa
 		if cat == "" {
 			cat = "primary"
 		}
-		fmt.Fprintf(&listBuf, "[index=%d] Category: %s | Unread: %t | Time: %s\nFrom: %s <%s>\nSubject: %s\nSnippet: %s\n\n",
+		jevHint := ""
+		if sig, ok := s.loadJevTriageSignal(ctx, c.ThreadID); ok {
+			jevHint = fmt.Sprintf(" | ReplyProb: %.2f", sig.NeedsReply)
+		}
+		fmt.Fprintf(&listBuf, "[index=%d] Category: %s | Unread: %t | Time: %s%s\nFrom: %s <%s>\nSubject: %s\nSnippet: %s\n\n",
 			i,
 			cat,
 			c.UnreadCount > 0,
 			c.LastMessageAt.In(userLoc).Format("2006-01-02 15:04 -07:00"),
+			jevHint,
 			maskedName,
 			maskedEmail,
 			maskedSubj,
