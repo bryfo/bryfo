@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.5] - 2026-12-07
+
+### Added
+- **Dedicated Two-Column Account Center (`/account/*`, `web/src/features/account/`)**:
+  - Added a responsive `236px` sticky-rail Personal Center working across both `self_hosted` and `cloud` modes, decoupling account security, active device sessions, MCP agent tokens, subscriptions, order receipts, and GDPR data sovereignty from the mail workspace settings modal.
+  - Added `/account` Overview with semantic `4px` quota meters (`QuotaMeter`), `/account/profile` with inline display-name editing (`PATCH /api/v1/auth/profile`) and sign-in method indicators (`has_password`, `has_oidc`, `totp_enabled`), `/account/devices`, `/account/subscription` (with transparent zero-data-loss, zero-fee BYOK, and MIT portability guarantees), `/account/orders`, and `/account/data`.
+  - Added two-column **"Erased from Bryfo vs Completely Unaffected on Provider Mail Servers"** (`DualImpactChecklist`) confirmations to both account erasure and external mailbox disconnection flows.
+
+### Changed
+- **Streamlined Mail Workspace `SettingsModal` & Seamless `/billing` Redirect**: Focused `SettingsModal` on the 7 high-frequency mail and AI workflow tabs while forwarding legacy `/billing*` URLs (including `?stripe=success&order=...` payment return parameters) directly to `/account/subscription`.
+
 ## [0.2.4] - 2026-12-07
 
 ### Fixed
