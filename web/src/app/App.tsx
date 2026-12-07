@@ -471,7 +471,7 @@ export function App() {
       if (targetThreadId) {
         setMcpModalOpen(false);
         setSelectedThreadId(targetThreadId);
-        void qc.invalidateQueries({ queryKey: ['threads'] });
+        void qc.invalidateQueries({ queryKey: ['threads'] }, { cancelRefetch: false });
         void qc.invalidateQueries({ queryKey: ['thread', targetThreadId] });
       }
     };
@@ -593,7 +593,7 @@ export function App() {
   const refreshAll = useCallback(() => {
     void qc.invalidateQueries({ queryKey: ['accounts'] });
     void qc.invalidateQueries({ queryKey: ['unread'] });
-    void qc.invalidateQueries({ queryKey: ['threads'] });
+    void qc.invalidateQueries({ queryKey: ['threads'] }, { cancelRefetch: false });
     void qc.invalidateQueries({ queryKey: ['ai', 'search'] });
     void qc.invalidateQueries({ queryKey: ['feed'] });
     void qc.invalidateQueries({ queryKey: ['labels'] });
@@ -773,7 +773,7 @@ export function App() {
         }
         if (type === 'ai.classify_progress' || type === 'ai.classified') {
           void qc.invalidateQueries({ queryKey: ['ai', 'status'] });
-          void qc.invalidateQueries({ queryKey: ['threads'] });
+          void qc.invalidateQueries({ queryKey: ['threads'] }, { cancelRefetch: false });
           return;
         }
         if (type === 'ai.digest_ready') {
@@ -802,7 +802,7 @@ export function App() {
           const key = `${user.id}:${threadId}:${code}`;
           if (recent.has(key)) return;
           recent.set(key, now);
-          void qc.invalidateQueries({ queryKey: ['threads'] });
+          void qc.invalidateQueries({ queryKey: ['threads'] }, { cancelRefetch: false });
           void qc.invalidateQueries({ queryKey: ['ai', 'search'] });
           const id = toast(t('mail:otp.arrived'), {
             description: code,

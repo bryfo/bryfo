@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -102,9 +102,9 @@ const FOLDER_BACKFILL_ROLE: Record<FolderKey, { role: string; labelKey: string }
 };
 
 const VIRTUAL_THRESHOLD = 60;
-const ESTIMATED_ROW_HEIGHT = 96;
+const ESTIMATED_ROW_HEIGHT = 108;
 const ROW_GAP = 4;
-const OVERSCAN_COUNT = 8;
+const OVERSCAN_COUNT = 14;
 const SWIPE_DEADZONE_PX = 14;
 const SWIPE_COMMIT_PX = 76;
 const SWIPE_MAX_OFFSET_PX = 108;
@@ -402,12 +402,43 @@ export function ThreadList({
   // Zero-dependency windowed scrolling state (> 60 threads)
   const scrollRef = useRef<HTMLDivElement>(null);
   const heightCacheRef = useRef<Map<string, number>>(new Map());
+  const itemResizeObserverRef = useRef<ResizeObserver | null>(null);
+  const mountedItemNodesRef = useRef<Map<string, HTMLLIElement>>(new Map());
+  const itemRefCallbacksRef = useRef<Map<string, (node: HTMLLIElement | null) => void>>(new Map());
   const rafScrollRef = useRef<number | null>(null);
+  const latestScrollTopRef = useRef(0);
+  const wasVirtualRef = useRef(false);
+  const useVirtualRef = useRef(false);
+  const fallbackHeightRef = useRef(ESTIMATED_ROW_HEIGHT);
+  const lastScrolledThreadIdRef = useRef<string | null>(selectedThreadId);
+  const pointerSelectedThreadIdRef = useRef<string | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(640);
   const [measureVersion, setMeasureVersion] = useState(0);
 
   const useVirtual = !semanticMode && activeThreads.length > VIRTUAL_THRESHOLD;
+  useVirtualRef.current = useVirtual;
+
+  const viewFilterKey = `${activeScope ?? 'all'}|${activeFolder}|${folderId ?? ''}|${activeCategory}|${semanticMode ? '1' : '0'}`;
+  const prevViewFilterKeyRef = useRef(viewFilterKey);
+  useLayoutEffect(() => {
+    if (prevViewFilterKeyRef.current === viewFilterKey) return;
+    prevViewFilterKeyRef.current = viewFilterKey;
+    latestScrollTopRef.current = 0;
+    setScrollTop(0);
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [viewFilterKey]);
+
+  useLayoutEffect(() => {
+    if (useVirtual && !wasVirtualRef.current) {
+      const current = scrollRef.current?.scrollTop ?? latestScrollTopRef.current;
+      latestScrollTopRef.current = current;
+      setScrollTop(current);
+    }
+    wasVirtualRef.current = useVirtual;
+  }, [useVirtual]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -425,6 +456,40 @@ export function ThreadList({
   }, []);
 
   useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      let shouldBump = false;
+      for (const entry of entries) {
+        const target = entry.target as HTMLElement;
+        const id = target.dataset.threadId;
+        if (!id) continue;
+        const rawH = entry.borderBoxSize?.[0]?.blockSize ?? target.getBoundingClientRect().height;
+        const h = Math.round(rawH);
+        if (h > 0) {
+          const prev = heightCacheRef.current.get(id);
+          if (prev === undefined || Math.abs(prev - h) > 2) {
+            heightCacheRef.current.set(id, h);
+            if (useVirtualRef.current && Math.abs((prev ?? fallbackHeightRef.current) - h) > 2) {
+              shouldBump = true;
+            }
+          }
+        }
+      }
+      if (shouldBump) {
+        setMeasureVersion((v) => v + 1);
+      }
+    });
+    itemResizeObserverRef.current = ro;
+    for (const node of mountedItemNodesRef.current.values()) {
+      ro.observe(node);
+    }
+    return () => {
+      ro.disconnect();
+      itemResizeObserverRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
     return () => {
       if (rafScrollRef.current !== null) {
         window.cancelAnimationFrame(rafScrollRef.current);
@@ -434,17 +499,35 @@ export function ThreadList({
 
   const layout = useMemo(() => {
     void measureVersion;
+    let measuredSum = 0;
+    let measuredCount = 0;
+    for (let i = 0; i < activeThreads.length; i += 1) {
+      const cached = heightCacheRef.current.get(activeThreads[i].id);
+      if (cached !== undefined) {
+        measuredSum += cached;
+        measuredCount += 1;
+      }
+    }
+    const adaptiveFallback =
+      measuredCount > 0 ? Math.round(measuredSum / measuredCount) : ESTIMATED_ROW_HEIGHT;
+    fallbackHeightRef.current = adaptiveFallback;
+
     const offsets = new Array<number>(activeThreads.length);
     const heights = new Array<number>(activeThreads.length);
     let y = 0;
     for (let i = 0; i < activeThreads.length; i += 1) {
       offsets[i] = y;
-      const h = heightCacheRef.current.get(activeThreads[i].id) ?? ESTIMATED_ROW_HEIGHT;
+      const h = heightCacheRef.current.get(activeThreads[i].id) ?? adaptiveFallback;
       heights[i] = h;
       y += h + ROW_GAP;
     }
     return { offsets, heights, totalHeight: y };
   }, [activeThreads, measureVersion]);
+
+  const effectiveScrollTop =
+    useVirtual && !wasVirtualRef.current
+      ? (scrollRef.current?.scrollTop ?? latestScrollTopRef.current)
+      : scrollTop;
 
   const virtualWindow = useMemo(() => {
     if (!useVirtual) {
@@ -459,7 +542,7 @@ export function ThreadList({
     let hi = count - 1;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (layout.offsets[mid] + layout.heights[mid] < scrollTop) {
+      if (layout.offsets[mid] + layout.heights[mid] < effectiveScrollTop) {
         lo = mid + 1;
       } else {
         hi = mid;
@@ -467,24 +550,48 @@ export function ThreadList({
     }
     const startIndex = Math.max(0, lo - OVERSCAN_COUNT);
 
-    const maxBottom = scrollTop + viewportHeight;
+    const maxBottom = effectiveScrollTop + viewportHeight;
     let endIndex = lo;
     while (endIndex < count && layout.offsets[endIndex] <= maxBottom) {
       endIndex += 1;
     }
     endIndex = Math.min(count, endIndex + OVERSCAN_COUNT);
 
-    const topSpacer = startIndex > 0 ? layout.offsets[startIndex] : 0;
+    const topSpacer = startIndex > 0 ? Math.max(0, layout.offsets[startIndex] - ROW_GAP) : 0;
     const lastRenderedBottom =
       endIndex > 0 ? layout.offsets[endIndex - 1] + layout.heights[endIndex - 1] + ROW_GAP : 0;
-    const bottomSpacer = Math.max(0, layout.totalHeight - lastRenderedBottom);
+    const bottomSpacer =
+      endIndex < count ? Math.max(0, layout.totalHeight - lastRenderedBottom - ROW_GAP) : 0;
 
     return { startIndex, endIndex, topSpacer, bottomSpacer };
-  }, [useVirtual, activeThreads.length, layout, scrollTop, viewportHeight]);
+  }, [useVirtual, activeThreads.length, layout, effectiveScrollTop, viewportHeight]);
 
-  // Keep keyboard-selected thread (J/K) scrolled into view in windowed mode
+  const handleRowPointerSelect = useCallback(
+    (item: ThreadSummary) => {
+      pointerSelectedThreadIdRef.current = item.id;
+      onSelectThread(item);
+    },
+    [onSelectThread],
+  );
+
+  // Keep keyboard/programmatic selected thread (J/K, Prev/Next) scrolled into view
+  // without ever pulling scroll back during user scrolling, pagination, or row measurement.
   useEffect(() => {
-    if (!useVirtual || !selectedThreadId || !scrollRef.current) return;
+    if (!selectedThreadId) {
+      lastScrolledThreadIdRef.current = null;
+      pointerSelectedThreadIdRef.current = null;
+      return;
+    }
+    if (lastScrolledThreadIdRef.current === selectedThreadId) {
+      return;
+    }
+    lastScrolledThreadIdRef.current = selectedThreadId;
+    if (pointerSelectedThreadIdRef.current === selectedThreadId) {
+      pointerSelectedThreadIdRef.current = null;
+      return;
+    }
+    pointerSelectedThreadIdRef.current = null;
+    if (!scrollRef.current) return;
     const idx = activeThreads.findIndex((th) => th.id === selectedThreadId);
     if (idx < 0) return;
     const top = layout.offsets[idx];
@@ -498,11 +605,12 @@ export function ThreadList({
         behavior: reduced ? 'auto' : 'smooth',
       });
     }
-  }, [selectedThreadId, useVirtual, activeThreads, layout, reduced]);
+  }, [selectedThreadId, activeThreads, layout, reduced]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+    latestScrollTopRef.current = el.scrollTop;
 
     if (
       !semanticMode &&
@@ -510,7 +618,7 @@ export function ThreadList({
       hasMore &&
       !loadingMore &&
       onLoadMore &&
-      el.scrollHeight - el.scrollTop - el.clientHeight < 220
+      el.scrollHeight - el.scrollTop - el.clientHeight < 480
     ) {
       onLoadMore();
     }
@@ -520,25 +628,42 @@ export function ThreadList({
     rafScrollRef.current = window.requestAnimationFrame(() => {
       rafScrollRef.current = null;
       if (scrollRef.current) {
+        latestScrollTopRef.current = scrollRef.current.scrollTop;
         setScrollTop(scrollRef.current.scrollTop);
       }
     });
   }, [semanticMode, folderId, threadsManagedByParent, hasMore, loadingMore, onLoadMore, useVirtual]);
 
-  const measureItemRef = useCallback(
-    (id: string) => (node: HTMLLIElement | null) => {
-      if (!node || !useVirtual) return;
-      const h = Math.round(node.getBoundingClientRect().height);
-      if (h > 0) {
-        const prev = heightCacheRef.current.get(id);
-        if (prev === undefined || Math.abs(prev - h) > 2) {
-          heightCacheRef.current.set(id, h);
-          setMeasureVersion((v) => v + 1);
+  const getMeasureRef = useCallback((id: string) => {
+    let cb = itemRefCallbacksRef.current.get(id);
+    if (!cb) {
+      cb = (node: HTMLLIElement | null) => {
+        const prevNode = mountedItemNodesRef.current.get(id);
+        if (prevNode && prevNode !== node) {
+          itemResizeObserverRef.current?.unobserve(prevNode);
+          mountedItemNodesRef.current.delete(id);
         }
-      }
-    },
-    [useVirtual],
-  );
+        if (!node) {
+          itemRefCallbacksRef.current.delete(id);
+          return;
+        }
+        mountedItemNodesRef.current.set(id, node);
+        const h = Math.round(node.getBoundingClientRect().height) || node.offsetHeight;
+        if (h > 0) {
+          const prev = heightCacheRef.current.get(id);
+          if (prev === undefined || Math.abs(prev - h) > 2) {
+            heightCacheRef.current.set(id, h);
+            if (useVirtualRef.current && Math.abs((prev ?? fallbackHeightRef.current) - h) > 2) {
+              setMeasureVersion((v) => v + 1);
+            }
+          }
+        }
+        itemResizeObserverRef.current?.observe(node);
+      };
+      itemRefCallbacksRef.current.set(id, cb);
+    }
+    return cb;
+  }, []);
 
   const visibleThreads = useVirtual
     ? activeThreads.slice(virtualWindow.startIndex, virtualWindow.endIndex)
@@ -806,7 +931,10 @@ export function ThreadList({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-0.5"
+        className={cn(
+          'min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-0.5',
+          useVirtual && '[overflow-anchor:none]',
+        )}
       >
         {semanticMode ? (
           debouncedQuery.length === 0 ? (
@@ -963,7 +1091,8 @@ export function ThreadList({
               return (
                 <li
                   key={item.id}
-                  ref={useVirtual ? measureItemRef(item.id) : undefined}
+                  data-thread-id={item.id}
+                  ref={getMeasureRef(item.id)}
                   className="relative overflow-hidden rounded-2xl"
                 >
                   {swipeOffset !== 0 && (
@@ -1005,7 +1134,7 @@ export function ThreadList({
                         e.preventDefault();
                         return;
                       }
-                      onSelectThread(item);
+                      handleRowPointerSelect(item);
                     }}
                     onTouchStart={(e) => {
                       if (e.touches.length !== 1 || checkedIds.size > 0) return;
@@ -1283,7 +1412,7 @@ export function ThreadList({
                             e.preventDefault();
                             return;
                           }
-                          onSelectThread(item);
+                          handleRowPointerSelect(item);
                         }}
                         className={cn(
                           'w-full cursor-pointer truncate pr-7 text-left text-xs leading-tight outline-none focus-visible:text-accent focus-visible:underline',

@@ -2,11 +2,14 @@ package mail
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/mail"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -243,7 +246,7 @@ func (s *Service) CompleteMailOAuth(ctx context.Context, provider, state, code s
 		return nil, fmt.Errorf("mail.CompleteMailOAuth: exchange code: %w", err)
 	}
 
-	email, displayName, err := fetchOAuthUserInfo(octx, oc.Client(octx, tok), provider)
+	email, displayName, err := resolveOAuthUserInfo(octx, oc, tok, provider)
 	if err != nil {
 		return nil, fmt.Errorf("mail.CompleteMailOAuth: fetch profile: %w", err)
 	}
@@ -521,6 +524,109 @@ func (s *Service) resolveValidSecret(ctx context.Context, acc *Account, sec *Acc
 		}
 	}
 	return newTok.AccessToken, nil
+}
+
+func extractIDTokenProfile(rawIDToken, expectedClientID, provider string, now time.Time) (string, string, error) {
+	parts := strings.Split(strings.TrimSpace(rawIDToken), ".")
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+		return "", "", fmt.Errorf("malformed id_token JWT")
+	}
+	hdrBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return "", "", fmt.Errorf("decode id_token header: %w", err)
+	}
+	var hdr struct {
+		Alg string `json:"alg"`
+	}
+	if err := json.Unmarshal(hdrBytes, &hdr); err != nil {
+		return "", "", fmt.Errorf("parse id_token header: %w", err)
+	}
+	if alg := strings.TrimSpace(hdr.Alg); alg == "" || strings.EqualFold(alg, "none") {
+		return "", "", fmt.Errorf("unsupported id_token alg %q", hdr.Alg)
+	}
+
+	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", "", fmt.Errorf("decode id_token payload: %w", err)
+	}
+	var claims struct {
+		Iss               string          `json:"iss"`
+		Aud               json.RawMessage `json:"aud"`
+		Exp               int64           `json:"exp"`
+		Email             string          `json:"email"`
+		PreferredUsername string          `json:"preferred_username"`
+		UPN               string          `json:"upn"`
+		Name              string          `json:"name"`
+	}
+	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
+		return "", "", fmt.Errorf("parse id_token claims: %w", err)
+	}
+
+	switch provider {
+	case "microsoft", "xoauth2_microsoft":
+		if !strings.HasPrefix(claims.Iss, "https://login.microsoftonline.com/") || !strings.HasSuffix(claims.Iss, "/v2.0") {
+			return "", "", fmt.Errorf("unexpected microsoft id_token issuer %q", claims.Iss)
+		}
+	case "google", "xoauth2_google":
+		if claims.Iss != "https://accounts.google.com" && claims.Iss != "accounts.google.com" {
+			return "", "", fmt.Errorf("unexpected google id_token issuer %q", claims.Iss)
+		}
+	}
+
+	if expectedClientID = strings.TrimSpace(expectedClientID); expectedClientID != "" {
+		var audSingle string
+		var audList []string
+		matchedAud := false
+		if json.Unmarshal(claims.Aud, &audSingle) == nil && audSingle != "" {
+			matchedAud = audSingle == expectedClientID
+		} else if json.Unmarshal(claims.Aud, &audList) == nil {
+			matchedAud = slices.Contains(audList, expectedClientID)
+		}
+		if !matchedAud {
+			return "", "", fmt.Errorf("id_token audience mismatch")
+		}
+	}
+
+	if claims.Exp <= 0 || now.Unix() > claims.Exp+60 {
+		return "", "", fmt.Errorf("id_token is expired")
+	}
+
+	for _, candidate := range []string{claims.Email, claims.PreferredUsername, claims.UPN} {
+		candidate = strings.ToLower(strings.TrimSpace(candidate))
+		if candidate == "" || !strings.Contains(candidate, "@") {
+			continue
+		}
+		if parsed, parseErr := mail.ParseAddress(candidate); parseErr == nil && strings.EqualFold(parsed.Address, candidate) {
+			return candidate, strings.TrimSpace(claims.Name), nil
+		}
+	}
+	return "", strings.TrimSpace(claims.Name), nil
+}
+
+// resolveOAuthUserInfo extracts verified identity claims from the back-channel OIDC id_token first
+// (essential for Microsoft XOAUTH2 where access_token is scoped to outlook.office.com rather than Microsoft Graph),
+// falling back to the provider userinfo endpoint only when id_token is absent or omits an email claim.
+func resolveOAuthUserInfo(ctx context.Context, oc *oauth2.Config, tok *oauth2.Token, provider string) (string, string, error) {
+	if tok != nil {
+		if rawIDToken, ok := tok.Extra("id_token").(string); ok && strings.TrimSpace(rawIDToken) != "" {
+			clientID := ""
+			if oc != nil {
+				clientID = oc.ClientID
+			}
+			email, name, err := extractIDTokenProfile(rawIDToken, clientID, provider, time.Now())
+			if err != nil {
+				return "", "", fmt.Errorf("validate id_token: %w", err)
+			}
+			if email != "" {
+				return email, name, nil
+			}
+		}
+	}
+	var client *http.Client
+	if oc != nil && tok != nil {
+		client = oc.Client(ctx, tok)
+	}
+	return fetchOAuthUserInfo(ctx, client, provider)
 }
 
 func fetchOAuthUserInfo(ctx context.Context, client *http.Client, provider string) (string, string, error) {

@@ -721,3 +721,109 @@ describe('OTPButton, copyText, and ThreadList outer OTP copy', () => {
     expect(onSelectThreadById).not.toHaveBeenCalled();
   });
 });
+
+describe('ThreadList fast downward scroll stability', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const makeThreads = (count: number): ThreadSummary[] =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `thread-${i}`,
+      account_id: 'acc-1',
+      account_email: 'user@example.com',
+      account_name: 'Work',
+      account_color: '#3b82f6',
+      subject: `Subject ${i}`,
+      snippet: `Preview snippet ${i}`,
+      participants: [{ name: `Sender ${i}`, email: `sender${i}@example.com` }],
+      primary_sender: `sender${i}@example.com`,
+      message_count: 1,
+      unread_count: i % 2,
+      is_starred: false,
+      has_attachments: false,
+      primary_role: 'inbox',
+      screener_status: 'approved',
+      last_message_at: '2026-12-06T12:00:00Z',
+    }));
+
+  it('never pulls scroll position back when crossing virtual threshold or appending pages while a top thread is selected', () => {
+    const page1 = makeThreads(50);
+    const page1And2 = makeThreads(100);
+    const onLoadMore = vi.fn();
+
+    const buildNode = (items: ThreadSummary[], selectedId: string | null) => (
+      <TestProviders>
+        <ThreadList
+          threads={items}
+          threadsManagedByParent
+          loading={false}
+          hasMore
+          loadingMore={false}
+          activeFolder="inbox"
+          customFolders={[]}
+          accounts={[]}
+          activeCategory="all"
+          activeScope="all"
+          selectedThreadId={selectedId}
+          checkedIds={new Set()}
+          searchQuery=""
+          showAccountBadge={false}
+          pendingApprovalCount={0}
+          aiSidebarOpen={false}
+          desktopSidebarOpen={true}
+          isAdmin={false}
+          onCategoryChange={() => {}}
+          onSearchChange={() => {}}
+          onSelectThread={() => {}}
+          onCopyOTP={async () => true}
+          onToggleCheck={() => {}}
+          onClearChecked={() => {}}
+          onBatchAction={() => {}}
+          onQuickSnooze={() => {}}
+          onLoadMore={onLoadMore}
+          onRefresh={() => {}}
+          onOpenCommand={() => {}}
+          onToggleSidebar={() => {}}
+          onToggleAI={() => {}}
+          onOpenMCPApprovals={() => {}}
+          onOpenAISettings={() => {}}
+          onTriggerClassify={() => {}}
+          onCompose={() => {}}
+        />
+      </TestProviders>
+    );
+
+    const { container, rerender } = render(buildNode(page1, 'thread-0'));
+    const scrollEl = container.querySelector('.overflow-y-auto') as HTMLDivElement;
+    expect(scrollEl).toBeTruthy();
+
+    const scrollToSpy = vi.fn();
+    scrollEl.scrollTo = scrollToSpy;
+    Object.defineProperty(scrollEl, 'clientHeight', { value: 640, configurable: true });
+    Object.defineProperty(scrollEl, 'scrollHeight', { value: 5600, configurable: true });
+    Object.defineProperty(scrollEl, 'scrollTop', { value: 4600, writable: true, configurable: true });
+
+    // Simulate rapid downward scroll near bottom of page 1 (while useVirtual is still false)
+    fireEvent.scroll(scrollEl);
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    expect(scrollToSpy).not.toHaveBeenCalled();
+
+    // Append page 2 (50 -> 100 threads, crossing VIRTUAL_THRESHOLD = 60) while selectedThreadId stays 'thread-0'
+    rerender(buildNode(page1And2, 'thread-0'));
+    expect(scrollToSpy).not.toHaveBeenCalled();
+    expect(scrollEl.className).toContain('[overflow-anchor:none]');
+    // Rows around scrollTop=4600 (~index 41) remain rendered immediately instead of resetting to index 0
+    expect(screen.getByText('Subject 41')).toBeTruthy();
+    expect(screen.queryByText('Subject 0')).toBeNull();
+
+    // Subsequent background SSE refetch (new array reference, same selectedThreadId) still must not pull scroll back
+    rerender(buildNode([...page1And2], 'thread-0'));
+    expect(scrollToSpy).not.toHaveBeenCalled();
+
+    // Explicit programmatic selection change (e.g. keyboard K to offscreen 'thread-2') scrolls into view once
+    rerender(buildNode(page1And2, 'thread-2'));
+    expect(scrollToSpy).toHaveBeenCalledTimes(1);
+  });
+});
