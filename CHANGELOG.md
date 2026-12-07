@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-12-07
+
+### Added
+- **Native TypeSafe Jev (`System One`) Decision Engine Integration (`internal/ai/jev.go`, `/admin/ai`)**:
+  - **Sub-100ms Parallel Inbox Triage & Calibrated OTP Slot Arbitration**: Evaluates inbox category (`primary | updates | newsletters | promotions | social`), zero-leak masked OTP candidate slots (`none | cand_1..cand_K` with calibrated probability gating), `needs_reply`, and `prompt_injection` in a single `/v1/systemone` forward pass, with automatic fallback to the configured generative model on upstream errors and strict BYOK isolation.
+  - **Proactive Auto Pre-Draft Gate, `AI Briefs` Actionability Signal & Injection Alerting**: Uses cached or fast-pass `needs_reply` probabilities to skip expensive generative `compose` pre-drafting on FYI/automated notifications, feeds reply-probability signals into `AI Briefs` highlight ranking, and elevates system guardrails when `prompt_injection` risk is flagged.
+  - **Envelope-Encrypted Admin Configuration & Live Probe**: Added `KeyRing`-encrypted `ai_jev_*` settings (`bryfo rotate-keys` compatible, `API_KEY_REQUIRED_ON_ORIGIN_CHANGE` protected, Valkey hot-reloaded), `POST /api/v1/admin/ai/jev/probe`, and the `JevDecisionPanel` card in `/admin/ai`.
+
 ## [0.2.2] - 2026-12-07
 
 ### Added
