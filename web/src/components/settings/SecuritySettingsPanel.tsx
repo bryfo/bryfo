@@ -52,6 +52,7 @@ import { ThemeSkinPicker, ThemeSwitcher } from '@/lib/theme';
 import { commercialApi } from '@/shared/api/commercial';
 import { formatLocaleDateTime, translateErrorCode } from '@/shared/i18n';
 import { LanguageSwitcher } from '@/shared/i18n/LanguageSwitcher';
+import { DualImpactChecklist } from '@/features/account/components/QuotaMeter';
 
 export function InlineStepUpModal({
   isOpen,
@@ -366,9 +367,12 @@ export function useInlineStepUp(
   return { runWithStepUp, stepUpElement };
 }
 
+export type SecurityPanelMode = 'full' | 'profile_security' | 'sessions_only' | 'data_danger';
+
 interface SecuritySettingsPanelProps {
   user: User;
   onError: (msg: string | null) => void;
+  mode?: SecurityPanelMode;
 }
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
@@ -506,7 +510,14 @@ function classifyPushError(err: unknown): {
   return raw ? { rawFallback: raw } : { key: 'pushFailed' };
 }
 
-export function SecuritySettingsPanel({ user, onError }: SecuritySettingsPanelProps) {
+export function SecuritySettingsPanel({
+  user,
+  onError,
+  mode = 'full',
+}: SecuritySettingsPanelProps) {
+  const showProfileSecurity = mode === 'full' || mode === 'profile_security';
+  const showSessions = mode === 'full' || mode === 'sessions_only';
+  const showDataDanger = mode === 'full' || mode === 'data_danger';
   const { t } = useTranslation(['settings', 'common']);
   const qc = useQueryClient();
   const { runWithStepUp, stepUpElement } = useInlineStepUp(undefined, user);
@@ -539,6 +550,7 @@ export function SecuritySettingsPanel({ user, onError }: SecuritySettingsPanelPr
   const sessionsQuery = useQuery({
     queryKey: ['security', 'sessions'],
     queryFn: () => apiRequest<{ sessions: UserSessionRecord[] }>('/security/sessions'),
+    enabled: showSessions,
   });
 
   // GDPR Account Deletion
@@ -904,6 +916,8 @@ export function SecuritySettingsPanel({ user, onError }: SecuritySettingsPanelPr
       {stepUpElement}
 
       {/* 1. Appearance & Skins */}
+      {showProfileSecurity && (
+        <>
       <Surface variant="secondary" className="space-y-4 rounded-2xl p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -1175,8 +1189,11 @@ export function SecuritySettingsPanel({ user, onError }: SecuritySettingsPanelPr
           </div>
         )}
       </Surface>
+        </>
+      )}
 
       {/* 4. Active Login Devices & Sessions */}
+      {showSessions && (
       <Surface variant="secondary" className="rounded-2xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -1279,8 +1296,10 @@ export function SecuritySettingsPanel({ user, onError }: SecuritySettingsPanelPr
           </div>
         )}
       </Surface>
+      )}
 
       {/* 5. Browser Web Push Subscription */}
+      {showProfileSecurity && (
       <Surface variant="secondary" className="flex items-center justify-between gap-3 rounded-2xl p-4">
         <div className="flex items-center gap-2.5">
           <Bell className="size-4 text-accent" />
@@ -1302,8 +1321,11 @@ export function SecuritySettingsPanel({ user, onError }: SecuritySettingsPanelPr
           </Switch.Content>
         </Switch>
       </Surface>
+      )}
 
       {/* 6. GDPR Export All Mail Data (Step-Up Protected) */}
+      {showDataDanger && (
+        <>
       <Surface variant="secondary" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
         <div className="flex items-center gap-2.5">
           <ArrowDownToLine className="size-4 text-accent" />
@@ -1373,6 +1395,20 @@ export function SecuritySettingsPanel({ user, onError }: SecuritySettingsPanelPr
                 </Alert.Description>
               </Alert.Content>
             </Alert>
+
+            <DualImpactChecklist
+              deletedTitle={t('settings:security.deleteImpact.deletedTitle')}
+              deletedItems={[
+                t('settings:security.deleteImpact.deletedAccount'),
+                t('settings:security.deleteImpact.deletedCache'),
+                t('settings:security.deleteImpact.deletedAiAndTokens'),
+              ]}
+              keptTitle={t('settings:security.deleteImpact.keptTitle')}
+              keptItems={[
+                t('settings:security.deleteImpact.keptRemoteMail'),
+                t('settings:security.deleteImpact.keptRemoteFolders'),
+              ]}
+            />
 
             {deleteErr && (
               <Alert status="warning">
@@ -1489,6 +1525,8 @@ export function SecuritySettingsPanel({ user, onError }: SecuritySettingsPanelPr
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
+        </>
+      )}
     </div>
   );
 }

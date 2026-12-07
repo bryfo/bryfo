@@ -1,0 +1,323 @@
+import { Navigate, NavLink, Route, Routes, useNavigate } from 'react-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import {
+  ArrowLeft,
+  ArrowRightFromSquare,
+  CreditCard,
+  Display,
+  LayoutHeaderCellsLarge,
+  Person,
+  Receipt,
+  ShieldCheck,
+  ShieldKeyhole,
+} from '@gravity-ui/icons';
+import { Alert, Spinner } from '@heroui/react';
+import { BillingModals } from '@/features/billing/BillingModals';
+import { OrdersLedgerSection } from '@/features/billing/OrdersLedgerSection';
+import { SubscriptionSection } from '@/features/billing/SubscriptionSection';
+import { useBillingController } from '@/features/billing/useBillingController';
+import { api, apiRequest, clearStepUpToken } from '@/lib/api/client';
+import type { APIToken, User, UserSession } from '@/lib/api/types';
+import { ThemeSwitcher } from '@/lib/theme';
+import { cn } from '@/lib/utils';
+import { LanguageSwitcher } from '@/shared/i18n/LanguageSwitcher';
+import { AccountSectionHeader } from './components/QuotaMeter';
+import { DataSovereigntySection } from './DataSovereigntySection';
+import { DevicesAndClientsSection } from './DevicesAndClientsSection';
+import { OverviewSection } from './OverviewSection';
+import { ProfileSecuritySection } from './ProfileSecuritySection';
+
+export function AccountRoutes() {
+  const { t } = useTranslation(['settings', 'billing', 'common']);
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+
+  const meQuery = useQuery({
+    queryKey: ['auth', 'me'],
+    queryFn: api.me,
+    staleTime: 30_000,
+  });
+
+  const accountsQuery = useQuery({
+    queryKey: ['accounts'],
+    queryFn: api.listAccounts,
+    staleTime: 30_000,
+  });
+
+  const sessionsQuery = useQuery({
+    queryKey: ['security', 'sessions'],
+    queryFn: () => apiRequest<{ sessions: UserSession[] }>('/security/sessions'),
+    staleTime: 30_000,
+  });
+
+  const mcpTokensQuery = useQuery({
+    queryKey: ['mcp', 'tokens'],
+    queryFn: () => apiRequest<{ tokens: APIToken[] }>('/mcp/tokens'),
+    staleTime: 30_000,
+  });
+
+  const ctrl = useBillingController({ loadCatalog: true, loadHistory: true });
+  const { summaryQuery, billingEnabled } = ctrl;
+
+  const user: User | null | undefined = meQuery.data?.user;
+
+  function handleLogout() {
+    void api
+      .logout()
+      .catch(() => {
+        // Clear local session state even if network request fails
+      })
+      .finally(() => {
+        clearStepUpToken();
+        qc.setQueryData(['auth', 'me'], null);
+        qc.removeQueries({
+          predicate: (query) => !(query.queryKey[0] === 'auth' && query.queryKey[1] === 'me'),
+        });
+        navigate('/auth/login', { replace: true });
+      });
+  }
+
+  if (meQuery.isLoading || summaryQuery.isLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <Navigate to="/auth/login" replace />;
+  }
+
+  const displayTitle = user.display_name?.trim() || user.email.split('@')[0] || user.email;
+  const avatarInitial = displayTitle.slice(0, 1).toUpperCase();
+  const activeSessionCount = sessionsQuery.data?.sessions?.length ?? 1;
+  const mcpTokenCount = mcpTokensQuery.data?.tokens?.length ?? 0;
+
+  const navItems = [
+    {
+      to: '/account',
+      end: true,
+      label: t('settings:accountCenter.nav.overview'),
+      icon: LayoutHeaderCellsLarge,
+    },
+    {
+      to: '/account/profile',
+      end: false,
+      label: t('settings:accountCenter.nav.profile'),
+      icon: Person,
+    },
+    {
+      to: '/account/devices',
+      end: false,
+      label: t('settings:accountCenter.nav.devices'),
+      icon: Display,
+      badge: activeSessionCount > 0 ? activeSessionCount : undefined,
+    },
+    ...(billingEnabled
+      ? [
+          {
+            to: '/account/subscription',
+            end: false,
+            label: t('settings:accountCenter.nav.subscription'),
+            icon: CreditCard,
+          },
+          {
+            to: '/account/orders',
+            end: false,
+            label: t('settings:accountCenter.nav.orders'),
+            icon: Receipt,
+          },
+        ]
+      : []),
+    {
+      to: '/account/data',
+      end: false,
+      label: t('settings:accountCenter.nav.data'),
+      icon: ShieldCheck,
+    },
+  ];
+
+  return (
+    <div className="min-h-screen bg-background text-foreground">
+      {/* Subtle top utility bar */}
+      <header className="sticky top-0 z-20 border-b border-border/60 bg-background/90 backdrop-blur-md">
+        <div className="mx-auto flex h-13 max-w-[1060px] items-center justify-between gap-3 px-4 sm:px-6">
+          <button
+            type="button"
+            onClick={() => navigate('/mail')}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-default/55 hover:text-foreground"
+          >
+            <ArrowLeft className="size-3.5" />
+            <span>{t('settings:accountCenter.nav.backToMail')}</span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher compact />
+            <ThemeSwitcher compact idPrefix="account-center-theme" />
+          </div>
+        </div>
+      </header>
+
+      {/* Kettu-inspired 236px Sticky Rail + Focused Single-Column Main Stage */}
+      <div className="mx-auto grid max-w-[1060px] grid-cols-1 gap-6 px-4 pt-6 pb-20 sm:px-6 lg:grid-cols-[236px_minmax(0,1fr)] lg:gap-10 lg:pt-8">
+        <aside className="space-y-3.5 lg:sticky lg:top-20 lg:self-start">
+          {/* Identity Card (.k-ub__me style) */}
+          <div className="flex items-center gap-3 rounded-2xl border border-border/70 bg-surface p-3 shadow-xs">
+            <div
+              aria-hidden
+              className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-semibold text-accent-foreground"
+            >
+              {avatarInitial}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold text-foreground">{displayTitle}</div>
+              <div className="truncate text-xs text-muted">{user.email}</div>
+            </div>
+          </div>
+
+          {/* Primary Navigation (vertical on desktop, horizontal pill bar on mobile) */}
+          <nav
+            aria-label={t('settings:accountCenter.nav.ariaLabel')}
+            className="bryfo-no-scrollbar flex gap-1 overflow-x-auto pb-0.5 lg:grid lg:gap-0.5 lg:overflow-visible"
+          >
+            {navItems.map(({ to, end, label, icon: Icon, badge }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={end}
+                className={({ isActive }) =>
+                  cn(
+                    'flex h-9 shrink-0 items-center gap-2.5 rounded-xl px-2.5 text-[13.5px] transition-colors',
+                    isActive
+                      ? 'border border-border/70 bg-surface font-medium text-foreground shadow-xs'
+                      : 'font-normal text-muted hover:bg-default/50 hover:text-foreground',
+                  )
+                }
+              >
+                <Icon className="size-4 shrink-0" />
+                <span className="truncate">{label}</span>
+                {typeof badge === 'number' && (
+                  <span className="ml-auto rounded-md bg-default/70 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted">
+                    {badge}
+                  </span>
+                )}
+              </NavLink>
+            ))}
+          </nav>
+
+          {/* Quiet Secondary Footer Links (.k-ub__nav--quiet style) */}
+          <nav className="hidden gap-0.5 border-t border-border/60 pt-3 lg:grid">
+            <button
+              type="button"
+              onClick={() => navigate('/privacy')}
+              className="flex h-8.5 w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 text-left text-xs text-muted transition-colors hover:bg-default/50 hover:text-foreground"
+            >
+              <ShieldCheck className="size-3.5 shrink-0 text-success" />
+              <span className="truncate">{t('common:nav.privacyGuide')}</span>
+            </button>
+
+            {user.role === 'admin' && (
+              <button
+                type="button"
+                onClick={() => navigate('/admin')}
+                className="flex h-8.5 w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 text-left text-xs font-medium text-accent transition-colors hover:bg-accent/10"
+              >
+                <ShieldKeyhole className="size-3.5 shrink-0" />
+                <span className="truncate">{t('common:nav.admin')}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="flex h-8.5 w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 text-left text-xs text-muted transition-colors hover:bg-danger/10 hover:text-danger"
+            >
+              <ArrowRightFromSquare className="size-3.5 shrink-0" />
+              <span className="truncate">{t('common:nav.logout')}</span>
+            </button>
+          </nav>
+        </aside>
+
+        {/* Focused Single-Column Main Area */}
+        <main id="main-content" className="min-w-0">
+          {summaryQuery.isError && (
+            <div className="mb-4">
+              <Alert status="danger">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Description>
+                    {(summaryQuery.error as Error)?.message || t('common:errors.INTERNAL_ERROR')}
+                  </Alert.Description>
+                </Alert.Content>
+              </Alert>
+            </div>
+          )}
+
+          <Routes>
+            <Route
+              index
+              element={
+                <OverviewSection
+                  user={user}
+                  ctrl={ctrl}
+                  activeSessionCount={activeSessionCount}
+                  mcpTokenCount={mcpTokenCount}
+                />
+              }
+            />
+            <Route path="profile" element={<ProfileSecuritySection user={user} />} />
+            <Route
+              path="devices"
+              element={
+                <DevicesAndClientsSection
+                  user={user}
+                  accounts={accountsQuery.data?.accounts ?? []}
+                />
+              }
+            />
+            <Route
+              path="subscription"
+              element={
+                billingEnabled ? (
+                  <div className="space-y-6">
+                    <AccountSectionHeader
+                      title={t('settings:accountCenter.subscription.title')}
+                      lede={t('settings:accountCenter.subscription.lede')}
+                    />
+                    <SubscriptionSection ctrl={ctrl} />
+                  </div>
+                ) : (
+                  <Navigate to="/account" replace />
+                )
+              }
+            />
+            <Route
+              path="orders"
+              element={
+                billingEnabled ? (
+                  <div className="space-y-6">
+                    <AccountSectionHeader
+                      title={t('settings:accountCenter.orders.title')}
+                      lede={t('settings:accountCenter.orders.lede')}
+                    />
+                    <OrdersLedgerSection ctrl={ctrl} />
+                  </div>
+                ) : (
+                  <Navigate to="/account" replace />
+                )
+              }
+            />
+            <Route path="data" element={<DataSovereigntySection user={user} />} />
+            <Route path="*" element={<Navigate to="/account" replace />} />
+          </Routes>
+        </main>
+      </div>
+
+      <BillingModals ctrl={ctrl} />
+    </div>
+  );
+}
+
+export default AccountRoutes;

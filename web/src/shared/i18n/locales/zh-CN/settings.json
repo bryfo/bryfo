@@ -38,7 +38,15 @@
     "deleteAccount": "断开并删除缓存",
     "deleteAria": "删除账号",
     "deleteConfirmTitle": "确认移除邮箱账号",
-    "deleteConfirmDesc": "确定要断开并移除 {{email}} 吗？本地缓存的邮件索引与同步配置将被清除。",
+    "deleteConfirmDesc": "确定要断开并移除 {{email}} 吗？",
+    "deleteImpact": {
+      "deletedTitle": "会从 Bryfo 移除",
+      "deletedLocalCache": "该邮箱在 Bryfo 内的邮件缓存、全文与向量索引",
+      "deletedSyncState": "加密保存的 IMAP/SMTP 或 OAuth 同步凭据",
+      "keptTitle": "完全不受影响",
+      "keptRemoteMail": "原邮箱服务器（Gmail / Outlook / 企业邮等）上的所有原始邮件与附件",
+      "keptRemoteFolders": "远端邮箱原有的文件夹、星标与归档结构"
+    },
     "updated": "邮箱配置已更新",
     "updateFailed": "更新邮箱失败",
     "empty": "尚未连接邮箱账号，点击右上角「添加新邮箱」开始同步。",
@@ -575,7 +583,16 @@
     "deleteConfirmPlaceholder": "DELETE",
     "deleteConfirmMismatch": "请输入 DELETE 或您的完整邮箱地址以确认",
     "deleteExecuteButton": "确认永久删除账号",
-    "deleteSuccess": "账号已永久删除"
+    "deleteSuccess": "账号已永久删除",
+    "deleteImpact": {
+      "deletedTitle": "会从 Bryfo 永久清除",
+      "deletedAccount": "你的 Bryfo 账号、登录方式与全部活跃会话",
+      "deletedCache": "已连接邮箱的本地同步缓存、搜索索引、标签与规则",
+      "deletedAiAndTokens": "AI 对话记录、个人脱敏词典、MCP 令牌与订阅权益",
+      "keptTitle": "完全不受影响",
+      "keptRemoteMail": "你连接的外部邮箱（Gmail / Outlook / IMAP）服务器上的全部原始邮件与附件",
+      "keptRemoteFolders": "外部邮箱服务商原有的账号密码、文件夹与历史收发记录"
+    }
   },
   "mcp": {
     "planLockedTitle": "当前套餐尚未解锁 MCP 接入权限",
@@ -1205,6 +1222,89 @@
       "security_account_locked": "登录失败过多锁定",
       "security_vcode_locked": "验证码失败过多锁定",
       "security_admin_new_ip_login": "管理员新 IP 登录告警"
+    }
+  },
+  "accountCenter": {
+    "nav": {
+      "ariaLabel": "个人中心导航",
+      "overview": "总览",
+      "profile": "个人资料与安全",
+      "devices": "设备与客户端",
+      "subscription": "订阅与充值",
+      "orders": "订单与流水",
+      "data": "隐私与数据",
+      "backToMail": "返回收件箱"
+    },
+    "overview": {
+      "welcomeDefault": "欢迎回来",
+      "welcomeNamed": "欢迎回来，{{name}}",
+      "lede": "你的 Bryfo 账号、安全状态与配额一览。",
+      "memberSince": "你的 Bryfo 账号一览 · {{date}} 注册",
+      "freePlanHint": "基础功能均可正常使用；自带 API Key（BYOK）调用 AI 不扣平台积分。",
+      "managePlanBtn": "管理套餐与积分"
+    },
+    "limits": {
+      "mailboxesLabel": "邮箱连接槽位",
+      "mailboxesHint": "当前账号接入的邮箱数量",
+      "mailboxesUsedCap": "已连接 {{used}} 个，上限 {{limit}} 个",
+      "mailboxesUsedUnlimited": "已连接 {{used}} 个 · 无上限",
+      "storageHint": "去重后的邮件正文与本地附件缓存",
+      "aiClassifyLabel": "本月免费 AI 分拣",
+      "aiClassifyHint": "收件箱自动分类与摘要免扣点额度",
+      "overLimitCalmNote": "已达到当前档位上限：已连接的邮箱和已同步的邮件照常保留，新写入需升级套餐或释放空间后恢复。"
+    },
+    "cards": {
+      "profileTitle": "个人资料与两步验证",
+      "profileDesc": "显示名称、登录方式、密码与 TOTP 动态口令",
+      "totpRecommend": "建议开启 2FA",
+      "devicesTitle": "设备与授权客户端",
+      "devicesBadge": "{{sessions}} 台设备 · {{tokens}} 个令牌",
+      "devicesDesc": "管理已登录浏览器会话与外部 MCP Agent 令牌",
+      "ordersTitle": "订单收据与积分流水",
+      "ordersDesc": "查看历史订单电子收据及双资金池扣点明细",
+      "mailWorkspaceTitle": "返回邮件工作台",
+      "mailWorkspaceDesc": "管理邮箱连接、分拣规则、模板与自带模型（BYOK）",
+      "dataTitle": "隐私词典与数据导出",
+      "dataDesc": "自定义 AI 脱敏规则、导出标准 MBOX 归档或注销账号"
+    },
+    "profile": {
+      "title": "个人资料与登录安全",
+      "lede": "管理你的显示名称、登录方式、两步验证以及界面外观偏好。",
+      "nameLabel": "显示名称",
+      "noNameHint": "未设置，各处默认显示你的邮箱前缀",
+      "namePlaceholder": "输入你的名字",
+      "nameSaved": "显示名称已更新",
+      "emailLabel": "账号主邮箱",
+      "emailHint": "{{email}} · 安全通知、验证码与账单收据均发送至此地址",
+      "roleAdmin": "站点管理员",
+      "roleMember": "正式成员"
+    },
+    "methods": {
+      "title": "登录与验证方式",
+      "keepOneHint": "账号至少保留一种可用登录方式",
+      "password": "密码登录",
+      "notSet": "未设置",
+      "oidc": "单点登录（SSO）",
+      "linked": "已绑定",
+      "notLinked": "未绑定",
+      "totp": "两步验证（2FA）"
+    },
+    "devices": {
+      "title": "设备与授权客户端",
+      "lede": "查看当前登录你账号的浏览器/PWA 设备，以及已签发给外部 AI 编程代理的 MCP 访问令牌。",
+      "signOutCalmNote": "远程退出某台设备只会结束它对当前账号的访问，已同步的邮件、规则与本地设置不受任何影响。"
+    },
+    "subscription": {
+      "title": "订阅方案与积分充值",
+      "lede": "查看当前档位权益、切换月付/年付套餐、购买永久有效积分加油包或兑换卡密。"
+    },
+    "orders": {
+      "title": "订单收据与积分流水",
+      "lede": "下载历史支付订单收据，或核对每一笔赠点与充值点数的消耗明细。"
+    },
+    "data": {
+      "title": "隐私与数据主权",
+      "lede": "配置发往外部 AI 前的个人专属脱敏规则，随时全量导出 MBOX 归档，或安全清除你在本站的数据。"
     }
   }
 }

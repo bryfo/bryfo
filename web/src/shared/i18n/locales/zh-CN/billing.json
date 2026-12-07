@@ -176,5 +176,19 @@
         "description": "大额补充额度 · 较基础单价优惠 40%"
       }
     }
+  },
+  "guarantees": {
+    "noDataLoss": {
+      "title": "到期或回退绝不删信",
+      "desc": "订阅到期或回退至 Free 后，已同步的邮件、附件与规则原封保留；超出新上限时仅暂停新增写入。"
+    },
+    "byokZeroFee": {
+      "title": "自带 API Key 零平台扣点",
+      "desc": "连接你自己的 OpenAI 兼容模型地址与密钥时，费用直接付给模型服务商，Bryfo 不扣任何平台积分。"
+    },
+    "openSource": {
+      "title": "MIT 开源可随时迁移",
+      "desc": "全量代码在 GitHub 以 MIT 协议开源，支持一键导出标准 MBOX / ZIP 邮件归档随时迁回自托管。"
+    }
   }
 }

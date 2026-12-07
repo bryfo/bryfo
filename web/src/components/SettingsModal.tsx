@@ -9,13 +9,12 @@ import {
   FileCode,
   FileText,
   Funnel,
+  Person,
   Persons,
-  Shield,
   ShieldCheck,
   ShieldKeyhole,
   Sparkles,
   Tag,
-  Terminal,
 } from '@gravity-ui/icons';
 import { Alert, CloseButton, Modal, ScrollShadow, Spinner } from '@heroui/react';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -51,19 +50,8 @@ const TemplatesSettingsPanel = lazy(() =>
 const MailRulesPanel = lazy(() =>
   import('./settings/MailRulesPanel').then((mod) => ({ default: mod.MailRulesPanel })),
 );
-const McpSettingsPanel = lazy(() =>
-  import('./settings/McpSettingsPanel').then((mod) => ({ default: mod.McpSettingsPanel })),
-);
 const MyAISettingsPanel = lazy(() =>
   import('./settings/MyAISettingsPanel').then((mod) => ({ default: mod.MyAISettingsPanel })),
-);
-const PersonalPrivacyPanel = lazy(() =>
-  import('./settings/PersonalPrivacyPanel').then((mod) => ({ default: mod.PersonalPrivacyPanel })),
-);
-const SecuritySettingsPanel = lazy(() =>
-  import('./settings/SecuritySettingsPanel').then((mod) => ({
-    default: mod.SecuritySettingsPanel,
-  })),
 );
 
 export type SettingsTab =
@@ -87,7 +75,7 @@ interface SettingsModalProps {
   onOpenChange: (open: boolean) => void;
   onAddAccount: () => void;
   onOpenDraft: (draft: Draft) => void;
-  onOpenMCPApprovals: () => void;
+  onOpenMCPApprovals?: () => void;
   onChanged: () => void;
 }
 
@@ -105,10 +93,13 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'templates', labelKey: 'settings:nav.templates', icon: FileCode },
   { key: 'drafts', labelKey: 'settings:nav.drafts', icon: FileText },
   { key: 'my_ai', labelKey: 'settings:nav.myAI', icon: Sparkles },
-  { key: 'personal_privacy', labelKey: 'settings:nav.personalPrivacy', icon: ShieldCheck },
-  { key: 'security', labelKey: 'settings:nav.security', icon: Shield },
-  { key: 'mcp', labelKey: 'settings:nav.mcp', icon: Terminal },
 ];
+
+const ACCOUNT_CENTER_REDIRECTS: Partial<Record<SettingsTab, string>> = {
+  security: '/account/profile',
+  personal_privacy: '/account/data',
+  mcp: '/account/devices',
+};
 
 export function SettingsModal({
   isOpen,
@@ -119,7 +110,7 @@ export function SettingsModal({
   onOpenChange,
   onAddAccount,
   onOpenDraft,
-  onOpenMCPApprovals,
+  onOpenMCPApprovals: _onOpenMCPApprovals,
   onChanged,
 }: SettingsModalProps) {
   const { t } = useTranslation(['settings', 'common']);
@@ -138,11 +129,17 @@ export function SettingsModal({
 
   useEffect(() => {
     if (isOpen) {
+      const redirectTo = ACCOUNT_CENTER_REDIRECTS[initialTab];
+      if (redirectTo) {
+        onOpenChange(false);
+        navigate(redirectTo);
+        return;
+      }
       const requested = NAV_ITEMS.find((n) => n.key === initialTab);
       setTab(requested ? initialTab : 'accounts');
       setErrMsg(null);
     }
-  }, [isOpen, initialTab]);
+  }, [isOpen, initialTab, navigate, onOpenChange]);
 
   const currentNav = NAV_ITEMS.find((n) => n.key === tab);
 
@@ -196,13 +193,13 @@ export function SettingsModal({
                 type="button"
                 onClick={() => {
                   onOpenChange(false);
-                  navigate('/privacy');
+                  navigate('/account');
                 }}
-                className="flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs text-muted transition-colors hover:bg-default/60 hover:text-foreground sm:w-full"
+                className="flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-default/60 sm:w-full"
               >
                 <span className="flex items-center gap-2 truncate">
-                  <ShieldCheck className="size-4 shrink-0 text-success" />
-                  <span className="truncate">{t('common:nav.privacyGuide')}</span>
+                  <Person className="size-4 shrink-0 text-accent" />
+                  <span className="truncate">{t('common:nav.accountCenter')}</span>
                 </span>
                 <ArrowUpRightFromSquare className="size-3.5 shrink-0 opacity-60" />
               </button>
@@ -212,7 +209,7 @@ export function SettingsModal({
                   type="button"
                   onClick={() => {
                     onOpenChange(false);
-                    navigate('/billing');
+                    navigate('/account/subscription');
                   }}
                   className="flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs text-muted transition-colors hover:bg-default/60 hover:text-foreground sm:w-full"
                 >
@@ -223,6 +220,21 @@ export function SettingsModal({
                   <ArrowUpRightFromSquare className="size-3.5 shrink-0 opacity-60" />
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenChange(false);
+                  navigate('/privacy');
+                }}
+                className="flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs text-muted transition-colors hover:bg-default/60 hover:text-foreground sm:w-full"
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <ShieldCheck className="size-4 shrink-0 text-success" />
+                  <span className="truncate">{t('common:nav.privacyGuide')}</span>
+                </span>
+                <ArrowUpRightFromSquare className="size-3.5 shrink-0 opacity-60" />
+              </button>
 
               {isAdmin && (
                 <button
@@ -308,23 +320,6 @@ export function SettingsModal({
 
                       {tab === 'my_ai' && (
                         <MyAISettingsPanel onCloseModal={() => onOpenChange(false)} />
-                      )}
-
-                      {tab === 'personal_privacy' && (
-                        <PersonalPrivacyPanel onCloseModal={() => onOpenChange(false)} />
-                      )}
-
-                      {tab === 'security' && (
-                        <SecuritySettingsPanel user={user} onError={setErrMsg} />
-                      )}
-
-                      {tab === 'mcp' && (
-                        <McpSettingsPanel
-                          accounts={accounts}
-                          onError={setErrMsg}
-                          onCloseModal={() => onOpenChange(false)}
-                          onOpenMCPApprovals={onOpenMCPApprovals}
-                        />
                       )}
                     </Suspense>
                   </ErrorBoundary>

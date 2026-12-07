@@ -12,6 +12,7 @@ import (
 )
 
 func (s *Server) registerSecurityRoutes(r chi.Router) {
+	r.Patch("/auth/profile", s.handleUpdateProfile)
 	r.Patch("/auth/password", s.handleChangePassword)
 	r.With(s.requireStepUp).Post("/auth/totp/recovery-codes", s.handleRegenerateRecoveryCodes)
 	r.Get("/security/sessions", s.handleListMySessions)
@@ -64,6 +65,38 @@ func (s *Server) recordAuditWithActor(r *http.Request, actorID *uuid.UUID, actor
 		Status:      status,
 		Metadata:    meta,
 	})
+}
+
+func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
+	if s.loadSitePolicy(r).EmergencyReadOnly {
+		writeAPIError(w, http.StatusServiceUnavailable, "EMERGENCY_READ_ONLY", "site is currently in emergency read-only mode", nil)
+		return
+	}
+	sess := auth.SessionFromContext(r.Context())
+	var body struct {
+		DisplayName string `json:"display_name"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeDecodeErr(w, err)
+		return
+	}
+	user, err := s.authSvc.UpdateDisplayName(r.Context(), sess.UserID, body.DisplayName)
+	if err != nil {
+		s.recordAudit(r, "auth.profile.update", "user", sess.UserID.String(), "failure", map[string]any{"reason": err.Error()})
+		switch {
+		case errors.Is(err, auth.ErrInvalidDisplayName):
+			writeAPIError(w, http.StatusBadRequest, "INVALID_DISPLAY_NAME", err.Error(), nil)
+		case errors.Is(err, auth.ErrUserNotFound):
+			writeAPIError(w, http.StatusNotFound, "NOT_FOUND", err.Error(), nil)
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to update profile")
+		}
+		return
+	}
+	s.recordAudit(r, "auth.profile.update", "user", sess.UserID.String(), "success", map[string]any{
+		"display_name": user.DisplayName,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"user": user})
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {

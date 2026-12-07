@@ -101,7 +101,8 @@ Errors return JSON using a uniform envelope:
 
 | Method | Path | Step-Up | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/auth/me` | No | Returns current user profile (`has_password`, `totp_enabled`, `role`, preferences). |
+| `GET` | `/auth/me` | No | Returns current user profile (`display_name`, `has_password`, `has_oidc`, `totp_enabled`, `role`, preferences). |
+| `PATCH` | `/auth/profile` | No | Updates user's `display_name` (`<= 64` runes, trimmed, control characters rejected via `INVALID_DISPLAY_NAME`), audits `auth.profile.update`, and invalidates cached session state. |
 | `PATCH` | `/auth/password` | No | Updates password after verifying current password (`5/10m` rate limit) and revokes other sessions & MCP tokens. |
 | `POST` | `/auth/totp/setup` | No | Stages pending TOTP secret in Valkey (`totp:pending:<uid>`, 10m TTL) and returns provisioning URI. |
 | `POST` | `/auth/totp/enable` | No | Verifies TOTP code (`totp:used` replay guard), enables 2FA, audits `auth.totp.enable`, and returns 10 recovery codes. |

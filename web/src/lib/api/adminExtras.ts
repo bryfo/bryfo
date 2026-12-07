@@ -1018,6 +1018,15 @@ export function getAdminSecurityPosture(): Promise<{ posture: SecurityPosture24h
   return apiRequest<{ posture: SecurityPosture24h }>('/admin/security/posture');
 }
 
+export function updateOwnProfile(payload: {
+  display_name: string;
+}): Promise<{ user: User }> {
+  return apiRequest<{ user: User }>('/auth/profile', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
 export function changeOwnPassword(payload: {
   current_password: string;
   new_password: string;

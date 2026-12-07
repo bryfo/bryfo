@@ -38,7 +38,15 @@
     "deleteAccount": "Disconnect & remove cache",
     "deleteAria": "Delete account",
     "deleteConfirmTitle": "Disconnect Mailbox",
-    "deleteConfirmDesc": "Remove {{email}}? Local cached message indexes and sync credentials for this mailbox will be deleted.",
+    "deleteConfirmDesc": "Disconnect and remove {{email}} from Bryfo?",
+    "deleteImpact": {
+      "deletedTitle": "Removed from Bryfo",
+      "deletedLocalCache": "Cached messages, full-text & vector indexes for this mailbox in Bryfo",
+      "deletedSyncState": "Encrypted IMAP/SMTP or OAuth sync credentials",
+      "keptTitle": "Completely unaffected",
+      "keptRemoteMail": "All original emails and attachments on your provider server (Gmail, Outlook, IMAP)",
+      "keptRemoteFolders": "Existing folders, stars, and archive structure on the mail server"
+    },
     "updated": "Account updated",
     "updateFailed": "Failed to update account",
     "empty": "No mail accounts connected yet. Click \"Add Mailbox\" above to start syncing.",
@@ -575,7 +583,16 @@
     "deleteConfirmPlaceholder": "DELETE",
     "deleteConfirmMismatch": "Please type DELETE or your exact email address to confirm",
     "deleteExecuteButton": "Confirm Permanent Deletion",
-    "deleteSuccess": "Account permanently deleted"
+    "deleteSuccess": "Account permanently deleted",
+    "deleteImpact": {
+      "deletedTitle": "Permanently erased from Bryfo",
+      "deletedAccount": "Your Bryfo login account, sign-in methods, and all active sessions",
+      "deletedCache": "Cached mailbox indexes, local blobs, labels, and triage rules",
+      "deletedAiAndTokens": "AI conversations, personal redaction rules, MCP tokens, and subscriptions",
+      "keptTitle": "Completely unaffected",
+      "keptRemoteMail": "Every original email and attachment on your external mail servers (Gmail, Outlook, IMAP)",
+      "keptRemoteFolders": "Your upstream mailbox credentials, folders, and message history"
+    }
   },
   "mcp": {
     "planLockedTitle": "MCP Access Requires Plan Upgrade",
@@ -1205,6 +1222,89 @@
       "security_account_locked": "Account locked after failed logins",
       "security_vcode_locked": "Verification code locked",
       "security_admin_new_ip_login": "Admin sign-in from new IP"
+    }
+  },
+  "accountCenter": {
+    "nav": {
+      "ariaLabel": "Account center navigation",
+      "overview": "Overview",
+      "profile": "Profile & Security",
+      "devices": "Devices & Clients",
+      "subscription": "Plans & Credits",
+      "orders": "Orders & Ledger",
+      "data": "Privacy & Data",
+      "backToMail": "Back to Mail"
+    },
+    "overview": {
+      "welcomeDefault": "Welcome back",
+      "welcomeNamed": "Welcome back, {{name}}",
+      "lede": "Your Bryfo account, security status, and usage at a glance.",
+      "memberSince": "Your Bryfo account at a glance · Joined {{date}}",
+      "freePlanHint": "Core mail and privacy features are ready to use; BYOK AI calls consume zero platform credits.",
+      "managePlanBtn": "Manage plan & credits"
+    },
+    "limits": {
+      "mailboxesLabel": "Connected Mailboxes",
+      "mailboxesHint": "Mail accounts synced with this workspace",
+      "mailboxesUsedCap": "{{used}} connected, limit {{limit}}",
+      "mailboxesUsedUnlimited": "{{used}} connected · Unlimited",
+      "storageHint": "Deduplicated message bodies and cached attachments",
+      "aiClassifyLabel": "Monthly Free AI Triage",
+      "aiClassifyHint": "Included inbox classification & summary allowance",
+      "overLimitCalmNote": "Plan limit reached: existing mailboxes and synced messages stay intact; new writes resume once below the limit or upgraded."
+    },
+    "cards": {
+      "profileTitle": "Profile & Two-Factor Auth",
+      "profileDesc": "Display name, sign-in methods, password, and TOTP authenticator",
+      "totpRecommend": "2FA recommended",
+      "devicesTitle": "Devices & MCP Clients",
+      "devicesBadge": "{{sessions}} device(s) · {{tokens}} token(s)",
+      "devicesDesc": "Manage active browser sessions and authorized MCP agent tokens",
+      "ordersTitle": "Receipts & Credit Ledger",
+      "ordersDesc": "Download order receipts and inspect dual-pool credit entries",
+      "mailWorkspaceTitle": "Return to Mail Workspace",
+      "mailWorkspaceDesc": "Manage mail accounts, triage rules, templates, and BYOK models",
+      "dataTitle": "Privacy Rules & Data Export",
+      "dataDesc": "Customize PII redaction, export MBOX archives, or erase your account"
+    },
+    "profile": {
+      "title": "Profile & Sign-In Security",
+      "lede": "Manage your display name, sign-in methods, two-factor authentication, and appearance preferences.",
+      "nameLabel": "Display name",
+      "noNameHint": "Not set — your email prefix is shown instead",
+      "namePlaceholder": "Your name",
+      "nameSaved": "Display name updated",
+      "emailLabel": "Account email",
+      "emailHint": "{{email}} · Verification codes, security alerts, and receipts are sent here",
+      "roleAdmin": "Administrator",
+      "roleMember": "Member"
+    },
+    "methods": {
+      "title": "Sign-in & Verification Methods",
+      "keepOneHint": "Keep at least one active sign-in method",
+      "password": "Password",
+      "notSet": "Not set",
+      "oidc": "Single Sign-On (SSO)",
+      "linked": "Linked",
+      "notLinked": "Not linked",
+      "totp": "Two-Factor Auth (2FA)"
+    },
+    "devices": {
+      "title": "Devices & Authorized Clients",
+      "lede": "Review browsers and PWA devices signed in to your account, plus MCP tokens issued to coding agents.",
+      "signOutCalmNote": "Signing out a device only ends its session—your synced mail, rules, and local preferences remain untouched."
+    },
+    "subscription": {
+      "title": "Subscription & Credits",
+      "lede": "Review your current tier, switch monthly or annual plans, top up non-expiring credits, or redeem a code."
+    },
+    "orders": {
+      "title": "Orders & Credit Ledger",
+      "lede": "Download HTML receipts for past payments and audit every bonus or paid credit transaction."
+    },
+    "data": {
+      "title": "Privacy & Data Sovereignty",
+      "lede": "Configure personal AI redaction rules, export your full MBOX archive, or permanently erase your Bryfo account."
     }
   }
 }

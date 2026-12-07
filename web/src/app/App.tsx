@@ -1351,7 +1351,8 @@ export function App() {
   const handleToggleAINoArg = useCallback(() => toggleAISidebar(), [toggleAISidebar]);
   const handleOpenMCPApprovals = openMcpModal;
   const handleOpenSettingsAccounts = useCallback(() => openSettings('accounts'), [openSettings]);
-  const handleOpenBilling = useCallback(() => navigate('/billing'), [navigate]);
+  const handleOpenAccount = useCallback(() => navigate('/account'), [navigate]);
+  const handleOpenBilling = useCallback(() => navigate('/account/subscription'), [navigate]);
   const handleOpenAdmin = useCallback(() => navigate('/admin'), [navigate]);
   const handleLogout = useCallback(() => {
     void api
@@ -1697,6 +1698,7 @@ export function App() {
           onOpenMCPApprovals={handleOpenMCPApprovals}
           onOpenSubscriptions={openSubscriptions}
           onOpenSettings={handleOpenSettingsAccounts}
+          onOpenAccount={handleOpenAccount}
           onOpenBilling={billingEnabled ? handleOpenBilling : undefined}
           onOpenAdmin={user.role === 'admin' ? handleOpenAdmin : undefined}
           onLogout={handleLogout}

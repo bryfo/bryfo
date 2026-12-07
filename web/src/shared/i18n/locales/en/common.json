@@ -121,10 +121,11 @@
   },
   "nav": {
     "mail": "Mail",
+    "accountCenter": "Account Center",
     "billing": "Credits & Plans",
     "admin": "Admin Console",
     "privacyGuide": "Privacy & Data Handling",
-    "settings": "Settings",
+    "settings": "Mail Settings",
     "logout": "Sign out"
   },
   "stepUp": {
@@ -203,6 +204,7 @@
     "SMTP_REQUIRED": "Please configure and enable system outbound SMTP before requiring email verification.",
     "SMTP_NOT_CONFIGURED": "System outbound SMTP is not configured yet. Please contact the administrator.",
     "VALIDATION_ERROR": "Invalid request parameters. Please check your input.",
+    "INVALID_DISPLAY_NAME": "Display name must not exceed 64 characters or contain control characters.",
     "INVALID_LOCALPART": "Localpart must be 1–64 lowercase ASCII letters, digits, or inner . _ - without consecutive dots.",
     "MANAGED_MAILBOX_RESERVED": "This mailbox prefix is reserved and cannot be self-claimed.",
     "MAILSERVER_CREDENTIAL_REQUIRED": "Admin credentials are required on initial setup or when changing JMAP origin/auth settings.",

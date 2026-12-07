@@ -9,6 +9,7 @@ export interface User {
   totp_enabled: boolean;
   screener_enabled?: boolean;
   has_password?: boolean;
+  has_oidc?: boolean;
   email_verified_at?: string | null;
   created_at: string;
 }

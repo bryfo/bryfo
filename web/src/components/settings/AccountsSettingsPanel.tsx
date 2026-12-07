@@ -65,6 +65,7 @@ import {
 import { formatLocaleBytes, formatLocaleDateTime, getActiveLocale } from '@/shared/i18n';
 import { ManagedClientPasswordModal } from './ManagedMailboxModals';
 import { InlineStepUpModal } from './SecuritySettingsPanel';
+import { DualImpactChecklist } from '@/features/account/components/QuotaMeter';
 
 type PushPreferencesWithTimezone = PushPreferences & { timezone?: string; locale?: string };
 
@@ -1458,11 +1459,30 @@ export function AccountsSettingsPanel({
                   : t('settings:accounts.deleteConfirmTitle')}
               </AlertDialog.Heading>
             </AlertDialog.Header>
-            <AlertDialog.Body className="text-xs text-muted">
-              {confirmDeleteAcc &&
-                (confirmDeleteAcc.is_managed
-                  ? t('settings:accounts.managed.deleteConfirmDesc', { email: confirmDeleteAcc.email })
-                  : t('settings:accounts.deleteConfirmDesc', { email: confirmDeleteAcc.email }))}
+            <AlertDialog.Body className="space-y-3 text-xs text-muted">
+              <p>
+                {confirmDeleteAcc &&
+                  (confirmDeleteAcc.is_managed
+                    ? t('settings:accounts.managed.deleteConfirmDesc', {
+                        email: confirmDeleteAcc.email,
+                      })
+                    : t('settings:accounts.deleteConfirmDesc', { email: confirmDeleteAcc.email }))}
+              </p>
+
+              {confirmDeleteAcc && !confirmDeleteAcc.is_managed && (
+                <DualImpactChecklist
+                  deletedTitle={t('settings:accounts.deleteImpact.deletedTitle')}
+                  deletedItems={[
+                    t('settings:accounts.deleteImpact.deletedLocalCache'),
+                    t('settings:accounts.deleteImpact.deletedSyncState'),
+                  ]}
+                  keptTitle={t('settings:accounts.deleteImpact.keptTitle')}
+                  keptItems={[
+                    t('settings:accounts.deleteImpact.keptRemoteMail'),
+                    t('settings:accounts.deleteImpact.keptRemoteFolders'),
+                  ]}
+                />
+              )}
             </AlertDialog.Body>
             <AlertDialog.Footer>
               <Button slot="close" variant="secondary">

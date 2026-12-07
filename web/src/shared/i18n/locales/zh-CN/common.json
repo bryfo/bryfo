@@ -121,10 +121,11 @@
   },
   "nav": {
     "mail": "收件箱",
+    "accountCenter": "个人中心",
     "billing": "点数与套餐",
     "admin": "管理后台",
     "privacyGuide": "隐私与数据处理",
-    "settings": "设置",
+    "settings": "邮件设置",
     "logout": "退出登录"
   },
   "stepUp": {
@@ -203,6 +204,7 @@
     "SMTP_REQUIRED": "开启邮箱验证码校验前，请先配置并启用系统发信 SMTP 服务",
     "SMTP_NOT_CONFIGURED": "系统发信 SMTP 服务尚未配置，请联系管理员完成配置后再试",
     "VALIDATION_ERROR": "参数格式不合法，请检查输入项",
+    "INVALID_DISPLAY_NAME": "显示名称不能超过 64 个字符，且不能包含控制字符",
     "INVALID_LOCALPART": "邮箱前缀仅支持 1–64 位小写字母、数字及非首尾的 . _ -，且不能包含连续点号",
     "MANAGED_MAILBOX_RESERVED": "该邮箱前缀属于保留名称，无法自助申领",
     "MAILSERVER_CREDENTIAL_REQUIRED": "首次配置或更换邮局地址/认证方式时，必须重新输入管理凭据",

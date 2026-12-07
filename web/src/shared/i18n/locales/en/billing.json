@@ -176,5 +176,19 @@
         "description": "Large top-up · 40% lower per-credit rate"
       }
     }
+  },
+  "guarantees": {
+    "noDataLoss": {
+      "title": "Zero data loss on downgrade",
+      "desc": "If a subscription expires or returns to Free, nothing is deleted—existing mail and rules stay intact until usage drops below Free limits."
+    },
+    "byokZeroFee": {
+      "title": "Zero platform markup on BYOK",
+      "desc": "Bring your own OpenAI-compatible API key and pay your provider directly—Bryfo charges zero platform credits."
+    },
+    "openSource": {
+      "title": "100% MIT open source & portable",
+      "desc": "Export your complete MBOX / ZIP archive anytime and move freely between Bryfo Cloud and your own server."
+    }
   }
 }

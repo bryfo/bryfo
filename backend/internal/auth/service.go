@@ -79,6 +79,7 @@ var (
 	ErrStepUpReauthRequired     = errors.New("recent oidc sign-in within 5 minutes or enabled totp is required for step-up")
 	ErrSoleAdmin                = errors.New("cannot delete or disable the last active administrator")
 	ErrOIDCStateMismatch        = errors.New("oidc state browser binding mismatch")
+	ErrInvalidDisplayName       = errors.New("display name must not exceed 64 characters or contain control characters")
 )
 
 const OIDCStateCookieName = "bryfo_oidc_state"
@@ -90,6 +91,7 @@ type User struct {
 	Role            string          `json:"role"`
 	TOTPEnabled     bool            `json:"totp_enabled"`
 	HasPassword     bool            `json:"has_password"`
+	HasOIDC         bool            `json:"has_oidc"`
 	IsActive        bool            `json:"is_active"`
 	ScreenerEnabled bool            `json:"screener_enabled"`
 	Settings        json.RawMessage `json:"settings"`
@@ -600,15 +602,66 @@ func (s *Service) RegisterWithInvite(ctx context.Context, email, displayName, pa
 func (s *Service) GetUserByID(ctx context.Context, userID uuid.UUID) (*User, error) {
 	var u User
 	err := s.db.QueryRow(ctx, `
-		SELECT id, email, display_name, role, totp_enabled, (COALESCE(password_hash, '') <> ''), is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
+		SELECT id, email, display_name, role, totp_enabled,
+		       (COALESCE(password_hash, '') <> ''),
+		       EXISTS(SELECT 1 FROM user_identities WHERE user_id = users.id),
+		       is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
 		FROM users
 		WHERE id = $1
-	`, userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt)
+	`, userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.HasOIDC, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("auth.GetUserByID(%s): %w", userID, err)
+	}
+	return &u, nil
+}
+
+// NormalizeDisplayName trims surrounding whitespace and rejects control characters or names over 64 runes.
+func NormalizeDisplayName(raw string) (string, error) {
+	cleaned := strings.TrimSpace(raw)
+	if utf8.RuneCountInString(cleaned) > 64 {
+		return "", ErrInvalidDisplayName
+	}
+	for _, r := range cleaned {
+		if r < 0x20 || r == 0x7f {
+			return "", ErrInvalidDisplayName
+		}
+	}
+	return cleaned, nil
+}
+
+// UpdateDisplayName updates a user's self-service display name and invalidates cached session state.
+func (s *Service) UpdateDisplayName(ctx context.Context, userID uuid.UUID, rawDisplayName string) (*User, error) {
+	if s.db == nil {
+		return nil, fmt.Errorf("auth.UpdateDisplayName: database unavailable")
+	}
+	if userID == uuid.Nil {
+		return nil, ErrUserNotFound
+	}
+	cleaned, err := NormalizeDisplayName(rawDisplayName)
+	if err != nil {
+		return nil, err
+	}
+	var u User
+	qerr := s.db.QueryRow(ctx, `
+		UPDATE users
+		SET display_name = $1, updated_at = now()
+		WHERE id = $2
+		RETURNING id, email, display_name, role, totp_enabled,
+		          (COALESCE(password_hash, '') <> ''),
+		          EXISTS(SELECT 1 FROM user_identities WHERE user_id = users.id),
+		          is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
+	`, cleaned, userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.HasOIDC, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt)
+	if errors.Is(qerr, pgx.ErrNoRows) {
+		return nil, ErrUserNotFound
+	}
+	if qerr != nil {
+		return nil, fmt.Errorf("auth.UpdateDisplayName(%s): %w", userID, qerr)
+	}
+	if s.rdb != nil {
+		_ = s.rdb.Del(ctx, userStateKey(userID)).Err()
 	}
 	return &u, nil
 }

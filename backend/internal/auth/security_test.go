@@ -905,3 +905,21 @@ func TestOIDCAccountResolutionHardeningAndCompleteOIDCTOTP(t *testing.T) {
 		t.Fatalf("expected ErrOIDCStateMismatch on mismatched OIDC state cookie, got %v", err)
 	}
 }
+
+func TestNormalizeDisplayName(t *testing.T) {
+	got, err := NormalizeDisplayName("  Alex Chen  ")
+	if err != nil || got != "Alex Chen" {
+		t.Fatalf("expected trimmed display name, got %q err=%v", got, err)
+	}
+	empty, err := NormalizeDisplayName("   ")
+	if err != nil || empty != "" {
+		t.Fatalf("expected empty display name allowed, got %q err=%v", empty, err)
+	}
+	if _, err := NormalizeDisplayName("bad\nname"); !errors.Is(err, ErrInvalidDisplayName) {
+		t.Fatalf("expected ErrInvalidDisplayName for control chars, got %v", err)
+	}
+	longName := strings.Repeat("明", 65)
+	if _, err := NormalizeDisplayName(longName); !errors.Is(err, ErrInvalidDisplayName) {
+		t.Fatalf("expected ErrInvalidDisplayName for >64 runes, got %v", err)
+	}
+}

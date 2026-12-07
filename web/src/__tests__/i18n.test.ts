@@ -34,6 +34,7 @@ function collectLeafKeys(obj: Record<string, unknown>, prefix = ''): string[] {
 
 const restrictedSources = import.meta.glob<string>(
   [
+    '../features/account/**/*.{ts,tsx}',
     '../features/auth/**/*.{ts,tsx}',
     '../features/mail/**/*.{ts,tsx}',
     '../features/billing/**/*.{ts,tsx}',

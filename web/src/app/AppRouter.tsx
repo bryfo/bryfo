@@ -13,7 +13,7 @@ import { App } from './App';
 const AuthRoutes = lazy(() => import('@/features/auth/AuthRoutes'));
 const PrivacyPage = lazy(() => import('@/features/legal/PrivacyPage'));
 const TermsPage = lazy(() => import('@/features/legal/TermsPage'));
-const BillingPage = lazy(() => import('@/features/billing/BillingPage'));
+const AccountRoutes = lazy(() => import('@/features/account/AccountRoutes'));
 const AdminRoutes = lazy(() => import('@/features/admin/AdminRoutes'));
 
 function RouteLoadingFallback() {
@@ -51,7 +51,8 @@ function RequireAuthenticated({
   return <>{children}</>;
 }
 
-function RequireBillingEnabled({ children }: { children: React.ReactNode }) {
+function LegacyBillingRedirect() {
+  const location = useLocation();
   const providersQuery = useQuery({
     queryKey: ['auth', 'providers'],
     queryFn: api.authProviders,
@@ -63,9 +64,9 @@ function RequireBillingEnabled({ children }: { children: React.ReactNode }) {
     return <RouteLoadingFallback />;
   }
   if (providersQuery.data?.billing_enabled === false) {
-    return <Navigate to="/mail" replace />;
+    return <Navigate to="/account" replace />;
   }
-  return <>{children}</>;
+  return <Navigate to={`/account/subscription${location.search}`} replace />;
 }
 
 export function AppRouter() {
@@ -141,12 +142,18 @@ export function AppRouter() {
             <Route path="/terms" element={<TermsPage />} />
             <Route path="/terms/*" element={<Navigate to="/terms" replace />} />
             <Route
+              path="/account/*"
+              element={
+                <RequireAuthenticated>
+                  <AccountRoutes />
+                </RequireAuthenticated>
+              }
+            />
+            <Route
               path="/billing/*"
               element={
                 <RequireAuthenticated>
-                  <RequireBillingEnabled>
-                    <BillingPage />
-                  </RequireBillingEnabled>
+                  <LegacyBillingRedirect />
                 </RequireAuthenticated>
               }
             />

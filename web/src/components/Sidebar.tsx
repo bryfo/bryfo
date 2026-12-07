@@ -20,6 +20,7 @@ import {
   PaperPlane,
   Pencil,
   PencilToLine,
+  Person,
   Plus,
   ShieldCheck,
   ShieldExclamation,
@@ -82,6 +83,7 @@ interface SidebarProps {
   onOpenMCPApprovals: () => void;
   onOpenSubscriptions?: () => void;
   onOpenSettings: () => void;
+  onOpenAccount?: () => void;
   onOpenBilling?: () => void;
   onOpenAdmin?: () => void;
   onLogout: () => void;
@@ -118,6 +120,7 @@ function SidebarInner({
   onOpenMCPApprovals,
   onOpenSubscriptions,
   onOpenSettings,
+  onOpenAccount,
   onOpenBilling,
   onOpenAdmin,
   onLogout,
@@ -545,7 +548,27 @@ function SidebarInner({
             </Tooltip>
           )}
 
-          {onOpenBilling && (
+          {onOpenAccount && (
+            <Tooltip delay={250}>
+              <Tooltip.Trigger>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t('common:nav.accountCenter')}
+                  className="text-muted hover:text-foreground"
+                  onPress={onOpenAccount}
+                >
+                  <Person className="size-4" />
+                </Button>
+              </Tooltip.Trigger>
+              <Tooltip.Content placement="right">
+                <p className="text-xs">{t('common:nav.accountCenter')}</p>
+              </Tooltip.Content>
+            </Tooltip>
+          )}
+
+          {onOpenBilling && !onOpenAccount && (
             <Tooltip delay={250}>
               <Tooltip.Trigger>
                 <Button
@@ -1140,9 +1163,23 @@ function SidebarInner({
             <span className="truncate">{t('mail:sidebar.subscriptions')}</span>
           </Button>
         )}
-        {(onOpenBilling || (onOpenAdmin && user.role === 'admin')) && (
-          <div className="flex items-center gap-1">
-            {onOpenBilling && (
+        {(onOpenAccount || onOpenBilling || (onOpenAdmin && user.role === 'admin')) && (
+          <div className="flex flex-wrap items-center gap-1">
+            {onOpenAccount && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 flex-1 justify-start gap-1.5 px-2 text-xs text-muted hover:text-foreground"
+                onPress={() => {
+                  onCloseMobile?.();
+                  onOpenAccount();
+                }}
+              >
+                <Person className="size-3.5 text-accent" />
+                <span className="truncate">{t('common:nav.accountCenter')}</span>
+              </Button>
+            )}
+            {onOpenBilling && !onOpenAccount && (
               <Button
                 size="sm"
                 variant="ghost"
