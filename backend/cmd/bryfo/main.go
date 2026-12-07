@@ -509,7 +509,7 @@ func main() {
 					FromEmail: evt.FromEmail,
 					Snippet:   evt.Snippet,
 				}
-				if evt.OTPCode != "" {
+				if !evt.IsRead {
 					classification.OTPMessageID = evt.MessageID.String()
 				}
 				if err := queueCli.EnqueueClassify(hctx, classification); err != nil {

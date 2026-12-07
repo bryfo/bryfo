@@ -53,7 +53,7 @@ Bryfo separates high-signal conversations from newsletters, strangers, and low-p
   - Build deterministic server-side **Mail Rules** (or compile them from plain English — see Section 4).
   - Respond to `.ics` calendar invitations inline (`Accept`, `Tentative`, `Decline`) via standard `METHOD:REPLY`.
 - **Outer One-Click Verification Code (OTP) Copy**:
-  - Thread list rows and `AI Search` hits render a one-click copy pill when the latest inbound message contains a verification code (`4–8` chars, `G-482910`, `482-910`, `4829-1038`). Copying marks unread threads as read without opening detail or clearing batch selections; live unread arrivals (`<= 15m`) surface a non-replayable `mail.otp` toast, and Web Push prepends the code unless `hide_preview` is active. Suppressed automatically in `Spam`, `Trash`, and on `DMARC`/`SPF` failures lacking `DKIM=pass`.
+  - Thread list rows and `AI Search` hits render a one-click copy pill when the latest inbound message contains a verification code (`4–8` chars, `G-482910`, `482-910`, `4829-1038`). Copying marks unread threads as read without opening detail or clearing batch selections; live unread arrivals (`<= 15m`) surface a non-replayable `mail.otp` toast, and Web Push prepends the code unless `hide_preview` is active. Suppressed automatically in `Spam`, `Trash`, `Promotions`/`Newsletters` threads, and on `DMARC`/`SPF` failures lacking `DKIM=pass`.
 
 ---
 

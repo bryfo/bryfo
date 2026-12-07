@@ -488,6 +488,20 @@ func TestM5PostgresIntegrationScreenerFollowupSubscriptionsAndAttachments(t *tes
 		if err != nil || len(codes) != 0 {
 			t.Fatalf("other user OTPs: %v (err=%v)", codes, err)
 		}
+		if _, err := svc.db.Exec(ctx, `UPDATE threads SET ai_category = 'promotions' WHERE id = $1`, evt.ThreadID); err != nil {
+			t.Fatalf("set promotions category: %v", err)
+		}
+		codes, err = svc.ThreadOTPs(ctx, userID, ids)
+		if err != nil || len(codes) != 0 {
+			t.Fatalf("promotions category OTP should be suppressed: %v (err=%v)", codes, err)
+		}
+		if _, err := svc.db.Exec(ctx, `UPDATE threads SET ai_category = 'updates' WHERE id = $1`, evt.ThreadID); err != nil {
+			t.Fatalf("restore updates category: %v", err)
+		}
+		codes, err = svc.ThreadOTPs(ctx, userID, ids)
+		if err != nil || codes[evt.ThreadID].Code != "482910" {
+			t.Fatalf("updates category OTP should be visible: %v (err=%v)", codes, err)
+		}
 		if err := svc.BatchUpdateThreads(ctx, userID, ids, "trash"); err != nil {
 			t.Fatalf("move OTP to trash: %v", err)
 		}

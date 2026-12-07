@@ -1732,6 +1732,16 @@ func (s *Service) ingestStreamedMessageWithResult(
 	}
 
 	var msgID uuid.UUID
+	var initialOTPCode string
+	var initialOTPChecked bool
+	if isDraft || folderRole == "sent" || folderRole == "drafts" {
+		initialOTPChecked = true
+	} else {
+		otpAnalysis := AnalyzeOTP(parsed.Subject, parsed.BodyText, parsed.BodyHTML, parsed.OTPHint, parsed.AuthResults)
+		initialOTPCode = otpAnalysis.BestCode
+		initialOTPChecked = otpAnalysis.AuthFailed || otpAnalysis.Tier0 || len(otpAnalysis.Candidates) == 0
+	}
+
 	var inserted bool
 	err = tx.QueryRow(ctx, `
 		INSERT INTO messages (
@@ -1741,7 +1751,8 @@ func (s *Service) ingestStreamedMessageWithResult(
 			subject, snippet, body_text, body_html_clean, search_text,
 			raw_blob_key, raw_stored_remotely, raw_size_bytes, raw_blob_sha256,
 			size_bytes, is_read, is_starred, is_draft, sent_at,
-			list_unsubscribe_url, list_unsubscribe_post, auth_results, calendar_event_json, otp_hint
+			list_unsubscribe_url, list_unsubscribe_post, auth_results, calendar_event_json,
+			otp_hint, otp_code, otp_checked
 		)
 		VALUES (
 			$1,$2,$3,$4,$5,
@@ -1750,12 +1761,15 @@ func (s *Service) ingestStreamedMessageWithResult(
 			$14,$15,$16,$17,$18,
 			$19,$20,$21,$22,
 			$23,$24,$25,$26,$27,
-			$28,$29,$30,$31,NULLIF($32, '')
+			$28,$29,$30,$31,
+			NULLIF($32, ''),$33,$34
 		)
 		ON CONFLICT (folder_id, imap_uid) DO UPDATE
 			SET is_read = EXCLUDED.is_read,
 			    is_starred = EXCLUDED.is_starred,
-			    otp_hint = COALESCE(messages.otp_hint, EXCLUDED.otp_hint)
+			    otp_hint = COALESCE(messages.otp_hint, EXCLUDED.otp_hint),
+			    otp_code = CASE WHEN messages.otp_checked THEN messages.otp_code ELSE COALESCE(messages.otp_code, EXCLUDED.otp_code) END,
+			    otp_checked = messages.otp_checked OR EXCLUDED.otp_checked
 		RETURNING id, (xmax = 0) AS inserted
 	`,
 		acc.UserID, acc.ID, threadID, folderID, imapUIDPtr,
@@ -1764,7 +1778,8 @@ func (s *Service) ingestStreamedMessageWithResult(
 		parsed.Subject, parsed.Snippet, parsed.BodyText, parsed.BodyHTML, parsed.SearchText,
 		rawBlobKey, rawStoredRemotely, rawSizeBytes, rawBlobSHA,
 		sizeBytes, isRead, isStarred, isDraft, parsed.SentAt,
-		unsubURLPtr, parsed.ListUnsubscribePost, authResultsJSON, calEventJSON, parsed.OTPHint,
+		unsubURLPtr, parsed.ListUnsubscribePost, authResultsJSON, calEventJSON,
+		parsed.OTPHint, initialOTPCode, initialOTPChecked,
 	).Scan(&msgID, &inserted)
 	if err != nil {
 		return false, fmt.Errorf("insert message: %w", err)
@@ -1912,7 +1927,7 @@ func (s *Service) ingestStreamedMessageWithResult(
 
 	otpCode := ""
 	if effectiveRole == "inbox" && !effectiveRead && !isDraft && !isOfflineImport && !historical {
-		otpCode = extractOTP(parsed.Subject, parsed.BodyText, parsed.BodyHTML, parsed.OTPHint, parsed.AuthResults)
+		otpCode = initialOTPCode
 	}
 	if s.onIngested != nil {
 		s.onIngested(ctx, IngestEvent{

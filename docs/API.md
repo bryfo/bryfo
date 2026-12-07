@@ -192,7 +192,7 @@ Errors return JSON using a uniform envelope:
 | `PATCH` | `/notes/{id}` | Edits a thread note. |
 | `DELETE` | `/notes/{id}` | Deletes a thread note. |
 
-Thread summaries from `GET /threads` and `GET /threads/{id}`, and hits from `GET /ai/search`, may include an `otp_code` string. The code comes from the latest inbound message in the thread. Spam, trash, and messages with explicit authentication failures without a passing DKIM signature are excluded. When a search hit includes an `otp_code`, an omitted `unread_count` means zero unread messages. After a successful copy, the web client uses `PATCH /threads/batch` with `action: "mark_read"` for an unread thread. New-mail Web Push can prefix the preview body with the code. `hide_preview` suppresses that body.
+Thread summaries from `GET /threads` and `GET /threads/{id}`, and hits from `GET /ai/search`, may include an `otp_code` string. The code comes from the latest inbound message in the thread. Spam, trash, threads classified as `promotions` or `newsletters`, and messages with explicit authentication failures without a passing DKIM signature are excluded. When a search hit includes an `otp_code`, an omitted `unread_count` means zero unread messages. After a successful copy, the web client uses `PATCH /threads/batch` with `action: "mark_read"` for an unread thread. New-mail Web Push can prefix the preview body with the code. `hide_preview` suppresses that body.
 
 ### Messages, Drafts, Send/Undo/Schedule, Raw, RSVP & Attachments
 

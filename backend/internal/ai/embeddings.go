@@ -85,6 +85,8 @@ type Service struct {
 	sentSamplesLoader func(ctx context.Context, userID uuid.UUID) ([]string, error)
 	writingStyleLoad  func(ctx context.Context, userID uuid.UUID) (bool, string, error)
 	writingStyleSave  func(ctx context.Context, userID uuid.UUID, enabled bool, profile string) error
+	otpTargetLoader   func(ctx context.Context, userID, threadID uuid.UUID) (*pendingOTPTarget, bool)
+	otpTargetSaver    func(ctx context.Context, userID, msgID uuid.UUID, code string) error
 }
 
 func NewService(db *pgxpool.Pool, settingsStore *settings.Store, hub *sse.Hub, logger *slog.Logger) *Service {
