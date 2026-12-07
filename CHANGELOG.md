@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-07
+
+### Added
+- **Outer One-Click Verification Code (OTP) Extraction & Copy (Migrations `0020`–`0021`)**:
+  - **Three-Tier Candidate-Slot Hybrid Engine (`internal/mail/otp.go`, `internal/ai/classifier.go`)**:
+    - **Tier 0 (Structured Protocols)**: Resolves IETF `OTP-Token` headers, HTML `autocomplete="one-time-code"` fields, and W3C `@domain #code` origin-bound codes deterministically at ingest (`0ms`).
+    - **Tier 1 (Multi-Feature DOM & Multilingual Scorer)**: Extracts 4–8 character alphanumeric codes, `G-482910`, `3-3` / `4-4` grouped digits, and segmented single-character HTML boxes (`<td>`/`<span>` cells) across EN/ZH/JA/KO/EU templates using lexical proximity, confirm-email subjects, validity TTL (`expires in` / `分钟内有效`) + confidentiality co-occurrence, CSS `rem`/`em`/`pt` typography, `font-weight: 600–900`, `letter-spacing`, monospace/callout boxes, and MJML `font-size: 0px` wrapper inheritance, while excluding URLs, amounts, dates, phone numbers, card/phone tail digits, static anti-phishing footers, booking/parcel/postal/order references, promo codes, and hyphenated compound tokens.
+    - **Tier 2 (Zero-Leak Slot-Masked AI Piggyback & DB Settlement)**: Piggybacks on existing `TaskAIClassify` requests at zero extra AI calls by replacing local candidates with opaque `[[CAND_1]]..[[CAND_K]]` placeholders before PII redaction so raw OTP digits never leave the server, resolving `{cat, otp: 0..K}` into `messages.otp_code` / `otp_checked` for `O(1)` list reads, rescuing novel phrasing/languages, revoking semantic decoys, and suppressing `Spam`, `Trash`, `Promotions`/`Newsletters`, and `DMARC`/`SPF` failures lacking `DKIM=pass`.
+  - **Three Outer Surfaces (`ThreadList`, `mail.otp` SSE & Web Push)**: Renders one-click `OTPButton` pills on thread rows and `AI Search` hits (marks unread threads read without opening detail or clearing multi-select, with mobile `40px` touch/swipe isolation and search/custom-folder cache sync), delivers non-replayable `PublishLive` `mail.otp` arrival toasts within a 15-minute window (including Tier 2 rescued arrivals), and prepends localized OTP prefixes to Web Push previews under `hide_preview` lock-screen protection.
+- **NetEase 163 Mail Preset & `IMAP ID` Metadata**: Added built-in `netease163` provider preset (`imap.163.com` / `smtp.163.com`) and enriched RFC 2971 `IMAP ID` client identification.
+- **Local Blob Writability Probe & Sync Error Surfacing**: Added startup `ProbeWritable` checks on local `/data/blobs`, Prometheus writability telemetry, and sidebar sync-error indicators for root-owned host volume mounts.
+- **Root Quick-Start Compose & Expanded Documentation**: Added clean root `docker-compose.yml` + `.env.example` for two-file `curl` deployment, added `docs/USER_GUIDE.md`, `docs/ADMIN_GUIDE.md`, and `docs/README.md`, standardized `docs/MAILSERVER_API_CONTRACT.md` in English, and documented first-boot `BOOTSTRAP_ADMIN_*` seeding, LAN HTTP `APP_PUBLIC_URL` origin rules, and per-provider mail setup.
+
+### Fixed
+- **Post-SMTP Sent-State Fallback & SSE Envelope Unwrapping**: Persist `sent` message state even when post-delivery raw MIME blob writes fail on misconfigured local storage, and unwrap `payload` envelopes on external `archive`/`trash` `thread.updated` SSE undo toasts.
+
 ## [0.2.1] - 2026-12-06
 
 ### Changed

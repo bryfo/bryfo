@@ -177,7 +177,7 @@ func (s *Service) dialIMAPInternal(
 		if c.Caps().Has(imap.CapID) {
 			_, _ = c.ID(&imap.IDData{
 				Name:       "Bryfo",
-				Version:    "0.2.1",
+				Version:    "0.2.2",
 				Vendor:     "Bryfo",
 				SupportURL: "https://bryfo.com",
 			}).Wait()
