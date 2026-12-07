@@ -123,13 +123,13 @@ func TestJevSystemOneTriageOTPArbitrationFallbackAndPreDraftGate(t *testing.T) {
 	defer mockGenLLM.Close()
 
 	st := settings.NewMemoryStore(&config.Config{
-		AIBaseURL:     mockGenLLM.URL,
-		AIAPIKey:      "sk-gen-fallback",
-		AIChatModel:   "gpt-4.1-mini",
-		AIJevEnabled:  true,
-		AIJevBaseURL:  mockJev.URL,
-		AIJevAPIKey:   "apikey_test_secret",
-		AIJevModel:    "jev-latest",
+		AIBaseURL:    mockGenLLM.URL,
+		AIAPIKey:     "sk-gen-fallback",
+		AIChatModel:  "gpt-4.1-mini",
+		AIJevEnabled: true,
+		AIJevBaseURL: mockJev.URL,
+		AIJevAPIKey:  "apikey_test_secret",
+		AIJevModel:   "jev-latest",
 	}, nil)
 	pcfg := privacy.DefaultConfig()
 	pcfg.Enabled = true
