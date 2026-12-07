@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - 2026-12-07
+
+### Fixed
+- **Microsoft `XOAUTH2` Mailbox Connection Profile Resolution (`internal/mail/xoauth2.go`)**: Extracted and validated user identity claims (`iss`, `aud`, `exp`, `email` / `preferred_username` / `upn`) directly from the back-channel OIDC `id_token` during OAuth code exchange before falling back to provider `userinfo` endpoints, fixing `HTTP 401 InvalidAuthenticationToken` failures on personal `@outlook.com` (MSA) and Microsoft 365 accounts whose `access_token` is scoped to `outlook.office.com` IMAP/SMTP.
+- **Thread List Fast Downward Scroll Stability (`web/src/components/ThreadList.tsx`, `web/src/app/App.tsx`)**: Decoupled `selectedThreadId` scroll-into-view from background layout measurements, page appends, and SSE cache refreshes; preserved live `scrollTop` and adaptive measured row heights across the `VIRTUAL_THRESHOLD` (`60` threads) transition; aligned flex `ROW_GAP` virtual spacer heights with `[overflow-anchor:none]`; and marked background `threads` query invalidations `cancelRefetch: false` so SSE classification updates never interrupt in-flight pagination.
+- **Jev Admin Probe Origin-Change Guard (`internal/ai/jev.go`)**: Enforced `API_KEY_REQUIRED_ON_ORIGIN_CHANGE` before upstream DNS resolution in `ProbeJev`.
+
+### Changed
+- **Native Multi-Arch Docker Cross-Compilation (`Dockerfile`)**: Pinned `web-builder` and `backend-builder` stages to `--platform=$BUILDPLATFORM` with `GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH}` so multi-arch `linux/amd64` + `linux/arm64` builds avoid QEMU emulation during SPA bundling and Go compilation.
+
 ## [0.2.3] - 2026-12-07
 
 ### Added
