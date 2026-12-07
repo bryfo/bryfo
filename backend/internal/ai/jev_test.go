@@ -150,7 +150,7 @@ func TestJevSystemOneTriageOTPArbitrationFallbackAndPreDraftGate(t *testing.T) {
 	if err != nil || !probeRes.OK || probeRes.ResolvedModel != "jev-1.14.0" {
 		t.Fatalf("ProbeJev failed: res=%+v err=%v", probeRes, err)
 	}
-	if _, err := svc.ProbeJev(context.Background(), "https://evil.example.com/v1", "", "", ""); !errors.Is(err, settings.ErrAPIKeyRequiredOnOriginChange) {
+	if _, err := svc.ProbeJev(context.Background(), mockGenLLM.URL, "", "", ""); !errors.Is(err, settings.ErrAPIKeyRequiredOnOriginChange) {
 		t.Fatalf("expected ErrAPIKeyRequiredOnOriginChange on cross-origin ProbeJev, got %v", err)
 	}
 

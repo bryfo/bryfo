@@ -242,9 +242,6 @@ func (s *Service) ProbeJev(ctx context.Context, baseURL, apiKey, model, userAgen
 	if baseURL == "" {
 		baseURL = "https://api.typesafe.ai/v1"
 	}
-	if _, err := netguard.ValidateEndpointURL(ctx, baseURL, false, s.allowPrivateEndpoints); err != nil {
-		return nil, err
-	}
 	model = strings.TrimSpace(model)
 	if model == "" {
 		model = strings.TrimSpace(cfg.JevModel)
@@ -269,6 +266,9 @@ func (s *Service) ProbeJev(ctx context.Context, baseURL, apiKey, model, userAgen
 			return nil, fmt.Errorf("%w: jev_base_url origin changed; please re-enter jev_api_key to probe", settings.ErrAPIKeyRequiredOnOriginChange)
 		}
 		resolvedKey = cfg.JevAPIKey
+	}
+	if _, err := netguard.ValidateEndpointURL(ctx, baseURL, false, s.allowPrivateEndpoints); err != nil {
+		return nil, err
 	}
 
 	resp, latency, err := s.callJevSystemOne(
