@@ -453,7 +453,7 @@ async function setupFullWorkspaceMocks(
 
     if (
       opts.selfHosted &&
-      (p.startsWith('/api/v1/billing/') ||
+      ((p.startsWith('/api/v1/billing/') && p !== '/api/v1/billing/summary') ||
         /^\/api\/v1\/admin\/(orders|plans|packages|redeem-codes|payments|ai\/pricing)/.test(p) ||
         /^\/api\/v1\/admin\/users\/[^/]+\/(credits|plan|ledger)$/.test(p))
     ) {
@@ -1593,7 +1593,7 @@ test.describe('Comprehensive UI/UX Expert Audit Suite', () => {
     assertNoRuntimeIssues(tracker);
   });
 
-  test('4. SettingsModal: audit all 10 tabs, AlertDialog confirmations, PersonalPrivacy visual builder & dark Brutalism', async ({
+  test('4. SettingsModal & Account Center: audit all 7 mail tabs, Account Center sections, AlertDialog confirmations, PersonalPrivacy visual builder & dark Brutalism', async ({
     page,
   }) => {
     test.setTimeout(60_000);
@@ -1612,7 +1612,7 @@ test.describe('Comprehensive UI/UX Expert Audit Suite', () => {
     const tabList = settingsDialog.getByRole('tablist', { name: 'Settings' });
     const tabs: Locator = tabList.getByRole('tab');
     const tabCount = await tabs.count();
-    expect(tabCount).toBe(10);
+    expect(tabCount).toBe(7);
 
     // Audit every single Settings tab on mobile 390x844 in English
     for (let i = 0; i < tabCount; i++) {
@@ -1651,40 +1651,54 @@ test.describe('Comprehensive UI/UX Expert Audit Suite', () => {
     await expect(page.getByRole('alertdialog')).toBeVisible();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
 
-    // Verify AlertDialog confirmation in MCP tab
-    await tabs.filter({ hasText: 'MCP & Tokens' }).click();
-    await settingsDialog.getByRole('button', { name: 'Revoke' }).first().click();
+    // Jump from SettingsModal footer into Account Center (/account)
+    await settingsDialog.getByRole('button', { name: 'Account Center' }).click();
+    await expect(page).toHaveURL(/\/account$/);
+    await auditViewportAndI18n(page, 'Account Overview Mobile EN', {
+      expectEnglishOnly: true,
+    });
+
+    // Verify AlertDialog confirmation in /account/devices (MCP & Tokens)
+    await page.goto('/account/devices', { waitUntil: 'networkidle' });
+    await auditViewportAndI18n(page, 'Account Devices & MCP Mobile EN', {
+      expectEnglishOnly: true,
+    });
+    await page.getByRole('button', { name: 'Revoke' }).first().click();
     await expect(page.getByRole('alertdialog')).toBeVisible();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('alertdialog')).toBeHidden();
 
-    // Personal Privacy: paused notice -> enable -> invalid regex check -> valid visual rule -> JSON sync
-    await tabs.filter({ hasText: 'Personal Privacy' }).click();
-    await expect(settingsDialog.getByText(/overlay is paused/i)).toBeVisible();
-    await settingsDialog
+    // Personal Privacy (/account/data): paused notice -> enable -> invalid regex check -> valid visual rule -> JSON sync
+    await page.goto('/account/data', { waitUntil: 'networkidle' });
+    await expect(page.getByText(/overlay is paused/i)).toBeVisible();
+    await page
       .getByRole('switch', { name: 'Enable personal privacy overlay' })
       .locator('xpath=ancestor::label[1]')
       .click();
-    await settingsDialog.getByPlaceholder('e.g. Internal Ticket ID').fill('Ticket ID');
-    await settingsDialog.getByPlaceholder('e.g. TKT-[0-9]{6}').fill('[');
-    await settingsDialog.getByRole('button', { name: 'Add Rule' }).click();
-    await expect(settingsDialog.getByText(/Invalid regex syntax/i)).toBeVisible();
+    await page.getByPlaceholder('e.g. Internal Ticket ID').fill('Ticket ID');
+    await page.getByPlaceholder('e.g. TKT-[0-9]{6}').fill('[');
+    await page.getByRole('button', { name: 'Add Rule' }).click();
+    await expect(page.getByText(/Invalid regex syntax/i)).toBeVisible();
 
-    await settingsDialog.getByPlaceholder('e.g. TKT-[0-9]{6}').fill('TKT-[0-9]{6}');
-    await settingsDialog.getByRole('button', { name: 'Add Rule' }).click();
-    await expect(settingsDialog.getByText('Ticket ID', { exact: true })).toBeVisible();
-    await settingsDialog.getByRole('button', { name: /Advanced JSON Editor/i }).click();
+    await page.getByPlaceholder('e.g. TKT-[0-9]{6}').fill('TKT-[0-9]{6}');
+    await page.getByRole('button', { name: 'Add Rule' }).click();
+    await expect(page.getByText('Ticket ID', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: /Advanced JSON Editor/i }).click();
     await expect(
-      settingsDialog.getByLabel('Custom Go RE2 regex rules (JSON array)'),
+      page.getByLabel('Custom Go RE2 regex rules (JSON array)'),
     ).toHaveValue(/TKT-\[0-9\]\{6\}/);
+    await auditViewportAndI18n(page, 'Account Data & Privacy Mobile EN', {
+      expectEnglishOnly: true,
+    });
 
-    // Security & Appearance: switch to Dark + Brutalism & re-audit Desktop 1440x900
+    // Profile & Security (/account/profile): switch to Dark + Brutalism & re-audit Desktop 1440x900
     await page.setViewportSize({ width: 1440, height: 900 });
-    await tabs.filter({ hasText: 'Appearance, Security & Data' }).click();
-    await settingsDialog.getByRole('radio', { name: 'Dark' }).click();
-    await settingsDialog.getByText('Brutalism').first().click();
+    await page.goto('/account/profile', { waitUntil: 'networkidle' });
+    await page.getByRole('radio', { name: 'Dark' }).first().click();
+    await page.getByRole('radio', { name: /Brutalism/i }).first().click();
     await expect(page.locator('html')).toHaveClass(/dark/);
     await expect(page.locator('html')).toHaveAttribute('data-skin', 'brutalism');
-    await auditViewportAndI18n(page, 'Settings Security Dark Brutalism Desktop', {
+    await auditViewportAndI18n(page, 'Account Profile Dark Brutalism Desktop', {
       expectEnglishOnly: true,
     });
 
@@ -1837,10 +1851,12 @@ test.describe('Comprehensive UI/UX Expert Audit Suite', () => {
     await expect(page.getByRole('button', { name: 'Credits & Plans' })).toHaveCount(0);
     await auditViewportAndI18n(page, 'Self-Hosted Mail Desktop EN', { expectEnglishOnly: true });
 
-    // Direct navigation to /billing redirects cleanly back to /mail without firing billing APIs
+    // Direct navigation to /billing redirects cleanly to /account (hiding billing sub-routes) without firing billing APIs
     await page.goto('/billing', { waitUntil: 'networkidle' });
-    await expect(page).toHaveURL(/\/mail/);
-    await expect(page.getByText('Q4 Security Review & Checklist')).toBeVisible();
+    await expect(page).toHaveURL(/\/account$/);
+    await expect(page.getByRole('link', { name: 'Subscription & Credits' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Orders & Ledger' })).toHaveCount(0);
+    await auditViewportAndI18n(page, 'Self-Hosted Account Center EN', { expectEnglishOnly: true });
 
     // Admin console in self_hosted mode hides commercial nav entries and skips commercial API calls
     await page.goto('/admin', { waitUntil: 'networkidle' });
