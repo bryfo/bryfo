@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.6] - 2026-12-08
+
+### Added
+- **Project UI Design Specification (`DESIGN.md`, `AGENTS.md`, `CLAUDE.md`)**: Documented Bryfo's 5-skin semantic color roles (`>= 4.5:1` contrast for `< 14px` text), `11px` minimum typography floor (`tabular-nums` on counts/timestamps), border hierarchy (`.button--ghost`, `.surface--secondary`, `.bryfo-nav-active-pill`, `.tabs__indicator`), `@container`-driven reading-pane responsiveness, and dark-mode sandboxed email invariants.
+
+### Changed
+- **End-to-End Visual Hierarchy & Multi-Skin Polish (`web/src/`)**:
+  - **Mail Workspace (`ThreadList`, `ThreadView`, `Sidebar`, `ComposeModal`, `AISidebar`, `FeedView`, `DigestsView`, `SettingsModal`, `OnboardingCard`, `AddAccountModal`, `MCPApprovalModal`, `AttachmentPreviewModal`)**: Moved semantic search inline with on-focus quick filters; marked selected threads with a `3px` left accent bar and borderless `6px` dot + localpart account indicators; folded earlier read history messages in multi-message threads by default with one-click expand/collapse; switched `ThreadView` toolbar to `@container` single-line responsiveness; unified `inlineLabel` recipient fields across inline reply and `ComposeModal`; and eliminated nested heavy borders across all 5 skins (`contrast`, `default`, `glass`, `mouve`, `brutalism`).
+  - **Account Center, Admin Console, Auth & Legal Pages (`AccountRoutes`, `AdminLayout`, `AuthPage`, `PrivacyPage`, `TermsPage`)**: Unified compact topbars (`LanguageSwitcher`, `ThemeSwitcher`, `ThemeSkinPicker`), replaced multi-card boxes on `/account/*`, `/admin`, `/privacy`, and `/terms` with cohesive tonal `1px` hairline matrices and editorial dividers, and enforced the `11px` font-size floor across the entire SPA.
+
+### Fixed
+- **Dark-Mode Sandboxed HTML Email Canvas (`ThreadView.tsx`, `FeedView.tsx`)**: Synced `<meta name="color-scheme">` and iframe `colorScheme` (`light` / `dark`) with the active workspace theme so Chromium no longer paints an opaque white iframe canvas behind light adaptive text in dark mode.
+- **Shadowless-Skin `<Tabs>` Indicator & Playwright E2E Alignment (`index.css`, `web/e2e/ui-ux-audit.spec.ts`)**: Added crisp inset active borders for `.tabs__indicator` under `contrast` and `brutalism` skins, updated `SettingsModal` (`7` mail-scoped tabs) + `/account/*` Playwright E2E audits, and bumped RFC 2971 `IMAP ID` client version to `0.2.6`.
+
 ## [0.2.5] - 2026-12-07
 
 ### Added
