@@ -863,7 +863,7 @@ export function AccountsSettingsPanel({
                     {t('settings:accounts.profile.title')}
                   </div>
 
-                  <div className="rounded-xl border border-border/70 bg-surface p-3 space-y-2">
+                  <div className="space-y-2 rounded-xl bg-surface p-3 ring-1 ring-inset ring-border/45">
                     <div className="flex items-center justify-between">
                       <span className="font-medium text-foreground">{t('settings:accounts.profile.undoLabel')}</span>
                       <Chip size="sm" variant="soft" color={undoSeconds > 0 ? 'accent' : 'default'}>
@@ -885,7 +885,7 @@ export function AccountsSettingsPanel({
                         <Slider.Thumb />
                       </Slider.Track>
                     </Slider>
-                    <div className="flex justify-between font-mono text-[10px] text-muted">
+                    <div className="flex justify-between font-mono text-[11px] text-muted">
                       <span>{t('settings:accounts.profile.mark0')}</span>
                       <span>{t('settings:accounts.profile.mark8')}</span>
                       <span>{t('settings:accounts.profile.mark15')}</span>
@@ -994,8 +994,6 @@ export function AccountsSettingsPanel({
         )}
       </div>
 
-      <Separator />
-
       {/* EML / MBOX / ZIP Import Card */}
       <Surface variant="secondary" className="rounded-2xl p-4 space-y-3">
         <div className="flex items-start gap-2">
@@ -1007,7 +1005,7 @@ export function AccountsSettingsPanel({
         </div>
 
         {accounts.length === 0 ? (
-          <div className="rounded-xl border border-border/70 bg-surface px-3 py-2 text-muted">
+          <div className="rounded-xl bg-surface px-3 py-2 text-muted ring-1 ring-inset ring-border/45">
             {t('settings:accounts.importCard.noAccountsHint')}
           </div>
         ) : (
@@ -1108,7 +1106,7 @@ export function AccountsSettingsPanel({
         ) : (
           <div className="space-y-3">
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-surface p-3">
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-surface p-3 ring-1 ring-inset ring-border/45">
                 <span className="font-medium text-foreground">
                   {t('settings:accounts.pushPrefs.enabled')}
                 </span>
@@ -1126,7 +1124,7 @@ export function AccountsSettingsPanel({
                 </Switch>
               </div>
 
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-surface p-3">
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-surface p-3 ring-1 ring-inset ring-border/45">
                 <span className="font-medium text-foreground">
                   {t('settings:accounts.pushPrefs.primaryOnly')}
                 </span>
@@ -1144,7 +1142,7 @@ export function AccountsSettingsPanel({
                 </Switch>
               </div>
 
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-surface p-3">
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-surface p-3 ring-1 ring-inset ring-border/45">
                 <span className="font-medium text-foreground">
                   {t('settings:accounts.pushPrefs.hidePreview')}
                 </span>
@@ -1390,7 +1388,7 @@ export function AccountsSettingsPanel({
                 {aliases.map((al) => (
                   <div
                     key={al.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-surface px-3 py-2"
+                    className="flex items-center justify-between gap-2 rounded-xl bg-surface px-3 py-2 ring-1 ring-inset ring-border/45"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">

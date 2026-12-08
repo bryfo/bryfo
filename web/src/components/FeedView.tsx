@@ -23,7 +23,6 @@ import {
   Label as HeroLabel,
   ScrollShadow,
   Spinner,
-  Surface,
   Switch,
   Tooltip,
   toast,
@@ -40,7 +39,7 @@ import {
   type LinkPhishingCheck,
 } from '@/lib/mailPrivacy';
 import { useAppTheme } from '@/lib/theme';
-import { cn, formatBytes, formatFullTime, formatRelativeTime } from '@/lib/utils';
+import { cn, formatBytes, formatFullTime, formatRelativeTime, formatShortAccountPrefix } from '@/lib/utils';
 
 const FEED_PAGE_SIZE = 20;
 
@@ -84,6 +83,7 @@ function FeedSandboxedBody({
 <head>
 <meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'; base-uri 'none'; default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'; font-src 'self' data:; media-src 'self' data: blob:; form-action 'none';" />
 <meta charset="utf-8" />
+<meta name="color-scheme" content="${isLightEffective ? 'light' : 'dark'}" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <base target="_blank" rel="noopener noreferrer" />
 <style>
@@ -95,6 +95,8 @@ function FeedSandboxedBody({
     max-width: 100%;
     overflow-x: auto;
     overflow-y: hidden;
+    color-scheme: ${isLightEffective ? 'light' : 'dark'};
+    background: transparent;
   }
   body {
     margin: 0;
@@ -127,11 +129,11 @@ function FeedSandboxedBody({
     max-width: 44px !important;
     max-height: 32px !important;
     object-fit: contain !important;
-    border: 1px dashed ${isLightEffective ? '#d4d4d8' : '#3f3f46'};
+    border: 1.5px dashed ${isLightEffective ? '#71717a' : '#a1a1aa'} !important;
     border-radius: 6px;
-    background: ${isLightEffective ? '#f4f4f5' : '#27272a'};
+    background: ${isLightEffective ? '#f4f4f6' : '#27272a'} !important;
     vertical-align: middle;
-    opacity: 0.78;
+    opacity: 1 !important;
   }
   blockquote { border-left: 2px solid rgba(128,128,128,0.35); margin: 8px 0; padding-left: 12px; opacity: 0.85; }
   pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 100%; overflow-x: auto; }
@@ -277,8 +279,8 @@ function FeedSandboxedBody({
         sandbox="allow-same-origin"
         srcDoc={srcDoc}
         onLoad={handleLoad}
-        style={{ height }}
-        className="block w-full rounded-xl border-0"
+        style={{ height, colorScheme: isLightEffective ? 'light' : 'dark' }}
+        className="block w-full rounded-xl border-0 bg-transparent"
       />
     </div>
   );
@@ -338,12 +340,9 @@ function FeedIssueCard({
   const isUnread = !item?.is_read;
 
   return (
-    <Surface
-      variant="secondary"
-      className="overflow-hidden rounded-2xl border border-border/80 p-4 shadow-xs sm:p-5"
-    >
+    <div className="overflow-hidden rounded-2xl bg-surface p-4 ring-1 ring-inset ring-border/60 sm:p-5">
       <article aria-label={item?.subject || t('mail:ai.noSubject')} className="space-y-3.5">
-        <header className="space-y-3 border-b border-border/60 pb-3.5">
+        <header className="space-y-3 border-b border-border/45 pb-3.5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex min-w-0 flex-1 items-start gap-3">
               <div className="relative mt-0.5 shrink-0">
@@ -362,21 +361,31 @@ function FeedIssueCard({
                     {senderDisplay}
                   </span>
                   {item?.from_email && senderDisplay !== item.from_email && (
-                    <span className="truncate font-mono text-[11px] text-muted">
+                    <span className="truncate text-xs text-muted">
                       {item.from_email}
                     </span>
                   )}
                   {showAccountBadge && item?.account_email && (
-                    <span className="inline-flex h-5 max-w-[140px] items-center gap-1 rounded-md border border-border/70 bg-background/70 px-1.5 text-[10px] font-medium text-muted">
-                      <span
-                        aria-hidden
-                        className="h-2.5 w-1 shrink-0 rounded-xs"
-                        style={{ backgroundColor: item?.account_color || '#6366f1' }}
-                      />
-                      <span className="truncate">
-                        {item?.account_name?.trim() || item.account_email}
-                      </span>
-                    </span>
+                    <Tooltip delay={200}>
+                      <Tooltip.Trigger
+                        aria-label={t('mail:threadList.accountBadgeTooltip', { email: item.account_email })}
+                        className="inline-flex max-w-[96px] items-center gap-1 text-[11px] font-medium text-muted outline-none"
+                      >
+                        <span
+                          aria-hidden
+                          className="size-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: item?.account_color || 'var(--accent)' }}
+                        />
+                        <span className="truncate">
+                          {formatShortAccountPrefix(item?.account_name, item.account_email)}
+                        </span>
+                      </Tooltip.Trigger>
+                      <Tooltip.Content>
+                        <p className="text-xs">
+                          {t('mail:threadList.accountBadgeTooltip', { email: item.account_email })}
+                        </p>
+                      </Tooltip.Content>
+                    </Tooltip>
                   )}
                 </div>
 
@@ -452,7 +461,7 @@ function FeedIssueCard({
         </header>
 
         {!imagesAllowed && processed.blockedImageCount > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-background/60 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-secondary/75 px-3 py-2 text-xs ring-1 ring-inset ring-border/55">
             <span className="flex items-center gap-1.5 text-muted">
               <Picture className="size-3.5 shrink-0 text-accent" />
               <span>
@@ -494,18 +503,18 @@ function FeedIssueCard({
         />
 
         {attachments.length > 0 && (
-          <div className="flex flex-wrap gap-2 border-t border-border/60 pt-3">
+          <div className="flex flex-wrap gap-2 border-t border-border/45 pt-3">
             {attachments.map((att) => (
               <a
                 key={att.id}
                 href={api.getAttachmentUrl(att.id, false, true)}
                 download={att.filename}
                 aria-label={t('mail:attachment.downloadAria', { filename: att.filename })}
-                className="inline-flex items-center gap-2 rounded-xl border border-border bg-background/60 px-3 py-1.5 text-xs text-foreground transition-colors hover:bg-default"
+                className="inline-flex items-center gap-2 rounded-xl bg-surface-secondary/75 px-3 py-1.5 text-xs text-foreground ring-1 ring-inset ring-border/55 transition-colors hover:bg-default"
               >
                 <Paperclip className="size-3.5 text-muted" />
                 <span className="max-w-[180px] truncate font-medium">{att.filename}</span>
-                <span className="font-mono text-[11px] text-muted">
+                <span className="font-mono text-[11px] text-muted tabular-nums">
                   {formatBytes(att.size_bytes)}
                 </span>
                 <ArrowDownToLine className="size-3.5 text-muted" />
@@ -514,7 +523,7 @@ function FeedIssueCard({
           </div>
         )}
       </article>
-    </Surface>
+    </div>
   );
 }
 
@@ -671,7 +680,7 @@ export function FeedView({
       aria-label={t('mail:feed.title')}
       className="flex h-full min-w-0 flex-1 flex-col bg-background"
     >
-      <div className="border-b border-border/70 bg-background/90 px-4 py-3 sm:px-6">
+      <div className="border-b border-border/50 bg-background/90 px-4 py-3 sm:px-6">
         <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
             {onToggleSidebar && (

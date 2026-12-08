@@ -389,7 +389,7 @@
     "privacyAliasToast": "已生成隐私别名 {{email}}（已复制到剪贴板）",
     "privacyAliasCopied": "已复制隐私别名",
     "privacyAliasFailed": "生成隐私别名失败",
-    "sendAsLabel": "发件别名 (Send-As)",
+    "sendAsLabel": "发件别名",
     "primaryAddressTag": "（主邮箱）",
     "newPrivacyAlias": "新隐私别名：{{email}}",
     "insertBody": "插入正文",
@@ -472,8 +472,8 @@
       "keyword": "关键词"
     },
     "searchAria": "搜索邮件",
-    "searchSemanticPlaceholder": "语义搜索（自然语言描述）…",
-    "searchKeywordPlaceholder": "搜索发件人、主题或语法…",
+    "searchSemanticPlaceholder": "语义搜索（自然语言）…",
+    "searchKeywordPlaceholder": "搜索邮件…",
     "commandPaletteAria": "命令面板",
     "openCommandPalette": "打开命令面板",
     "mcpPendingTooltip": "{{count}} 条 MCP 操作待审批",
@@ -497,7 +497,7 @@
     "hasAttachmentsTooltip": "包含附件",
     "snoozedChip": "已延后",
     "followupOverdueChip": "逾期未回",
-    "followupScheduledChip": "{{time}} 跟进",
+    "followupScheduledChip": "待跟进",
     "unstarAria": "取消星标",
     "starAria": "加星标",
     "markRead": "标为已读",
@@ -543,7 +543,9 @@
     "multiAccountMoveErr": "请仅选择同一邮箱账号下的会话后再移动文件夹",
     "folderMovedToast": "已将 {{count}} 组会话移至「{{folder}}」",
     "folderMoveFailed": "移动到文件夹失败",
-    "customFolderLabel": "文件夹：{{name}}"
+    "customFolderLabel": "文件夹：{{name}}",
+    "moreLabelsCount": "+{{count}}",
+    "moreLabelsTooltip": "另外 {{count}} 个标签：{{names}}"
   },
   "app": {
     "oauthConnected": "已通过 OAuth2 连接 {{provider}} 邮箱，正在后台同步…",
@@ -766,7 +768,12 @@
     "followupClearedToast": "已清除未回提醒",
     "aiPreDraftTitle": "AI 已按你的风格预拟回复草稿",
     "aiPreDraftReviewBtn": "审核并编辑",
-    "aiPreDraftDiscardBtn": "丢弃"
+    "aiPreDraftDiscardBtn": "丢弃",
+    "expandAllMessages": "展开全部 ({{count}})",
+    "collapseReadMessages": "折叠已读旧信",
+    "collapsedMessagesHint": "已折叠 {{count}} 封较早已读邮件",
+    "expandMessageAria": "展开来自 {{sender}} 的邮件",
+    "collapseMessageAria": "折叠来自 {{sender}} 的邮件"
   },
   "subscriptions": {
     "title": "订阅管理",

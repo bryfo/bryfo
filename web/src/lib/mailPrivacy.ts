@@ -96,7 +96,9 @@ const TRACKER_PATH_RE = /\/(?:track|tracking|pixel|beacon|open|wf\/open|t\/o|imp
 
 // Subtle inline SVG placeholder for blocked non-tracker remote images (no network requests).
 const BLOCKED_IMG_PLACEHOLDER =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='24' viewBox='0 0 32 24'%3E%3Crect x='1' y='1' width='30' height='22' rx='4' fill='none' stroke='%23888888' stroke-opacity='0.45' stroke-dasharray='3 2'/%3E%3Ccircle cx='11' cy='9' r='2' fill='%23888888' fill-opacity='0.45'/%3E%3Cpath d='M5 19l6-6 4 4 4-3 8 5' fill='none' stroke='%23888888' stroke-opacity='0.45' stroke-width='1.4'/%3E%3C/svg%3E";
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='32' viewBox='0 0 44 32'%3E%3Ccircle cx='15' cy='12' r='2.5' fill='%2352525b' fill-opacity='0.82'/%3E%3Cpath d='M8 25l8-8 5.5 5 5.5-4 9 7' fill='none' stroke='%2352525b' stroke-opacity='0.82' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E";
+const BLOCKED_TRACKER_PIXEL =
+  'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 
 export function escapeHtml(input: string): string {
   return input
@@ -942,7 +944,7 @@ export function processMailHtml(rawHtml: string, options: ProcessMailHtmlOptions
       }
       img.removeAttribute('srcset');
       if (isTracker) {
-        img.removeAttribute('src');
+        img.setAttribute('src', BLOCKED_TRACKER_PIXEL);
         img.setAttribute('data-bryfo-tracker', '1');
         img.setAttribute('style', 'display:none !important;width:0;height:0;');
       } else {

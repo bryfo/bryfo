@@ -1026,7 +1026,7 @@ export function SecuritySettingsPanel({
             </div>
             <div>
               <div className="mb-1 text-muted">{t('settings:security.otpauthUriLabel')}</div>
-              <div className="break-all rounded-xl bg-default/60 px-3 py-2 font-mono text-[10px] text-muted">
+              <div className="break-all rounded-xl bg-default/60 px-3 py-2 font-mono text-[11px] text-muted">
                 {totpSecret.otpauth_url}
               </div>
             </div>

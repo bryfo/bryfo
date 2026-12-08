@@ -389,7 +389,7 @@
     "privacyAliasToast": "Generated privacy alias {{email}} (copied to clipboard)",
     "privacyAliasCopied": "Privacy alias copied",
     "privacyAliasFailed": "Failed to generate privacy alias",
-    "sendAsLabel": "Send-As Alias",
+    "sendAsLabel": "Send-As",
     "primaryAddressTag": " (Primary)",
     "newPrivacyAlias": "New alias: {{email}}",
     "insertBody": "Insert into body",
@@ -472,8 +472,8 @@
       "keyword": "Keyword"
     },
     "searchAria": "Search mail",
-    "searchSemanticPlaceholder": "Semantic search (natural language)…",
-    "searchKeywordPlaceholder": "Search sender, subject, or query…",
+    "searchSemanticPlaceholder": "Semantic search…",
+    "searchKeywordPlaceholder": "Search mail…",
     "commandPaletteAria": "Command Palette",
     "openCommandPalette": "Open Command Palette",
     "mcpPendingTooltip": "{{count}} pending MCP action(s)",
@@ -497,7 +497,7 @@
     "hasAttachmentsTooltip": "Has attachments",
     "snoozedChip": "Snoozed",
     "followupOverdueChip": "No reply yet",
-    "followupScheduledChip": "Follow up {{time}}",
+    "followupScheduledChip": "Follow-up",
     "unstarAria": "Remove star",
     "starAria": "Star thread",
     "markRead": "Mark as read",
@@ -543,7 +543,9 @@
     "multiAccountMoveErr": "Select threads from a single account to move to a folder",
     "folderMovedToast": "Moved {{count}} thread(s) to “{{folder}}”",
     "folderMoveFailed": "Failed to move threads to folder",
-    "customFolderLabel": "Folder: {{name}}"
+    "customFolderLabel": "Folder: {{name}}",
+    "moreLabelsCount": "+{{count}}",
+    "moreLabelsTooltip": "{{count}} more label(s): {{names}}"
   },
   "app": {
     "oauthConnected": "Connected {{provider}} via OAuth2, syncing in background...",
@@ -766,7 +768,12 @@
     "followupClearedToast": "Follow-up reminder cleared",
     "aiPreDraftTitle": "AI pre-drafted a reply in your style",
     "aiPreDraftReviewBtn": "Review & Edit",
-    "aiPreDraftDiscardBtn": "Discard"
+    "aiPreDraftDiscardBtn": "Discard",
+    "expandAllMessages": "Expand all ({{count}})",
+    "collapseReadMessages": "Collapse read",
+    "collapsedMessagesHint": "{{count}} earlier read message(s) collapsed",
+    "expandMessageAria": "Expand message from {{sender}}",
+    "collapseMessageAria": "Collapse message from {{sender}}"
   },
   "subscriptions": {
     "title": "Subscriptions",

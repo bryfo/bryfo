@@ -168,7 +168,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               </button>
             </div>
             {(error?.stack || errorInfo?.componentStack) && (
-              <pre className="max-h-48 overflow-auto rounded-lg bg-surface p-2.5 font-mono text-[10px] leading-relaxed whitespace-pre-wrap break-all text-muted">
+              <pre className="max-h-48 overflow-auto rounded-lg bg-surface p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-muted">
                 {error?.stack || errorInfo?.componentStack}
               </pre>
             )}

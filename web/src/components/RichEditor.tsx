@@ -234,7 +234,7 @@ export function RichEditor({
     <div className="flex flex-col overflow-hidden rounded-xl border border-border bg-background/60">
       <Toolbar
         aria-label={t('editor.toolbar')}
-        className="flex items-center justify-between gap-1 border-b border-border px-2 py-1"
+        className="flex w-full items-center justify-between gap-1 rounded-none border-b border-border px-2 py-1"
       >
         <div className="flex items-center gap-0.5">
           {actions.map(({ key, label, icon: Icon, active, run }) => (

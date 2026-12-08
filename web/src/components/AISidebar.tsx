@@ -100,7 +100,7 @@ function ChatToolCard({
   const canExpand = Boolean(preview);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-background/70">
+    <div className="overflow-hidden rounded-xl bg-surface-secondary/50 ring-1 ring-inset ring-border/55">
       <button
         type="button"
         disabled={!canExpand}
@@ -132,7 +132,7 @@ function ChatToolCard({
         )}
       </button>
       <CollapsibleMotion isOpen={expanded && Boolean(preview)}>
-        <pre className="max-h-32 overflow-auto border-t border-border px-2.5 py-2 font-mono text-[10px] whitespace-pre-wrap text-muted">
+        <pre className="max-h-32 overflow-auto border-t border-border/50 px-2.5 py-2 font-mono text-[11px] whitespace-pre-wrap text-muted">
           {preview}
         </pre>
       </CollapsibleMotion>
@@ -416,14 +416,14 @@ function AISidebarContent({
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
       {/* 顶部栏 */}
-      <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-3">
+      <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
-            <Sparkles className="size-4" />
+          <div className="flex size-7 shrink-0 items-center justify-center rounded-xl bg-accent/12 text-accent">
+            <Sparkles className="size-3.5" />
           </div>
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold text-foreground">{t('mail:ai.title')}</div>
-            <div className="truncate font-mono text-[11px] text-muted">
+            <div className="truncate text-sm leading-tight font-semibold text-foreground">{t('mail:ai.title')}</div>
+            <div className="truncate font-mono text-[11px] leading-tight text-muted">
               {statusQuery.data?.chat_model || t('mail:ai.unconfiguredModel')}
             </div>
           </div>
@@ -460,7 +460,7 @@ function AISidebarContent({
 
       {/* 历史会话切换 */}
       {conversations.length > 0 && (
-        <div className="border-b border-border px-3 py-2">
+        <div className="border-b border-border/45 bg-default/20 px-3 py-1.5">
           <Select
             fullWidth
             aria-label={t('mail:ai.switchChat')}
@@ -471,8 +471,8 @@ function AISidebarContent({
               setActiveConvId(k ? String(k) : null);
             }}
           >
-            <Select.Trigger className="h-8 text-xs">
-              <Select.Value />
+            <Select.Trigger className="h-7 text-xs">
+              <Select.Value className="truncate" />
               <Select.Indicator />
             </Select.Trigger>
             <Select.Popover>
@@ -550,7 +550,7 @@ function AISidebarContent({
                       transition={reduced ? REDUCED_TRANSITION : MOTION_SPRING.snappy}
                       disabled={!aiConfigured || streaming}
                       onClick={() => void handleSend(p)}
-                      className="w-full cursor-pointer rounded-2xl border border-border bg-background/70 px-3 py-2.5 text-left text-xs text-foreground transition-colors hover:border-accent/50 hover:bg-default/60 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="w-full cursor-pointer rounded-2xl bg-surface-secondary/55 px-3 py-2.5 text-left text-xs text-foreground ring-1 ring-inset ring-border/60 transition-colors hover:bg-default/65 hover:ring-accent/55 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       {p}
                     </m.button>
@@ -584,7 +584,7 @@ function AISidebarContent({
                     'rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed',
                     msg.role === 'user'
                       ? 'ml-8 bg-accent text-accent-foreground'
-                      : 'mr-2 border border-border bg-background/70 text-foreground',
+                      : 'mr-2 bg-surface-secondary/55 text-foreground ring-1 ring-inset ring-border/55',
                   )}
                 >
                   {msg.role === 'user' ? (
@@ -629,7 +629,7 @@ function AISidebarContent({
                     }))}
                   />
                 )}
-                <div className="rounded-2xl border border-border bg-background/70 px-3.5 py-2.5 text-xs">
+                <div className="rounded-2xl bg-surface-secondary/55 px-3.5 py-2.5 text-xs ring-1 ring-inset ring-border/55">
                   {liveAssistantText ? (
                     <div className="space-y-2">
                       <MarkdownContent content={liveAssistantText} compact />
@@ -712,7 +712,7 @@ function AISidebarContent({
       </div>
 
       {/* 输入区 */}
-      <div className="space-y-2 border-t border-border p-3">
+      <div className="space-y-1.5 border-t border-border/55 p-2.5">
         {selectedThreadId && (
           <Switch size="sm" isSelected={includeContext} onChange={setIncludeContext}>
             <Switch.Content>

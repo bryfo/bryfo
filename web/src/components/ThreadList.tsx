@@ -14,6 +14,7 @@ import {
   FolderOpen,
   Gear,
   LayoutSideContentLeft,
+  MagicWand,
   Paperclip,
   PencilToLine,
   ShieldExclamation,
@@ -52,7 +53,7 @@ import type {
   MailAccount,
   ThreadSummary,
 } from '@/lib/api/types';
-import { cn, formatRelativeTime } from '@/lib/utils';
+import { cn, formatRelativeTime, formatShortAccountPrefix } from '@/lib/utils';
 import {
   AnimatedNumber,
   FloatingContextMenu,
@@ -337,8 +338,9 @@ export function ThreadList({
   const canSwipeRight = isTrashOrSpam || activeFolder !== 'archive';
   const canSwipeLeft = !isTrashOrSpam;
 
-  // Semantic Search toggle & debounced query
+  // Semantic Search toggle, search focus state & debounced query
   const [semanticMode, setSemanticMode] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
     thread: ThreadSummary;
     x: number;
@@ -693,182 +695,197 @@ export function ThreadList({
         selectedThreadId ? 'hidden' : 'flex',
       )}
     >
-      {/* 顶部搜索与工具栏 */}
-      <div className="mb-2 flex min-w-0 items-center gap-1.5 px-1">
-        <div className={cn('shrink-0', desktopSidebarOpen && 'md:hidden')}>
+      {/* 顶部搜索与按需展开的快捷语法条 */}
+      <div
+        onFocusCapture={() => setSearchFocused(true)}
+        onBlurCapture={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setSearchFocused(false);
+          }
+        }}
+      >
+        <div className="mb-2 flex min-w-0 items-center gap-1.5 px-1">
+          <div className={cn('shrink-0', desktopSidebarOpen && 'md:hidden')}>
+            <Tooltip delay={400}>
+              <Tooltip.Trigger>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="secondary"
+                  aria-label={t('mail:sidebar.expand')}
+                  className="text-muted hover:text-foreground"
+                  onPress={onToggleSidebar}
+                >
+                  <Bars className="size-4 md:hidden" />
+                  <LayoutSideContentLeft className="hidden size-4 md:block" />
+                </Button>
+              </Tooltip.Trigger>
+              <Tooltip.Content>
+                <p className="text-xs">{t('mail:sidebar.expandShortcut')}</p>
+              </Tooltip.Content>
+            </Tooltip>
+          </div>
+
+          <SearchField
+            fullWidth
+            aria-label={t('mail:threadList.searchAria')}
+            className="min-w-0 flex-1"
+            value={searchQuery}
+            onChange={onSearchChange}
+          >
+            <SearchField.Group className="h-9 w-full min-w-0 pr-1 md:h-8">
+              <SearchField.SearchIcon />
+              <SearchField.Input
+                id="bryfo-search-input"
+                className="w-full min-w-0 truncate"
+                placeholder={
+                  semanticMode
+                    ? t('mail:threadList.searchSemanticPlaceholder')
+                    : t('mail:threadList.searchKeywordPlaceholder')
+                }
+              />
+              <SearchField.ClearButton className={cn(!searchQuery && 'hidden')} />
+              <button
+                type="button"
+                aria-label={t('mail:threadList.semanticSearchToggle')}
+                aria-pressed={semanticMode}
+                onClick={() => {
+                  setSemanticMode((v) => !v);
+                  document.getElementById('bryfo-search-input')?.focus();
+                }}
+                className={cn(
+                  'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors',
+                  semanticMode
+                    ? 'bg-accent/15 text-accent ring-1 ring-inset ring-accent/40'
+                    : 'text-muted hover:bg-default/70 hover:text-foreground',
+                )}
+              >
+                <Sparkles className="size-3" />
+                <span className="hidden sm:inline">{t('mail:threadList.semanticSearchToggle')}</span>
+              </button>
+            </SearchField.Group>
+          </SearchField>
+
+          <Tooltip delay={400}>
+            <Tooltip.Trigger>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={t('mail:threadList.commandPaletteAria')}
+                className="hidden h-8 min-w-0 shrink-0 px-1.5 text-muted hover:text-foreground md:inline-flex"
+                onPress={onOpenCommand}
+              >
+                <Kbd className="h-5 px-1.5 text-[11px]">⌘K</Kbd>
+              </Button>
+            </Tooltip.Trigger>
+            <Tooltip.Content>
+              <p className="text-xs">{t('mail:threadList.openCommandPalette')}</p>
+            </Tooltip.Content>
+          </Tooltip>
+
+          {pendingApprovalCount > 0 && (
+            <Tooltip delay={300}>
+              <Tooltip.Trigger>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="secondary"
+                  aria-label={t('mail:sidebar.mcpPending')}
+                  className="relative shrink-0 text-warning"
+                  onPress={onOpenMCPApprovals}
+                >
+                  <ShieldExclamation className="size-4" />
+                  <span className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-warning text-[11px] font-bold text-warning-foreground">
+                    {pendingApprovalCount}
+                  </span>
+                </Button>
+              </Tooltip.Trigger>
+              <Tooltip.Content>
+                <p className="text-xs">{t('mail:threadList.mcpPendingTooltip', { count: pendingApprovalCount })}</p>
+              </Tooltip.Content>
+            </Tooltip>
+          )}
+
+          <Button
+            size="sm"
+            variant="secondary"
+            aria-label={t('mail:ai.title')}
+            className={cn(
+              'shrink-0 gap-1 px-2 text-xs md:hidden',
+              aiSidebarOpen ? 'border-accent bg-accent/10 text-accent' : 'text-accent',
+            )}
+            onPress={onToggleAI}
+          >
+            <MagicWand className="size-3.5" />
+            <span>AI</span>
+          </Button>
+
           <Tooltip delay={400}>
             <Tooltip.Trigger>
               <Button
                 isIconOnly
                 size="sm"
-                variant="secondary"
-                aria-label={t('mail:sidebar.expand')}
-                className="text-muted hover:text-foreground"
-                onPress={onToggleSidebar}
+                variant="ghost"
+                aria-label={t('mail:threadList.refreshSyncAria')}
+                className="shrink-0 text-muted hover:text-foreground max-md:border max-md:border-border max-md:bg-surface max-md:text-foreground"
+                onPress={onRefresh}
               >
-                <Bars className="size-4 md:hidden" />
-                <LayoutSideContentLeft className="hidden size-4 md:block" />
+                <ArrowsRotateRight className={cn('size-4', (activeLoading || !!syncingText) && 'animate-spin')} />
               </Button>
             </Tooltip.Trigger>
             <Tooltip.Content>
-              <p className="text-xs">{t('mail:sidebar.expandShortcut')}</p>
+              <p className="text-xs">{t('mail:threadList.syncAllAccounts')}</p>
             </Tooltip.Content>
           </Tooltip>
+
+          <Button
+            size="sm"
+            variant="primary"
+            aria-label={t('mail:actions.compose')}
+            className="shrink-0 gap-1 px-2 text-xs sm:px-2.5 md:hidden"
+            onPress={onCompose}
+          >
+            <PencilToLine className="size-3.5" />
+            <span className="hidden sm:inline">{t('mail:actions.compose')}</span>
+          </Button>
         </div>
 
-        <SearchField
-          fullWidth
-          aria-label={t('mail:threadList.searchAria')}
-          className="min-w-0 flex-1"
-          value={searchQuery}
-          onChange={onSearchChange}
-        >
-          <SearchField.Group className="h-9 w-full min-w-0 md:h-8">
-            <SearchField.SearchIcon />
-            <SearchField.Input
-              id="bryfo-search-input"
-              className="w-full min-w-0"
-              placeholder={
-                semanticMode
-                  ? t('mail:threadList.searchSemanticPlaceholder')
-                  : t('mail:threadList.searchKeywordPlaceholder')
-              }
-            />
-            <SearchField.ClearButton className={cn(!searchQuery && 'hidden')} />
-          </SearchField.Group>
-        </SearchField>
-
-        <Tooltip delay={400}>
-          <Tooltip.Trigger>
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label={t('mail:threadList.commandPaletteAria')}
-              className="hidden h-8 min-w-0 shrink-0 px-1.5 text-muted hover:text-foreground md:inline-flex"
-              onPress={onOpenCommand}
-            >
-              <Kbd className="h-5 px-1.5 text-[10px]">⌘K</Kbd>
-            </Button>
-          </Tooltip.Trigger>
-          <Tooltip.Content>
-            <p className="text-xs">{t('mail:threadList.openCommandPalette')}</p>
-          </Tooltip.Content>
-        </Tooltip>
-
-        {pendingApprovalCount > 0 && (
-          <Tooltip delay={300}>
-            <Tooltip.Trigger>
-              <Button
-                isIconOnly
-                size="sm"
-                variant="secondary"
-                aria-label={t('mail:sidebar.mcpPending')}
-                className="relative shrink-0 text-warning"
-                onPress={onOpenMCPApprovals}
-              >
-                <ShieldExclamation className="size-4" />
-                <span className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-warning text-[10px] font-bold text-warning-foreground">
-                  {pendingApprovalCount}
-                </span>
-              </Button>
-            </Tooltip.Trigger>
-            <Tooltip.Content>
-              <p className="text-xs">{t('mail:threadList.mcpPendingTooltip', { count: pendingApprovalCount })}</p>
-            </Tooltip.Content>
-          </Tooltip>
+        {/* 快捷搜索语法条：仅在聚焦搜索框或已存在筛选词时按需展开 */}
+        {!semanticMode && (searchFocused || searchQuery.trim().length > 0) && (
+          <div className="bryfo-no-scrollbar mb-2 flex items-center gap-1 overflow-x-auto px-1 pb-0.5">
+            {QUICK_FILTERS.map((f) => {
+              const active = hasQueryToken(searchQuery, f.token, f.focusOnly);
+              return (
+                <button
+                  key={f.token}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    const next = toggleQueryToken(searchQuery, f.token, f.focusOnly);
+                    onSearchChange(next);
+                    if (f.focusOnly) {
+                      window.requestAnimationFrame(() => {
+                        const input = document.getElementById('bryfo-search-input') as HTMLInputElement | null;
+                        if (input) {
+                          input.focus();
+                          input.setSelectionRange(next.length, next.length);
+                        }
+                      });
+                    }
+                  }}
+                  className={cn(
+                    'shrink-0 cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] transition-colors',
+                    active
+                      ? 'border-border bg-surface font-semibold text-foreground shadow-xs'
+                      : 'border-border/70 bg-surface-secondary text-muted hover:bg-default hover:text-foreground',
+                  )}
+                >
+                  {t(f.labelKey)}
+                </button>
+              );
+            })}
+          </div>
         )}
-
-        <Button
-          size="sm"
-          variant={aiSidebarOpen ? 'secondary' : 'ghost'}
-          aria-label={t('mail:ai.title')}
-          className="shrink-0 gap-1 px-2 text-xs text-accent md:hidden"
-          onPress={onToggleAI}
-        >
-          <Sparkles className="size-3.5" />
-          <span className="hidden sm:inline">AI</span>
-        </Button>
-
-        <Tooltip delay={400}>
-          <Tooltip.Trigger>
-            <Button
-              isIconOnly
-              size="sm"
-              variant="ghost"
-              aria-label={t('mail:threadList.refreshSyncAria')}
-              className="shrink-0 text-muted hover:text-foreground"
-              onPress={onRefresh}
-            >
-              <ArrowsRotateRight className={cn('size-4', (activeLoading || !!syncingText) && 'animate-spin')} />
-            </Button>
-          </Tooltip.Trigger>
-          <Tooltip.Content>
-            <p className="text-xs">{t('mail:threadList.syncAllAccounts')}</p>
-          </Tooltip.Content>
-        </Tooltip>
-
-        <Button
-          size="sm"
-          variant="primary"
-          aria-label={t('mail:actions.compose')}
-          className="shrink-0 gap-1 px-2 text-xs sm:px-2.5 md:hidden"
-          onPress={onCompose}
-        >
-          <PencilToLine className="size-3.5" />
-          <span className="hidden sm:inline">{t('mail:actions.compose')}</span>
-        </Button>
-      </div>
-
-      {/* 快捷筛选标签 + 语义搜索一键切换 */}
-      <div className="bryfo-no-scrollbar mb-2 flex items-center gap-1 overflow-x-auto px-1 pb-0.5">
-        <button
-          type="button"
-          onClick={() => {
-            setSemanticMode((v) => !v);
-            document.getElementById('bryfo-search-input')?.focus();
-          }}
-          className={cn(
-            'inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors',
-            semanticMode
-              ? 'border-accent/50 bg-accent/15 text-accent'
-              : 'border-border bg-surface/60 text-muted hover:text-foreground',
-          )}
-        >
-          <Sparkles className="size-3" />
-          {t('mail:threadList.semanticSearchToggle')}
-        </button>
-
-        {!semanticMode &&
-          QUICK_FILTERS.map((f) => {
-            const active = hasQueryToken(searchQuery, f.token, f.focusOnly);
-            return (
-              <button
-                key={f.token}
-                type="button"
-                onClick={() => {
-                  const next = toggleQueryToken(searchQuery, f.token, f.focusOnly);
-                  onSearchChange(next);
-                  if (f.focusOnly) {
-                    window.requestAnimationFrame(() => {
-                      const input = document.getElementById('bryfo-search-input') as HTMLInputElement | null;
-                      if (input) {
-                        input.focus();
-                        input.setSelectionRange(next.length, next.length);
-                      }
-                    });
-                  }
-                }}
-                className={cn(
-                  'shrink-0 cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] transition-colors',
-                  active
-                    ? 'border-foreground/30 bg-surface font-medium text-foreground shadow-xs'
-                    : 'border-transparent bg-default/50 text-muted hover:bg-default hover:text-foreground',
-                )}
-              >
-                {t(f.labelKey)}
-              </button>
-            );
-          })}
       </div>
 
       {/* 自定义文件夹标题条 */}
@@ -894,10 +911,10 @@ export function ThreadList({
                 type="button"
                 onClick={() => onCategoryChange(c.key)}
                 className={cn(
-                  'relative z-10 shrink-0 cursor-pointer rounded-xl px-2.5 py-1 text-xs transition-colors',
+                  'relative z-10 shrink-0 cursor-pointer rounded-xl border px-2.5 py-1 text-xs transition-colors',
                   active
-                    ? 'bg-surface font-medium text-foreground shadow-surface'
-                    : 'text-muted hover:text-foreground',
+                    ? 'border-border bg-surface font-semibold text-foreground shadow-surface'
+                    : 'border-transparent text-muted hover:text-foreground',
                 )}
               >
                 {t(c.labelKey)}
@@ -1002,10 +1019,18 @@ export function ThreadList({
                     <div
                       onClick={() => onSelectThreadById?.(hit.thread_id)}
                       className={cn(
-                        'flex cursor-pointer items-start gap-3 rounded-2xl p-3 transition-colors outline-none focus-within:ring-2 focus-within:ring-accent',
-                        isSelected ? 'bg-surface shadow-surface' : 'hover:bg-default/60',
+                        'relative flex cursor-pointer items-start gap-3 rounded-2xl p-3 transition-colors outline-none focus-within:ring-2 focus-within:ring-accent',
+                        isSelected
+                          ? 'bg-accent/[0.08] shadow-surface ring-1 ring-inset ring-accent/35 dark:bg-accent/[0.14]'
+                          : 'hover:bg-default/60',
                       )}
                     >
+                      {isSelected && (
+                        <span
+                          aria-hidden
+                          className="pointer-events-none absolute top-3 bottom-3 left-0 w-[3px] rounded-r-full bg-accent"
+                        />
+                      )}
                       <SenderAvatar name={sender} email={hit.from_email} size="md" className="mt-0.5 shrink-0" />
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <div className="flex items-center justify-between gap-2">
@@ -1020,11 +1045,11 @@ export function ThreadList({
                             event.stopPropagation();
                             onSelectThreadById?.(hit.thread_id);
                           }}
-                          className="w-full cursor-pointer truncate text-left text-xs font-medium text-foreground outline-none focus-visible:underline"
+                          className="w-full cursor-pointer truncate text-left text-[13px] leading-snug font-medium text-foreground outline-none focus-visible:underline"
                         >
                           {hit.subject || t('mail:ai.noSubject')}
                         </button>
-                        <Description className="line-clamp-2 text-xs text-muted">{hit.snippet}</Description>
+                        <Description className="line-clamp-2 text-xs leading-snug text-muted">{hit.snippet}</Description>
                         {hit.otp_code && activeFolder !== 'spam' && activeFolder !== 'trash' && (
                           <OTPButton
                             key={hit.otp_code}
@@ -1034,10 +1059,10 @@ export function ThreadList({
                           />
                         )}
                         <div className="mt-1 flex items-center gap-1.5">
-                          <Chip size="sm" color="accent" variant="soft" className="h-5 text-[10px]">
+                          <Chip size="sm" color="accent" variant="soft" className="h-5 text-[11px]">
                             {t(`mail:threadList.matchSource.${hit.match_source}`, { defaultValue: hit.match_source })}
                           </Chip>
-                          <span className="font-mono text-[10px] text-muted tabular-nums">
+                          <span className="font-mono text-[11px] text-muted tabular-nums">
                             {t('mail:threadList.relevance', {
                               score: Math.round(Math.min(1, Math.max(0, hit.score)) * 100),
                             })}
@@ -1087,6 +1112,14 @@ export function ThreadList({
               const senderEmail = firstParticipant?.email || item.primary_sender;
               const swipeOffset = swipeVisual?.id === item.id ? swipeVisual.offsetX : 0;
               const swipeReady = Math.abs(swipeOffset) >= SWIPE_COMMIT_PX;
+              const showRowCategory = Boolean(
+                item.ai_category &&
+                  item.ai_category !== 'primary' &&
+                  (activeFolder !== 'inbox' || Boolean(folderId)),
+              );
+              const allItemLabels = item.labels ?? [];
+              const visibleLabels = allItemLabels.slice(0, 2);
+              const hiddenLabels = allItemLabels.slice(2);
 
               return (
                 <li
@@ -1203,10 +1236,18 @@ export function ThreadList({
                     }
                     className={cn(
                       'group relative flex cursor-pointer items-start gap-3 rounded-2xl bg-background p-3 transition-colors outline-none focus-within:ring-2 focus-within:ring-accent',
-                      isSelected ? 'bg-surface shadow-surface' : 'hover:bg-default/60',
+                      isSelected
+                        ? 'bg-accent/[0.08] shadow-surface ring-1 ring-inset ring-accent/35 dark:bg-accent/[0.14]'
+                        : 'hover:bg-default/60',
                       isChecked && 'ring-1 ring-accent/50',
                     )}
                   >
+                    {isSelected && (
+                      <span
+                        aria-hidden
+                        className="pointer-events-none absolute top-3 bottom-3 left-0 w-[3px] rounded-r-full bg-accent"
+                      />
+                    )}
                     {/* 头像 + hover/多选状态多选框 */}
                     <div className="relative mt-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                       <SenderAvatar
@@ -1262,21 +1303,43 @@ export function ThreadList({
                           )}
                           <span
                             className={cn(
-                              'truncate text-sm leading-tight text-foreground',
-                              isUnread ? 'font-semibold' : 'font-normal',
+                              'truncate text-sm leading-snug',
+                              isUnread ? 'font-semibold text-foreground' : 'font-medium text-foreground/90',
                             )}
                           >
                             {sender}
                           </span>
                           {item.message_count > 1 && (
-                            <Chip size="sm" variant="soft" className="h-4 shrink-0 px-1 text-[10px] tabular-nums">
+                            <Chip size="sm" variant="soft" className="h-4.5 shrink-0 px-1.5 text-[11px] tabular-nums">
                               {item.message_count}
                             </Chip>
                           )}
                         </div>
 
-                        {/* 默认显示附件与相对时间；桌面端 hover 时就地替换为同行紧凑操作按钮，不遮挡标题或正文 */}
+                        {/* 默认显示账号短标识、附件与相对时间；桌面端 hover 时就地替换为同行紧凑操作按钮 */}
                         <div className="flex shrink-0 items-center gap-1.5 md:group-hover:hidden">
+                          {showAccountBadge && item.account_email && (
+                            <Tooltip delay={200}>
+                              <Tooltip.Trigger
+                                aria-label={t('mail:threadList.accountBadgeTooltip', { email: item.account_email })}
+                                className="inline-flex max-w-[76px] shrink-0 items-center gap-1 text-[11px] font-medium text-muted outline-none"
+                              >
+                                <span
+                                  aria-hidden
+                                  className="size-1.5 shrink-0 rounded-full"
+                                  style={{ backgroundColor: item.account_color || 'var(--accent)' }}
+                                />
+                                <span className="truncate">
+                                  {formatShortAccountPrefix(item.account_name, item.account_email)}
+                                </span>
+                              </Tooltip.Trigger>
+                              <Tooltip.Content>
+                                <p className="text-xs">
+                                  {t('mail:threadList.accountBadgeTooltip', { email: item.account_email })}
+                                </p>
+                              </Tooltip.Content>
+                            </Tooltip>
+                          )}
                           {item.has_attachments && (
                             <Tooltip delay={200}>
                               <Tooltip.Trigger
@@ -1415,88 +1478,90 @@ export function ThreadList({
                           handleRowPointerSelect(item);
                         }}
                         className={cn(
-                          'w-full cursor-pointer truncate pr-7 text-left text-xs leading-tight outline-none focus-visible:text-accent focus-visible:underline',
-                          isUnread ? 'font-medium text-foreground' : 'text-muted',
+                          'w-full cursor-pointer truncate pr-7 text-left text-[13px] leading-snug outline-none focus-visible:text-accent focus-visible:underline',
+                          isUnread ? 'font-semibold text-foreground' : 'font-normal text-foreground/88',
                         )}
                       >
                         {item.subject || t('mail:ai.noSubject')}
                       </button>
 
-                      <Description className="truncate pr-7 text-xs leading-tight text-muted">
+                      <Description className="truncate pr-7 text-xs leading-snug text-muted">
                         {item.snippet}
                       </Description>
-                      {item.otp_code && activeFolder !== 'spam' && activeFolder !== 'trash' && (
-                        <OTPButton
-                          key={item.otp_code}
-                          code={item.otp_code}
-                          unread={isUnread}
-                          onCopy={() => onCopyOTP(item.id, item.otp_code!, isUnread)}
-                        />
-                      )}
 
-                      {((showAccountBadge && Boolean(item.account_email)) ||
+                      {((Boolean(item.otp_code) && activeFolder !== 'spam' && activeFolder !== 'trash') ||
                         Boolean(item.snoozed_until) ||
                         Boolean(item.followup_triggered) ||
                         Boolean(item.followup_at) ||
-                        Boolean(item.ai_category && item.ai_category !== 'primary') ||
-                        Boolean(item.labels && item.labels.length > 0)) && (
+                        showRowCategory ||
+                        visibleLabels.length > 0) && (
                         <div className="mt-1 flex flex-wrap items-center gap-1 pr-6">
-                          {showAccountBadge && item.account_email && (
+                          {item.otp_code && activeFolder !== 'spam' && activeFolder !== 'trash' && (
+                            <OTPButton
+                              key={item.otp_code}
+                              code={item.otp_code}
+                              unread={isUnread}
+                              onCopy={() => onCopyOTP(item.id, item.otp_code!, isUnread)}
+                            />
+                          )}
+                          {item.snoozed_until && (
+                            <span className="inline-flex h-5 items-center gap-1 rounded-md border border-border/70 bg-surface-secondary px-1.5 text-[11px] text-muted">
+                              <Clock className="size-2.5 shrink-0" />
+                              {t('mail:threadList.snoozedChip')}
+                            </span>
+                          )}
+                          {item.followup_triggered ? (
+                            <span className="inline-flex h-5 items-center gap-1 rounded-md border border-warning/60 bg-warning/12 px-1.5 text-[11px] font-medium text-warning">
+                              <ClockArrowRotateLeft className="size-2.5 shrink-0" />
+                              {t('mail:threadList.followupOverdueChip')}
+                            </span>
+                          ) : item.followup_at ? (
+                            <span className="inline-flex h-5 items-center gap-1 rounded-md border border-border/70 bg-surface-secondary px-1.5 text-[11px] text-muted">
+                              <Clock className="size-2.5 shrink-0" />
+                              {t('mail:threadList.followupScheduledChip', {
+                                time: formatRelativeTime(item.followup_at, i18n.language),
+                              })}
+                            </span>
+                          ) : null}
+                          {showRowCategory && item.ai_category && (
+                            <Chip size="sm" variant="soft" className="h-5 text-[11px]">
+                              {t(`mail:threadList.categories.${item.ai_category}`, { defaultValue: item.ai_category })}
+                            </Chip>
+                          )}
+                          {visibleLabels.map((lb) => (
+                            <span
+                              key={lb.id}
+                              className="inline-flex h-5 max-w-[120px] items-center gap-1 rounded-md border border-border/70 bg-surface-secondary px-1.5 text-[11px] font-medium text-foreground/85"
+                            >
+                              <span
+                                aria-hidden
+                                className="h-2.5 w-1 shrink-0 rounded-xs"
+                                style={{ backgroundColor: lb.color_hex }}
+                              />
+                              <span className="truncate">{lb.name}</span>
+                            </span>
+                          ))}
+                          {hiddenLabels.length > 0 && (
                             <Tooltip delay={200}>
                               <Tooltip.Trigger
-                                aria-label={t('mail:threadList.accountBadgeTooltip', { email: item.account_email })}
-                                className="inline-flex h-5 max-w-[128px] shrink-0 items-center gap-1 rounded-md border border-border/70 bg-surface-secondary px-1.5 text-[10px] font-medium text-muted outline-none"
+                                aria-label={t('mail:threadList.moreLabelsTooltip', {
+                                  count: hiddenLabels.length,
+                                  names: hiddenLabels.map((l) => l.name).join(', '),
+                                })}
+                                className="inline-flex h-5 shrink-0 items-center rounded-md border border-border/70 bg-surface-secondary px-1.5 text-[11px] font-medium text-muted tabular-nums outline-none"
                               >
-                                <span
-                                  aria-hidden
-                                  className="h-2.5 w-1 shrink-0 rounded-xs"
-                                  style={{ backgroundColor: item.account_color }}
-                                />
-                                <span className="truncate">
-                                  {item.account_name?.trim() || item.account_email.split('@')[0] || item.account_email}
-                                </span>
+                                {t('mail:threadList.moreLabelsCount', { count: hiddenLabels.length })}
                               </Tooltip.Trigger>
                               <Tooltip.Content>
                                 <p className="text-xs">
-                                  {t('mail:threadList.accountBadgeTooltip', { email: item.account_email })}
+                                  {t('mail:threadList.moreLabelsTooltip', {
+                                    count: hiddenLabels.length,
+                                    names: hiddenLabels.map((l) => l.name).join(', '),
+                                  })}
                                 </p>
                               </Tooltip.Content>
                             </Tooltip>
                           )}
-                          {item.snoozed_until && (
-                            <Chip size="sm" color="warning" variant="soft" className="h-5 text-[10px]">
-                              <Clock className="size-2.5" />
-                              {t('mail:threadList.snoozedChip')}
-                            </Chip>
-                          )}
-                          {item.followup_triggered ? (
-                            <Chip size="sm" color="warning" variant="soft" className="h-5 text-[10px]">
-                              <ClockArrowRotateLeft className="size-2.5" />
-                              {t('mail:threadList.followupOverdueChip')}
-                            </Chip>
-                          ) : item.followup_at ? (
-                            <Chip size="sm" variant="soft" className="h-5 text-[10px] text-muted">
-                              <Clock className="size-2.5" />
-                              {t('mail:threadList.followupScheduledChip', {
-                                time: formatRelativeTime(item.followup_at, i18n.language),
-                              })}
-                            </Chip>
-                          ) : null}
-                          {item.ai_category && item.ai_category !== 'primary' && (
-                            <Chip size="sm" variant="soft" className="h-5 text-[10px]">
-                              {t(`mail:threadList.categories.${item.ai_category}`, { defaultValue: item.ai_category })}
-                            </Chip>
-                          )}
-                          {item.labels?.map((lb) => (
-                            <span
-                              key={lb.id}
-                              className="inline-flex h-5 items-center gap-1 rounded-full px-2 text-[10px] font-medium"
-                              style={{ backgroundColor: `${lb.color_hex}20`, color: lb.color_hex }}
-                            >
-                              <span className="size-1.5 rounded-full" style={{ backgroundColor: lb.color_hex }} />
-                              {lb.name}
-                            </span>
-                          ))}
                         </div>
                       )}
                     </div>

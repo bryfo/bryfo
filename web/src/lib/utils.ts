@@ -70,12 +70,26 @@ export function formatBytes(bytes: number): string {
 }
 
 export function initialsOf(name: string, email: string): string {
-  const src = (name || email || '?').trim();
-  const parts = src.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[1][0]).toUpperCase();
+  const rawName = (name || '').trim();
+  const cleanedName = rawName
+    .replace(/\([^)]*\)|（[^）]*）|\[[^\]]*\]|<[^>]*>/g, ' ')
+    .trim();
+  const base =
+    cleanedName ||
+    rawName ||
+    (email || '').trim().split('@')[0] ||
+    '';
+  const tokens = base.match(/[\p{L}\p{N}]+/gu) ?? [];
+  const firstToken = tokens[0];
+  const secondToken = tokens[1];
+  if (firstToken && secondToken) {
+    return ((Array.from(firstToken)[0] ?? '') + (Array.from(secondToken)[0] ?? '')).toUpperCase();
   }
-  return src.slice(0, 2).toUpperCase();
+  if (firstToken) {
+    return Array.from(firstToken).slice(0, 2).join('').toUpperCase();
+  }
+  const fallback = Array.from((name || email || '?').trim())[0];
+  return (fallback || '?').toUpperCase();
 }
 
 export function splitAddresses(raw: string): string[] {
@@ -83,4 +97,14 @@ export function splitAddresses(raw: string): string[] {
     .split(/[,;，；\s]+/)
     .map((s) => s.trim())
     .filter((s) => s.includes('@'));
+}
+
+export function formatShortAccountPrefix(accountName?: string, accountEmail?: string): string {
+  const name = accountName?.trim() ?? '';
+  if (name && !name.includes('@')) {
+    return name;
+  }
+  const email = (accountEmail || name).trim();
+  if (!email) return '';
+  return email.split('@')[0] || email;
 }

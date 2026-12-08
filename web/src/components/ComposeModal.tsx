@@ -1150,7 +1150,8 @@ export function ComposeModal({
                       aria-label={t('mail:compose.insertTemplateAria')}
                       placeholder={t('mail:compose.templatePlaceholder')}
                       variant="secondary"
-                      className="w-28 sm:w-32"
+                      style={{ width: 'auto' }}
+                      className="max-w-[148px] shrink-0"
                       value={null}
                       onChange={(val) => {
                         const tpl = templates.find((item) => item.id === String(val));
@@ -1159,9 +1160,9 @@ export function ComposeModal({
                         }
                       }}
                     >
-                      <Select.Trigger className="h-8 text-xs">
-                        <FileCode className="size-3.5 text-muted" />
-                        <Select.Value />
+                      <Select.Trigger className="h-8 gap-1.5 px-2.5 text-xs">
+                        <FileCode className="size-3.5 shrink-0 text-muted" />
+                        <Select.Value className="truncate" />
                         <Select.Indicator />
                       </Select.Trigger>
                       <Select.Popover>
@@ -1205,7 +1206,7 @@ export function ComposeModal({
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
-                className={`relative flex flex-col gap-3.5 rounded-2xl pb-2 transition-colors ${
+                className={`relative flex flex-col gap-2.5 rounded-2xl pb-2 transition-colors ${
                   draggingFiles ? 'ring-2 ring-accent ring-offset-2 ring-offset-background' : ''
                 }`}
               >
@@ -1319,11 +1320,15 @@ export function ComposeModal({
                 )}
 
                 <div className="flex flex-col gap-2">
-                  <div className="flex items-end gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-14 shrink-0 text-xs font-medium text-muted">
+                      {t('mail:compose.fromAccount')}
+                    </span>
                     <Select
+                      aria-label={t('mail:compose.fromAccount')}
                       fullWidth
-                      variant="secondary"
-                      className="flex-1"
+                      variant="primary"
+                      className="min-w-0 flex-1"
                       value={accountId || null}
                       onChange={(k) => {
                         const nextId = String(k ?? '');
@@ -1340,15 +1345,14 @@ export function ComposeModal({
                         }
                       }}
                     >
-                      <Label>{t('mail:compose.fromAccount')}</Label>
-                      <Select.Trigger>
-                        <Select.Value />
+                      <Select.Trigger className="h-9 text-xs">
+                        <Select.Value className="truncate" />
                         <Select.Indicator />
                       </Select.Trigger>
                       <Select.Popover>
                         <ListBox>
                           {accounts.map((a) => (
-                            <ListBox.Item key={a.id} id={a.id} textValue={`${a.display_name} ${a.email}`}>
+                            <ListBox.Item key={a.id} id={a.id} textValue={`${a.display_name} <${a.email}>`}>
                               <span className="size-2 rounded-full" style={{ backgroundColor: a.color_hex }} />
                               <Label>
                                 {a.display_name} &lt;{a.email}&gt;
@@ -1366,7 +1370,7 @@ export function ComposeModal({
                             size="sm"
                             variant="secondary"
                             isPending={generatingAlias}
-                            className="shrink-0"
+                            className="h-9 shrink-0"
                             onPress={() => void handleGeneratePrivacyAlias()}
                           >
                             {generatingAlias ? <Spinner size="sm" color="current" /> : <Shield className="size-3.5" />}
@@ -1381,38 +1385,44 @@ export function ComposeModal({
                   </div>
 
                   {sendAsAliases.length > 0 && selectedAccount && (
-                    <Select
-                      fullWidth
-                      variant="secondary"
-                      value={fromAlias || selectedAccount.email}
-                      onChange={(k) => {
-                        const picked = String(k ?? '');
-                        setFromAlias(picked === selectedAccount.email ? '' : picked);
-                        markDirty();
-                      }}
-                    >
-                      <Label>{t('mail:compose.sendAsLabel')}</Label>
-                      <Select.Trigger>
-                        <At className="size-3.5 text-muted" />
-                        <Select.Value />
-                        <Select.Indicator />
-                      </Select.Trigger>
-                      <Select.Popover>
-                        <ListBox>
-                          <ListBox.Item id={selectedAccount.email} textValue={selectedAccount.email}>
-                            <Label>
-                              {selectedAccount.email}
-                              {t('mail:compose.primaryAddressTag')}
-                            </Label>
-                          </ListBox.Item>
-                          {sendAsAliases.map((al) => (
-                            <ListBox.Item key={al} id={al} textValue={al}>
-                              <Label>{al}</Label>
+                    <div className="flex items-center gap-2">
+                      <span className="w-14 shrink-0 text-xs font-medium text-muted">
+                        {t('mail:compose.sendAsLabel')}
+                      </span>
+                      <Select
+                        aria-label={t('mail:compose.sendAsLabel')}
+                        fullWidth
+                        variant="primary"
+                        className="min-w-0 flex-1"
+                        value={fromAlias || selectedAccount.email}
+                        onChange={(k) => {
+                          const picked = String(k ?? '');
+                          setFromAlias(picked === selectedAccount.email ? '' : picked);
+                          markDirty();
+                        }}
+                      >
+                        <Select.Trigger className="h-9 gap-1.5 text-xs">
+                          <At className="size-3.5 shrink-0 text-muted" />
+                          <Select.Value className="truncate" />
+                          <Select.Indicator />
+                        </Select.Trigger>
+                        <Select.Popover>
+                          <ListBox>
+                            <ListBox.Item id={selectedAccount.email} textValue={selectedAccount.email}>
+                              <Label>
+                                {selectedAccount.email}
+                                {t('mail:compose.primaryAddressTag')}
+                              </Label>
                             </ListBox.Item>
-                          ))}
-                        </ListBox>
-                      </Select.Popover>
-                    </Select>
+                            {sendAsAliases.map((al) => (
+                              <ListBox.Item key={al} id={al} textValue={al}>
+                                <Label>{al}</Label>
+                              </ListBox.Item>
+                            ))}
+                          </ListBox>
+                        </Select.Popover>
+                      </Select>
+                    </div>
                   )}
 
                   {generatedAlias && (
@@ -1452,10 +1462,11 @@ export function ComposeModal({
                 </div>
 
                 <div className="space-y-2">
-                  <div className="flex items-end gap-2">
+                  <div className="flex items-center gap-2">
                     <AddressChipInput
                       id="compose-to"
                       name="to"
+                      inlineLabel
                       label={t('mail:compose.toLabel')}
                       placeholder={t('mail:compose.toPlaceholder')}
                       value={toList}
@@ -1467,20 +1478,26 @@ export function ComposeModal({
                         setToRawInput(raw);
                         if (raw.trim()) markDirty();
                       }}
-                      className="flex-1"
+                      className="min-w-0 flex-1"
                     />
                     {!showCcBcc && (
-                      <Button size="sm" variant="ghost" onPress={() => setShowCcBcc(true)}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 shrink-0 px-2 text-xs text-muted hover:text-foreground"
+                        onPress={() => setShowCcBcc(true)}
+                      >
                         {t('mail:compose.ccBccToggle')}
                       </Button>
                     )}
                   </div>
 
                   {showCcBcc && (
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className="flex flex-col gap-2">
                       <AddressChipInput
                         id="compose-cc"
                         name="cc"
+                        inlineLabel
                         label={t('mail:compose.ccLabel')}
                         placeholder={t('mail:compose.optionalPlaceholder')}
                         value={ccList}
@@ -1496,6 +1513,7 @@ export function ComposeModal({
                       <AddressChipInput
                         id="compose-bcc"
                         name="bcc"
+                        inlineLabel
                         label={t('mail:compose.bccLabel')}
                         placeholder={t('mail:compose.optionalPlaceholder')}
                         value={bccList}
@@ -1519,15 +1537,21 @@ export function ComposeModal({
                     setSubject(val);
                     markDirty();
                   }}
+                  className="flex flex-row items-center gap-2 space-y-0"
                 >
-                  <Label>{t('mail:compose.subjectLabel')}</Label>
-                  <Input placeholder={t('mail:compose.subjectPlaceholder')} variant="secondary" />
+                  <Label className="w-14 shrink-0 text-xs font-medium text-muted">
+                    {t('mail:compose.subjectLabel')}
+                  </Label>
+                  <Input
+                    placeholder={t('mail:compose.subjectPlaceholder')}
+                    variant="primary"
+                    className="h-9 min-w-0 flex-1 text-xs"
+                  />
                 </TextField>
 
                 <div>
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <Label className="block">{t('mail:compose.bodyLabel')}</Label>
-                    {hasSignature && (
+                  {hasSignature && (
+                    <div className="mb-1 flex items-center justify-end">
                       <Button
                         size="sm"
                         variant="ghost"
@@ -1536,10 +1560,10 @@ export function ComposeModal({
                       >
                         {t('mail:compose.insertSignature')}
                       </Button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                   <RichEditor
-                    minHeightClass="min-h-[200px]"
+                    minHeightClass="min-h-[210px] [--tiptap-min-h:210px]"
                     initialHTML={initialDraft?.body_html ? sanitizeDraftBodyHtml(initialDraft.body_html) : ''}
                     externalHTML={editorExtHTML}
                     externalVersion={editorExtVer}
@@ -1560,7 +1584,7 @@ export function ComposeModal({
                           onClick={() => setQuoteExpanded((v) => !v)}
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-muted transition-colors hover:bg-default/60 hover:text-foreground"
                         >
-                          <span className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] leading-none">
+                          <span className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[11px] leading-none">
                             ⋯
                           </span>
                           <span>
@@ -1632,7 +1656,9 @@ export function ComposeModal({
                             <Paperclip className="size-3 text-muted" />
                             <Chip.Label className="max-w-[160px] truncate">{att.filename}</Chip.Label>
                             {att.size_bytes > 0 && (
-                              <span className="font-mono text-[10px] text-muted">{formatBytes(att.size_bytes)}</span>
+                              <span className="font-mono text-[11px] text-muted tabular-nums">
+                                {formatBytes(att.size_bytes)}
+                              </span>
                             )}
                             <button
                               type="button"
@@ -1651,7 +1677,7 @@ export function ComposeModal({
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-default/50 px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-default/40 px-3 py-1.5">
                   <Switch size="sm" isSelected={scheduleEnabled} onChange={setScheduleEnabled}>
                     <Switch.Content>
                       <Switch.Control>
@@ -1727,7 +1753,8 @@ export function ComposeModal({
                 <Select
                   aria-label={t('mail:compose.followupLabel')}
                   variant="secondary"
-                  className="w-32 sm:w-36"
+                  style={{ width: 'auto' }}
+                  className="max-w-[168px] shrink-0"
                   value={followupDays}
                   onChange={(val) => {
                     if (val != null && !Array.isArray(val)) {
@@ -1735,14 +1762,14 @@ export function ComposeModal({
                     }
                   }}
                 >
-                  <Select.Trigger className="h-8 text-xs">
+                  <Select.Trigger className="h-8 gap-1.5 px-2.5 text-xs">
                     <ClockArrowRotateLeft
                       className={cn(
                         'size-3.5 shrink-0',
                         followupDays !== 'off' ? 'text-accent' : 'text-muted',
                       )}
                     />
-                    <Select.Value />
+                    <Select.Value className="truncate" />
                     <Select.Indicator />
                   </Select.Trigger>
                   <Select.Popover className="z-[100010]">

@@ -354,7 +354,7 @@ function SidebarInner({
           </Tooltip>
         )}
 
-        <Separator className="my-2 w-7" />
+        <Separator className="my-2 w-6 bg-border/40" />
 
         <ScrollShadow hideScrollBar className="flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto px-1.5">
           {/* 账号列表（纯 GPU 合成层滑动高亮） */}
@@ -363,7 +363,7 @@ function SidebarInner({
               <span
                 aria-hidden
                 style={{ transform: `translate3d(0, ${activeScopeIndex * ITEM_STRIDE_RAIL}px, 0)` }}
-                className="pointer-events-none absolute top-0 left-0 size-9 rounded-xl bg-surface shadow-surface transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] will-change-transform"
+                className="bryfo-nav-active-pill pointer-events-none absolute top-0 left-0 size-9 rounded-xl transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] will-change-transform"
               />
             )}
 
@@ -424,7 +424,7 @@ function SidebarInner({
             })}
           </div>
 
-          <Separator className="my-2 w-7" />
+          <Separator className="my-2 w-6 bg-border/40" />
 
           {/* 文件夹图标（纯 GPU 合成层滑动高亮） */}
           <div className="relative flex flex-col items-center gap-1">
@@ -432,7 +432,7 @@ function SidebarInner({
               <span
                 aria-hidden
                 style={{ transform: `translate3d(0, ${activeFolderIndex * ITEM_STRIDE_RAIL}px, 0)` }}
-                className="pointer-events-none absolute top-0 left-0 size-9 rounded-xl bg-surface shadow-surface transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] will-change-transform"
+                className="bryfo-nav-active-pill pointer-events-none absolute top-0 left-0 size-9 rounded-xl transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] will-change-transform"
               />
             )}
 
@@ -486,7 +486,7 @@ function SidebarInner({
 
           {visibleCustomFolders.length > 0 && (
             <>
-              <Separator className="my-2 w-7" />
+              <Separator className="my-2 w-6 bg-border/40" />
               <div className="relative flex flex-col items-center gap-1">
                 {visibleCustomFolders.map((cf) => {
                   const isSelected = activeFolderId === cf.id;
@@ -503,7 +503,7 @@ function SidebarInner({
                           className={cn(
                             'relative z-10 flex size-9 cursor-pointer items-center justify-center rounded-xl transition-colors duration-150',
                             isSelected
-                              ? 'bg-surface text-foreground shadow-surface'
+                              ? 'bryfo-nav-active-pill text-foreground'
                               : 'text-muted hover:bg-default/60 hover:text-foreground',
                           )}
                         >
@@ -527,7 +527,7 @@ function SidebarInner({
           )}
         </ScrollShadow>
 
-        <div className="mt-2 flex flex-col items-center gap-1 border-t border-border/70 pt-2">
+        <div className="mt-2 flex flex-col items-center gap-1 border-t border-border/40 pt-2">
           {onOpenSubscriptions && (
             <Tooltip delay={250}>
               <Tooltip.Trigger>
@@ -654,7 +654,7 @@ function SidebarInner({
   return (
     <div className="flex h-full w-full flex-col select-none">
       {/* 顶部用户信息 + 折叠到迷你图标栏按钮 */}
-      <div className="flex items-center justify-between gap-2 px-3 pt-3.5 pb-2">
+      <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-1.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <Avatar size="sm" className="size-9 shrink-0">
             <Avatar.Fallback className="bg-accent text-xs font-semibold text-accent-foreground">
@@ -693,7 +693,7 @@ function SidebarInner({
       </div>
 
       {/* 写信主按钮 + AI 助手 / MCP 审批入口 */}
-      <div className="space-y-1.5 px-3 py-2">
+      <div className="space-y-1 px-3 py-1.5">
         <Button
           fullWidth
           size="sm"
@@ -721,7 +721,7 @@ function SidebarInner({
             <Sparkles className="size-4 text-accent" />
             <span>{t('mail:ai.title')}</span>
           </span>
-          <Kbd className="text-[10px]">⌘J</Kbd>
+          <Kbd className="text-[11px]">⌘J</Kbd>
         </Button>
 
         {pendingApprovalCount > 0 && (
@@ -746,12 +746,14 @@ function SidebarInner({
         )}
       </div>
 
-      <ScrollShadow hideScrollBar className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
-        <div className="space-y-4 pb-3">
+      <ScrollShadow hideScrollBar className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5">
+        <div className="space-y-3.5 pb-2">
           {/* 多账号统一视图 */}
           <div>
             <div className="mb-1 flex items-center justify-between px-2">
-              <span className="text-[11px] font-medium text-muted">{t('mail:sidebar.accountsSection')}</span>
+              <span className="text-[11px] font-semibold tracking-wide text-muted">
+                {t('mail:sidebar.accountsSection')}
+              </span>
               <Tooltip delay={400}>
                 <Tooltip.Trigger>
                   <Button
@@ -780,7 +782,7 @@ function SidebarInner({
                 <span
                   aria-hidden
                   style={{ transform: `translate3d(0, ${activeScopeIndex * ITEM_STRIDE_EXPANDED}px, 0)` }}
-                  className="pointer-events-none absolute top-0 right-0 left-0 h-9 rounded-xl bg-surface shadow-surface transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] will-change-transform"
+                  className="bryfo-nav-active-pill pointer-events-none absolute top-0 right-0 left-0 h-9 rounded-xl transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] will-change-transform"
                 />
               )}
 
@@ -793,12 +795,12 @@ function SidebarInner({
                 className={cn(
                   'relative z-10 flex h-9 w-full cursor-pointer items-center justify-between rounded-xl px-2.5 text-xs transition-colors duration-150',
                   activeScope === 'all'
-                    ? 'font-medium text-foreground'
+                    ? 'font-semibold text-foreground'
                     : 'font-normal text-muted hover:bg-default/50 hover:text-foreground',
                 )}
               >
                 <span className="flex min-w-0 items-center gap-2.5">
-                  <Layers className="size-4 shrink-0" />
+                  <Layers className={cn('size-4 shrink-0', activeScope === 'all' && 'text-accent')} />
                   <span className="truncate">{t('mail:sidebar.allAccounts')}</span>
                 </span>
                 {(unread?.total_inbox ?? 0) > 0 && (
@@ -834,7 +836,7 @@ function SidebarInner({
                       className={cn(
                         'flex h-9 min-w-0 flex-1 cursor-pointer items-center justify-between rounded-xl px-2.5 text-xs transition-colors duration-150',
                         isSelected
-                          ? 'font-medium text-foreground'
+                          ? 'font-semibold text-foreground'
                           : 'font-normal text-muted hover:bg-default/50 hover:text-foreground',
                       )}
                     >
@@ -913,18 +915,18 @@ function SidebarInner({
             </div>
           </div>
 
-          <Separator />
-
           {/* 文件夹列表 */}
           <div>
-            <div className="mb-1 px-2 text-[11px] font-medium text-muted">{t('mail:sidebar.foldersSection')}</div>
+            <div className="mb-1 px-2 text-[11px] font-semibold tracking-wide text-muted">
+              {t('mail:sidebar.foldersSection')}
+            </div>
             <nav aria-label={t('mail:sidebar.foldersAria')} className="relative space-y-0.5">
               {/* 纯 GPU 合成层滑动高亮底板 */}
               {activeFolderIndex >= 0 && (
                 <span
                   aria-hidden
                   style={{ transform: `translate3d(0, ${activeFolderIndex * ITEM_STRIDE_EXPANDED}px, 0)` }}
-                  className="pointer-events-none absolute top-0 right-0 left-0 h-9 rounded-xl bg-surface shadow-surface transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] will-change-transform"
+                  className="bryfo-nav-active-pill pointer-events-none absolute top-0 right-0 left-0 h-9 rounded-xl transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] will-change-transform"
                 />
               )}
 
@@ -956,12 +958,17 @@ function SidebarInner({
                     className={cn(
                       'relative z-10 flex h-9 w-full cursor-pointer items-center justify-between rounded-xl px-2.5 text-xs transition-colors duration-150',
                       isSelected
-                        ? 'font-medium text-foreground'
+                        ? 'font-semibold text-foreground'
                         : 'font-normal text-muted hover:bg-default/50 hover:text-foreground',
                     )}
                   >
                     <span className="flex items-center gap-2.5">
-                      <Icon className={cn('size-4 shrink-0', isDueWarning && 'text-warning')} />
+                      <Icon
+                        className={cn(
+                          'size-4 shrink-0',
+                          isDueWarning ? 'text-warning' : isSelected && 'text-accent',
+                        )}
+                      />
                       <span>{t(labelKey)}</span>
                     </span>
                     {badge && badge > 0 ? (
@@ -983,10 +990,9 @@ function SidebarInner({
           {/* 自定义文件夹（按账号） */}
           {accounts.length > 0 && (
             <>
-              <Separator />
               <div>
                 <div className="mb-1 flex items-center justify-between px-2">
-                  <span className="text-[11px] font-medium text-muted">
+                  <span className="text-[11px] font-semibold tracking-wide text-muted">
                     {t('mail:customFolders.sectionTitle')}
                   </span>
                   <Tooltip delay={400}>
@@ -1018,7 +1024,7 @@ function SidebarInner({
                         style={{
                           transform: `translate3d(0, ${activeCustomFolderIndex * ITEM_STRIDE_EXPANDED}px, 0)`,
                         }}
-                        className="pointer-events-none absolute top-0 right-0 left-0 h-9 rounded-xl bg-surface shadow-surface transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] will-change-transform"
+                        className="bryfo-nav-active-pill pointer-events-none absolute top-0 right-0 left-0 h-9 rounded-xl transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] will-change-transform"
                       />
                     )}
                     {visibleCustomFolders.map((cf) => {
@@ -1036,7 +1042,7 @@ function SidebarInner({
                             className={cn(
                               'flex h-9 min-w-0 flex-1 cursor-pointer items-center justify-between rounded-xl px-2.5 text-xs transition-colors duration-150',
                               isSelected
-                                ? 'font-medium text-foreground'
+                                ? 'font-semibold text-foreground'
                                 : 'font-normal text-muted hover:bg-default/50 hover:text-foreground',
                             )}
                           >
@@ -1099,15 +1105,16 @@ function SidebarInner({
           {/* 自定义标签 */}
           {labels.length > 0 && (
             <>
-              <Separator />
               <div>
-                <div className="mb-1 px-2 text-[11px] font-medium text-muted">{t('mail:sidebar.labelsSection')}</div>
+                <div className="mb-1 px-2 text-[11px] font-semibold tracking-wide text-muted">
+                  {t('mail:sidebar.labelsSection')}
+                </div>
                 <div className="relative space-y-0.5">
                   {activeLabelIndex >= 0 && (
                     <span
                       aria-hidden
                       style={{ transform: `translate3d(0, ${activeLabelIndex * ITEM_STRIDE_EXPANDED}px, 0)` }}
-                      className="pointer-events-none absolute top-0 right-0 left-0 h-9 rounded-xl bg-surface shadow-surface transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] will-change-transform"
+                      className="bryfo-nav-active-pill pointer-events-none absolute top-0 right-0 left-0 h-9 rounded-xl transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] will-change-transform"
                     />
                   )}
                   {labels.map((lb) => {
@@ -1124,7 +1131,7 @@ function SidebarInner({
                         className={cn(
                           'relative z-10 flex h-9 w-full cursor-pointer items-center justify-start gap-2.5 rounded-xl px-2.5 text-xs transition-colors duration-150',
                           isSelected
-                            ? 'font-medium text-foreground'
+                            ? 'font-semibold text-foreground'
                             : 'font-normal text-muted hover:bg-default/50 hover:text-foreground',
                         )}
                       >
@@ -1143,39 +1150,39 @@ function SidebarInner({
         </div>
       </ScrollShadow>
 
-      {/* 底部：亮色/暗色 + 主题皮肤切换 + 设置 + 退出 */}
-      <div className="space-y-2 border-t border-border px-3 py-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
+      {/* 底部：亮色/暗色 + 主题皮肤切换 + 快捷入口 + 设置/退出 */}
+      <div className="space-y-1 border-t border-border/40 px-2.5 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 pb-0.5">
           <ThemeSwitcher compact idPrefix={`${idPrefix}sidebar-theme`} />
           <ThemeSkinPicker compact idPrefix={`${idPrefix}sidebar-skin`} />
         </div>
-        {onOpenSubscriptions && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 w-full justify-start gap-2 px-2 text-xs text-muted hover:text-foreground"
-            onPress={() => {
-              onCloseMobile?.();
-              onOpenSubscriptions();
-            }}
-          >
-            <EnvelopeOpenXmark className="size-3.5 text-accent" />
-            <span className="truncate">{t('mail:sidebar.subscriptions')}</span>
-          </Button>
-        )}
-        {(onOpenAccount || onOpenBilling || (onOpenAdmin && user.role === 'admin')) && (
-          <div className="flex flex-wrap items-center gap-1">
+        {(onOpenSubscriptions || onOpenAccount || onOpenBilling) && (
+          <div className="flex items-center gap-1">
+            {onOpenSubscriptions && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 min-w-0 flex-1 justify-start gap-1.5 px-2 text-xs text-muted hover:text-foreground"
+                onPress={() => {
+                  onCloseMobile?.();
+                  onOpenSubscriptions();
+                }}
+              >
+                <EnvelopeOpenXmark className="size-3.5 shrink-0 text-muted" />
+                <span className="truncate">{t('mail:sidebar.subscriptions')}</span>
+              </Button>
+            )}
             {onOpenAccount && (
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-7 flex-1 justify-start gap-1.5 px-2 text-xs text-muted hover:text-foreground"
+                className="h-7 min-w-0 flex-1 justify-start gap-1.5 px-2 text-xs text-muted hover:text-foreground"
                 onPress={() => {
                   onCloseMobile?.();
                   onOpenAccount();
                 }}
               >
-                <Person className="size-3.5 text-accent" />
+                <Person className="size-3.5 shrink-0 text-muted" />
                 <span className="truncate">{t('common:nav.accountCenter')}</span>
               </Button>
             )}
@@ -1183,28 +1190,14 @@ function SidebarInner({
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-7 flex-1 justify-start gap-1.5 px-2 text-xs text-muted hover:text-foreground"
+                className="h-7 min-w-0 flex-1 justify-start gap-1.5 px-2 text-xs text-muted hover:text-foreground"
                 onPress={() => {
                   onCloseMobile?.();
                   onOpenBilling();
                 }}
               >
-                <CreditCard className="size-3.5 text-accent" />
+                <CreditCard className="size-3.5 shrink-0 text-muted" />
                 <span className="truncate">{t('common:nav.billing')}</span>
-              </Button>
-            )}
-            {onOpenAdmin && user.role === 'admin' && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 justify-start gap-1.5 px-2 text-xs font-medium text-accent hover:bg-accent/10"
-                onPress={() => {
-                  onCloseMobile?.();
-                  onOpenAdmin();
-                }}
-              >
-                <ShieldKeyhole className="size-3.5" />
-                <span className="truncate">{t('common:nav.admin')}</span>
               </Button>
             )}
           </div>
@@ -1213,15 +1206,30 @@ function SidebarInner({
           <Button
             size="sm"
             variant="ghost"
-            className="h-7 flex-1 justify-start gap-2 px-2 text-xs text-muted hover:text-foreground"
+            className="h-7 min-w-0 flex-1 justify-start gap-1.5 px-2 text-xs text-muted hover:text-foreground"
             onPress={() => {
               onCloseMobile?.();
               onOpenSettings();
             }}
           >
-            <Gear className="size-3.5" />
-            <span>{t('common:nav.settings')}</span>
+            <Gear className="size-3.5 shrink-0" />
+            <span className="truncate">{t('common:nav.settings')}</span>
           </Button>
+
+          {onOpenAdmin && user.role === 'admin' && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 shrink-0 justify-start gap-1.5 px-2 text-xs font-medium text-accent hover:bg-accent/10"
+              onPress={() => {
+                onCloseMobile?.();
+                onOpenAdmin();
+              }}
+            >
+              <ShieldKeyhole className="size-3.5 shrink-0" />
+              <span className="truncate">{t('common:nav.admin')}</span>
+            </Button>
+          )}
 
           <Tooltip delay={350}>
             <Tooltip.Trigger>
@@ -1230,7 +1238,7 @@ function SidebarInner({
                 size="sm"
                 variant="ghost"
                 aria-label={t('common:nav.logout')}
-                className="size-7 text-muted hover:text-danger"
+                className="size-7 min-w-7 shrink-0 text-muted hover:text-danger"
                 onPress={() => {
                   onCloseMobile?.();
                   onLogout();

@@ -157,11 +157,11 @@ export function SettingsModal({
         className={cn(
           'flex shrink-0 cursor-pointer items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition-colors sm:w-full',
           tab === key
-            ? 'bg-surface font-medium text-foreground shadow-surface'
+            ? 'bryfo-nav-active-pill font-semibold text-foreground'
             : 'text-muted hover:bg-default/60 hover:text-foreground',
         )}
       >
-        <Icon className="size-4 shrink-0" />
+        <Icon className={cn('size-4 shrink-0', tab === key && 'text-accent')} />
         <span className="truncate">{t(labelKey)}</span>
       </button>
     );
@@ -175,7 +175,7 @@ export function SettingsModal({
           className="flex h-[90dvh] max-h-[760px] w-full max-w-5xl flex-col overflow-hidden p-0 sm:h-[88vh] sm:flex-row"
         >
           {/* Sidebar / top navigation */}
-          <div className="shrink-0 border-b border-border bg-default/40 p-2 sm:flex sm:w-56 sm:flex-col sm:overflow-y-auto sm:border-r sm:border-b-0 sm:p-3">
+          <div className="shrink-0 border-b border-border/50 bg-surface-secondary/55 p-2 sm:flex sm:w-56 sm:flex-col sm:overflow-y-auto sm:border-r sm:border-border/50 sm:border-b-0 sm:p-3">
             <div className="mb-2 hidden px-2.5 text-sm font-semibold text-foreground sm:mb-3 sm:block">
               {t('common:nav.settings')}
             </div>
@@ -188,17 +188,17 @@ export function SettingsModal({
               {NAV_ITEMS.map(renderNavButton)}
             </div>
 
-            <div className="bryfo-no-scrollbar mt-2 flex gap-1 overflow-x-auto border-t border-border/70 pt-2 sm:mt-3 sm:flex-col sm:overflow-visible sm:pt-3">
+            <div className="bryfo-no-scrollbar mt-2 flex gap-1 overflow-x-auto border-t border-border/45 pt-2 sm:mt-3 sm:flex-col sm:overflow-visible sm:pt-2.5">
               <button
                 type="button"
                 onClick={() => {
                   onOpenChange(false);
                   navigate('/account');
                 }}
-                className="flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-default/60 sm:w-full"
+                className="flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-muted transition-colors hover:bg-default/60 hover:text-foreground sm:w-full"
               >
                 <span className="flex items-center gap-2 truncate">
-                  <Person className="size-4 shrink-0 text-accent" />
+                  <Person className="size-4 shrink-0 text-muted" />
                   <span className="truncate">{t('common:nav.accountCenter')}</span>
                 </span>
                 <ArrowUpRightFromSquare className="size-3.5 shrink-0 opacity-60" />
@@ -211,10 +211,10 @@ export function SettingsModal({
                     onOpenChange(false);
                     navigate('/account/subscription');
                   }}
-                  className="flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs text-muted transition-colors hover:bg-default/60 hover:text-foreground sm:w-full"
+                  className="flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-muted transition-colors hover:bg-default/60 hover:text-foreground sm:w-full"
                 >
                   <span className="flex items-center gap-2 truncate">
-                    <CreditCard className="size-4 shrink-0 text-accent" />
+                    <CreditCard className="size-4 shrink-0 text-muted" />
                     <span className="truncate">{t('common:nav.billing')}</span>
                   </span>
                   <ArrowUpRightFromSquare className="size-3.5 shrink-0 opacity-60" />
@@ -227,10 +227,10 @@ export function SettingsModal({
                   onOpenChange(false);
                   navigate('/privacy');
                 }}
-                className="flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs text-muted transition-colors hover:bg-default/60 hover:text-foreground sm:w-full"
+                className="flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-muted transition-colors hover:bg-default/60 hover:text-foreground sm:w-full"
               >
                 <span className="flex items-center gap-2 truncate">
-                  <ShieldCheck className="size-4 shrink-0 text-success" />
+                  <ShieldCheck className="size-4 shrink-0 text-muted" />
                   <span className="truncate">{t('common:nav.privacyGuide')}</span>
                 </span>
                 <ArrowUpRightFromSquare className="size-3.5 shrink-0 opacity-60" />
@@ -243,7 +243,7 @@ export function SettingsModal({
                     onOpenChange(false);
                     navigate('/admin');
                   }}
-                  className="flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-accent transition-colors hover:bg-accent/10 sm:w-full"
+                  className="flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-accent transition-colors hover:bg-accent/10 sm:w-full"
                 >
                   <span className="flex items-center gap-2 truncate">
                     <ShieldKeyhole className="size-4 shrink-0" />
@@ -257,7 +257,7 @@ export function SettingsModal({
 
             {/* Main content area */}
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
+              <div className="flex items-center justify-between border-b border-border/50 px-5 py-3">
                 <h3 className="text-sm font-semibold text-foreground">
                   {currentNav ? t(currentNav.labelKey) : t('common:nav.settings')}
                 </h3>

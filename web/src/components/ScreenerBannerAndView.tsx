@@ -248,7 +248,7 @@ export function ScreenerBannerAndView({
                         {item.sender_email}
                       </span>
                       {item.thread_count > 1 && (
-                        <Chip size="sm" variant="soft" className="h-4 px-1.5 text-[10px] tabular-nums">
+                        <Chip size="sm" variant="soft" className="h-4 px-1.5 text-[11px] tabular-nums">
                           {t('mail:screener.threadCount', { count: item.thread_count })}
                         </Chip>
                       )}

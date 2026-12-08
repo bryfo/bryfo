@@ -400,21 +400,21 @@ export function SubscriptionsModal({
                             size="sm"
                             variant="soft"
                             color={sub.read_rate_pct < 10 ? 'warning' : 'default'}
-                            className="h-5 text-[10px] tabular-nums"
+                            className="h-5 text-[11px] tabular-nums"
                           >
                             {t('mail:subscriptions.readRateBadge', { pct: sub.read_rate_pct })}
                           </Chip>
 
                           {sub.already_unsubscribed ? (
-                            <Chip size="sm" variant="soft" color="default" className="h-5 text-[10px]">
+                            <Chip size="sm" variant="soft" color="default" className="h-5 text-[11px]">
                               {t('mail:subscriptions.unsubscribedBadge')}
                             </Chip>
                           ) : sub.supports_one_click ? (
-                            <Chip size="sm" variant="soft" color="success" className="h-5 text-[10px]">
+                            <Chip size="sm" variant="soft" color="success" className="h-5 text-[11px]">
                               {t('mail:subscriptions.oneClickBadge')}
                             </Chip>
                           ) : (
-                            <Chip size="sm" variant="soft" color="accent" className="h-5 text-[10px]">
+                            <Chip size="sm" variant="soft" color="accent" className="h-5 text-[11px]">
                               {t('mail:subscriptions.manualBadge')}
                             </Chip>
                           )}

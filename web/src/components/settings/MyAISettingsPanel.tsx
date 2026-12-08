@@ -229,7 +229,7 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
       )}
 
       {mode === 'site' ? (
-        <div className="flex flex-col gap-3 rounded-2xl border border-border bg-default/40 p-4">
+        <div className="flex flex-col gap-3 rounded-2xl bg-surface-secondary p-4 ring-1 ring-inset ring-border/45">
           {isSelfHosted ? (
             <Alert status="accent">
               <Alert.Indicator />
@@ -279,7 +279,7 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
           )}
         </div>
       ) : (
-        <div className="flex flex-col gap-3.5 rounded-2xl border border-border bg-default/40 p-4">
+        <div className="flex flex-col gap-3.5 rounded-2xl bg-surface-secondary p-4 ring-1 ring-inset ring-border/45">
           <TextField value={byokBaseUrl} onChange={setByokBaseUrl}>
             <Label>{t('settings:myAI.baseUrlLabel')}</Label>
             <Input placeholder={t('settings:myAI.baseUrlPlaceholder')} />
@@ -337,7 +337,7 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
           </div>
 
           {probedModels.length > 0 && (
-            <div className="space-y-2 rounded-xl border border-border bg-surface p-2.5">
+            <div className="space-y-2 rounded-xl bg-surface p-2.5 ring-1 ring-inset ring-border/45">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="text-muted">
                   {t('settings:myAI.probeFillTargetLabel', {
@@ -403,7 +403,7 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
       )}
 
       {/* Personal Writing Style (Voice Matching) */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-border bg-default/40 p-4">
+      <div className="flex flex-col gap-3 rounded-2xl bg-surface-secondary p-4 ring-1 ring-inset ring-border/45">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
@@ -464,7 +464,7 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
       </div>
 
       {/* Proactive AI Automation (Auto Pre-Draft & Twice-Daily Briefs) */}
-      <div className="flex flex-col gap-3.5 rounded-2xl border border-border bg-default/40 p-4">
+      <div className="flex flex-col gap-3.5 rounded-2xl bg-surface-secondary p-4 ring-1 ring-inset ring-border/45">
         <div>
           <div className="flex items-center gap-2">
             <Sparkles className="size-4 shrink-0 text-accent" />

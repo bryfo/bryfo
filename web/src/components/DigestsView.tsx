@@ -78,7 +78,7 @@ function HighlightRow({
             {highlight?.subject || t('mail:ai.noSubject')}
           </span>
           {category && category !== 'primary' && (
-            <Chip size="sm" variant="soft" className="h-4 px-1.5 text-[10px]">
+            <Chip size="sm" variant="soft" className="h-4 px-1.5 text-[11px]">
               {t(`mail:threadList.categories.${category}`, { defaultValue: category })}
             </Chip>
           )}
@@ -161,7 +161,7 @@ function DigestCard({
             <span className="text-xs font-semibold text-foreground">
               {t('mail:digests.needsActionTitle')}
             </span>
-            <Chip size="sm" color="warning" variant="soft" className="h-4 px-1.5 text-[10px] tabular-nums">
+            <Chip size="sm" color="warning" variant="soft" className="h-4 px-1.5 text-[11px] tabular-nums">
               {actionHighlights.length}
             </Chip>
           </div>
@@ -185,7 +185,7 @@ function DigestCard({
               <span className="text-xs font-semibold text-foreground">
                 {t('mail:digests.updatesAndReadsTitle')}
               </span>
-              <Chip size="sm" variant="soft" className="h-4 px-1.5 text-[10px] tabular-nums">
+              <Chip size="sm" variant="soft" className="h-4 px-1.5 text-[11px] tabular-nums">
                 {lowPriorityHighlights.length}
               </Chip>
             </div>

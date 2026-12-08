@@ -269,7 +269,7 @@ export function CommandPalette({
                           <Icon className="size-4 text-muted" />
                           <span>{item.label}</span>
                         </span>
-                        {item.hint && <Kbd className="text-[10px]">{item.hint}</Kbd>}
+                        {item.hint && <Kbd className="text-[11px]">{item.hint}</Kbd>}
                       </MenuItem>
                     );
                   })}

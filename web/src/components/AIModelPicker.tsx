@@ -122,13 +122,13 @@ export const AIModelPicker = memo(function AIModelPicker({
                     <div className="flex items-center gap-1.5">
                       <span className="truncate font-mono text-xs text-foreground">{opt.id}</span>
                       {opt.recommended && (
-                        <span className="shrink-0 rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] leading-none font-medium text-accent">
+                        <span className="shrink-0 rounded-full bg-accent/15 px-1.5 py-0.5 text-[11px] leading-none font-medium text-accent">
                           {t('settings:aiSettings.picker.recommended')}
                         </span>
                       )}
                     </div>
                     {(pm || opt.subtitle) && (
-                      <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted">
+                      <div className="flex flex-wrap items-center gap-1 text-[11px] text-muted">
                         {pm ? (
                           <>
                             <span>

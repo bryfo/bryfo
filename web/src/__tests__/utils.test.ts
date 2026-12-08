@@ -90,6 +90,8 @@ describe('utils', () => {
       expect(initialsOf('', 'dev@example.com')).toBe('DE');
       expect(initialsOf('', '')).toBe('?');
       expect(initialsOf('张三', 'zhangsan@example.com')).toBe('张三');
+      expect(initialsOf('林知远 (Jordan Lin)', 'jordan@example.com')).toBe('林知');
+      expect(initialsOf('Infrastructure & Platform Group (APAC)', 'ops@example.com')).toBe('IP');
     });
   });
 

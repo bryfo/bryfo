@@ -12,6 +12,7 @@ import {
   ArrowUpRightFromSquare,
   ArrowUturnCcwLeft,
   At,
+  ChevronDown,
   ChevronLeft,
   Clock,
   ClockArrowRotateLeft,
@@ -284,6 +285,7 @@ function SandboxedMailBody({
 <head>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'; font-src 'self' data:; media-src 'self' data: blob:; form-action 'none'; script-src 'none'; object-src 'none'; base-uri 'none';" />
 <meta charset="utf-8" />
+<meta name="color-scheme" content="${isLightEffective ? 'light' : 'dark'}" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <base target="_blank" rel="noopener noreferrer" />
 <style>
@@ -295,6 +297,8 @@ function SandboxedMailBody({
     max-width: 100%;
     overflow-x: auto;
     overflow-y: hidden;
+    color-scheme: ${isLightEffective ? 'light' : 'dark'};
+    background: ${lightPaper ? '#ffffff' : 'transparent'};
   }
   body {
     margin: 0;
@@ -327,11 +331,11 @@ function SandboxedMailBody({
     max-width: 44px !important;
     max-height: 32px !important;
     object-fit: contain !important;
-    border: 1px dashed ${isLightEffective ? '#d4d4d8' : '#3f3f46'};
+    border: 1.5px dashed ${isLightEffective ? '#71717a' : '#a1a1aa'} !important;
     border-radius: 6px;
-    background: ${isLightEffective ? '#f4f4f5' : '#27272a'};
+    background: ${isLightEffective ? '#f4f4f6' : '#27272a'} !important;
     vertical-align: middle;
-    opacity: 0.78;
+    opacity: 1 !important;
   }
   blockquote { border-left: 2px solid rgba(128,128,128,0.35); margin: 8px 0; padding-left: 12px; opacity: 0.85; }
   pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 100%; overflow-x: auto; }
@@ -476,9 +480,9 @@ function SandboxedMailBody({
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         srcDoc={srcDoc}
         onLoad={handleLoad}
-        style={{ height }}
+        style={{ height, colorScheme: isLightEffective ? 'light' : 'dark' }}
         className={cn(
-          'block w-full rounded-xl border-0 transition-colors',
+          'block w-full rounded-xl border-0 bg-transparent transition-colors',
           lightPaper && 'bg-white shadow-xs',
         )}
       />
@@ -720,6 +724,7 @@ export function ThreadView({
   const [carryingOrigAttId, setCarryingOrigAttId] = useState<string | null>(null);
   const [carriedOrigAttIds, setCarriedOrigAttIds] = useState<Set<string>>(new Set());
   const replyFileInputRef = useRef<HTMLInputElement>(null);
+  const replyBoxRef = useRef<HTMLDivElement>(null);
   const [generatingAlias, setGeneratingAlias] = useState(false);
   const [lastPrivacyAlias, setLastPrivacyAlias] = useState<string | null>(null);
 
@@ -740,6 +745,8 @@ export function ThreadView({
   const [aiInstruction, setAiInstruction] = useState('');
   const [aiAssisting, setAiAssisting] = useState(false);
   const [discardingDraftId, setDiscardingDraftId] = useState<string | null>(null);
+  const [expandedMsgIds, setExpandedMsgIds] = useState<Set<string>>(new Set());
+  const [expandAllMessages, setExpandAllMessages] = useState(false);
 
   const threadId = detail?.thread.id ?? null;
   const activeThreadIdRef = useRef<string | null>(null);
@@ -806,6 +813,8 @@ export function ThreadView({
     setSummaryErrorCode(null);
     setAiPromptOpen(false);
     setAiInstruction('');
+    setExpandedMsgIds(new Set());
+    setExpandAllMessages(false);
 
     const cached = threadId ? loadInlineReplySnapshot(threadId) : null;
     if (cached && cached.replyOpen) {
@@ -900,6 +909,17 @@ export function ThreadView({
     setReplyText(t);
   }, []);
 
+  useEffect(() => {
+    if (!replyOpen) return;
+    const timer = window.setTimeout(() => {
+      replyBoxRef.current?.scrollIntoView({
+        block: 'end',
+        behavior: reduced ? 'auto' : 'smooth',
+      });
+    }, 90);
+    return () => window.clearTimeout(timer);
+  }, [replyOpen, reduced]);
+
   if (loading) {
     return (
       <main className="flex h-full w-full flex-1 items-center justify-center bg-background">
@@ -916,9 +936,6 @@ export function ThreadView({
         </div>
         <div className="flex flex-col gap-1">
           <h2 className="text-base font-semibold text-foreground">{t('mail:threadView.emptyTitle')}</h2>
-          <p className="max-w-[320px] text-xs text-muted">
-            {t('mail:threadView.emptyDesc')}
-          </p>
           <p className="mt-1 font-mono text-[11px] text-muted/80">
             {t('mail:threadView.emptyShortcuts')}
           </p>
@@ -1582,8 +1599,8 @@ export function ThreadView({
       : [];
 
   return (
-    <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-background lg:py-3 lg:pr-3 lg:pl-1">
-      <div className="bryfo-glass-pane flex max-h-full flex-1 flex-col gap-4 overflow-clip bg-surface p-3.5 lg:rounded-2xl lg:p-4 lg:shadow-surface">
+    <main className="@container flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-background lg:py-3 lg:pr-3 lg:pl-1">
+      <div className="bryfo-glass-pane flex max-h-full flex-1 flex-col gap-4 overflow-clip bg-surface p-3.5 lg:rounded-2xl lg:p-4">
         {/* 移动端单行顶部栏（每个按钮均有清晰文案，次要动作收纳进带标签「更多」菜单，永不溢出换行） */}
         <div className="no-print flex items-center justify-between gap-2 border-b border-border/60 pb-2.5 md:hidden">
           {onBack ? (
@@ -1628,8 +1645,8 @@ export function ThreadView({
               <>
                 <Button
                   size="sm"
-                  variant="ghost"
-                  className="gap-1 px-2 text-xs text-muted hover:text-foreground"
+                  variant="secondary"
+                  className="gap-1 px-2.5 text-xs"
                   onPress={() => onAction('archive')}
                 >
                   <Archive className="size-3.5" />
@@ -1637,8 +1654,8 @@ export function ThreadView({
                 </Button>
                 <Button
                   size="sm"
-                  variant="ghost"
-                  className="gap-1 px-2 text-xs text-muted hover:text-danger"
+                  variant="secondary"
+                  className="gap-1 px-2.5 text-xs hover:text-danger"
                   onPress={() => onAction('trash')}
                 >
                   <TrashBin className="size-3.5" />
@@ -1793,9 +1810,9 @@ export function ThreadView({
           </div>
         </div>
 
-        {/* 桌面端顶部完整工具栏（md 及以上，支持悬停 Tooltip） */}
-        <div className="no-print hidden flex-wrap items-center justify-between gap-2 md:flex">
-          <div className="flex items-center gap-1">
+        {/* 桌面端顶部单行工具栏（md 及以上，低频工具收纳进「更多」，常规桌面稳定单行不折行） */}
+        <div className="no-print hidden min-w-0 items-center justify-between gap-2 md:flex">
+          <div className="flex min-w-0 items-center gap-0.5">
             {!desktopSidebarOpen && (
               <div className="hidden shrink-0 md:inline-flex lg:hidden">
                 <Tooltip delay={400}>
@@ -1831,9 +1848,10 @@ export function ThreadView({
                 </Button>
                 <CloseButton
                   aria-label={t('mail:threadView.closePaneAria')}
-                  className="mr-1 hidden lg:inline-flex"
+                  className="hidden lg:inline-flex"
                   onPress={onBack}
                 />
+                <Separator orientation="vertical" className="mx-1 hidden h-4 lg:block" />
               </>
             )}
 
@@ -1878,6 +1896,22 @@ export function ThreadView({
                       isIconOnly
                       size="sm"
                       variant="ghost"
+                      aria-label={t('mail:actions.archive')}
+                      className="text-muted hover:text-foreground"
+                      onPress={() => onAction('archive')}
+                    >
+                      <Archive className="size-4" />
+                    </Button>
+                  </Tooltip.Trigger>
+                  <Tooltip.Content><p className="text-xs">{t('mail:threadView.archiveShortcutTooltip')}</p></Tooltip.Content>
+                </Tooltip>
+
+                <Tooltip delay={400}>
+                  <Tooltip.Trigger>
+                    <Button
+                      isIconOnly
+                      size="sm"
+                      variant="ghost"
                       aria-label={t('mail:threadList.moveToTrash')}
                       className="text-muted hover:text-danger"
                       onPress={() => onAction('trash')}
@@ -1903,24 +1937,10 @@ export function ThreadView({
                   </Tooltip.Trigger>
                   <Tooltip.Content><p className="text-xs">{t('mail:threadList.markSpam')}</p></Tooltip.Content>
                 </Tooltip>
-
-                <Tooltip delay={400}>
-                  <Tooltip.Trigger>
-                    <Button
-                      isIconOnly
-                      size="sm"
-                      variant="ghost"
-                      aria-label={t('mail:actions.archive')}
-                      className="text-muted hover:text-foreground"
-                      onPress={() => onAction('archive')}
-                    >
-                      <Archive className="size-4" />
-                    </Button>
-                  </Tooltip.Trigger>
-                  <Tooltip.Content><p className="text-xs">{t('mail:threadView.archiveShortcutTooltip')}</p></Tooltip.Content>
-                </Tooltip>
               </>
             )}
+
+            <Separator orientation="vertical" className="mx-1 h-4" />
 
             <Tooltip delay={400}>
               <Tooltip.Trigger>
@@ -2001,57 +2021,6 @@ export function ThreadView({
               </Dropdown.Popover>
             </Dropdown>
 
-            {/* Follow-up Reminder Dropdown */}
-            <Dropdown>
-              <Button
-                isIconOnly
-                size="sm"
-                variant="ghost"
-                aria-label={t('mail:threadView.followupAria')}
-                className={cn(
-                  thread.followup_triggered
-                    ? 'text-warning'
-                    : thread.followup_at
-                      ? 'text-accent'
-                      : 'text-muted hover:text-foreground',
-                )}
-              >
-                <ClockArrowRotateLeft className="size-4" />
-              </Button>
-              <Dropdown.Popover placement="bottom start">
-                <Dropdown.Menu
-                  aria-label={t('mail:threadView.followupMenuAria')}
-                  onAction={(key) => {
-                    const k = String(key);
-                    if (k === 'clear') {
-                      void applyThreadFollowup(null);
-                    } else if (k === '1d') {
-                      void applyThreadFollowup(computeFollowupDays(1));
-                    } else if (k === '3d') {
-                      void applyThreadFollowup(computeFollowupDays(3));
-                    } else if (k === '7d') {
-                      void applyThreadFollowup(computeFollowupDays(7));
-                    }
-                  }}
-                >
-                  <Dropdown.Item id="1d" textValue={t('mail:threadView.followup1d')}>
-                    <HeroLabel>{t('mail:threadView.followup1d')}</HeroLabel>
-                  </Dropdown.Item>
-                  <Dropdown.Item id="3d" textValue={t('mail:threadView.followup3d')}>
-                    <HeroLabel>{t('mail:threadView.followup3d')}</HeroLabel>
-                  </Dropdown.Item>
-                  <Dropdown.Item id="7d" textValue={t('mail:threadView.followup7d')}>
-                    <HeroLabel>{t('mail:threadView.followup7d')}</HeroLabel>
-                  </Dropdown.Item>
-                  {thread.followup_at || thread.followup_triggered ? (
-                    <Dropdown.Item id="clear" textValue={t('mail:threadView.followupClear')} variant="danger">
-                      <HeroLabel>{t('mail:threadView.followupClear')}</HeroLabel>
-                    </Dropdown.Item>
-                  ) : null}
-                </Dropdown.Menu>
-              </Dropdown.Popover>
-            </Dropdown>
-
             {/* 标签多选 Dropdown */}
             <Dropdown>
               <Button
@@ -2091,146 +2060,211 @@ export function ThreadView({
               </Dropdown.Popover>
             </Dropdown>
 
-            {/* 私密笔记开关 */}
-            <Tooltip delay={400}>
-              <Tooltip.Trigger>
-                <Button
-                  size="sm"
-                  variant={notesOpen ? 'secondary' : 'ghost'}
-                  aria-label={t('mail:threadView.notes')}
-                  className={cn(
-                    'gap-1 px-2',
-                    notes.length > 0 ? 'text-warning' : 'text-muted hover:text-foreground',
-                  )}
-                  onPress={() => setNotesOpen((v) => !v)}
-                >
-                  <Comment className="size-4" />
-                  {notes.length > 0 && <span className="text-xs tabular-nums">{notes.length}</span>}
-                </Button>
-              </Tooltip.Trigger>
-              <Tooltip.Content><p className="text-xs">{t('mail:threadView.notes')}</p></Tooltip.Content>
-            </Tooltip>
-
-            {/* AI 一键总结 */}
-            <Button
-              size="sm"
-              variant="ghost"
-              isPending={summarizing}
-              className="gap-1.5 text-accent"
-              onPress={() => void handleSummarize()}
-            >
-              {summarizing ? <Spinner size="sm" color="current" /> : <Sparkles className="size-4" />}
-              <span className="hidden sm:inline">{t('mail:threadView.aiSummaryShort')}</span>
-            </Button>
-          </div>
-
-          {/* 右侧账号标识 + 上/下一封 + 问 AI + 信纸明暗 + 回复/全部回复/转发 */}
-          <div className="flex items-center gap-1.5">
-            {threadIndex >= 0 && threadTotal > 1 && (
-              <div className="hidden items-center gap-0.5 pr-1 md:flex">
-                <span className="px-1 text-xs text-muted tabular-nums">
-                  {threadIndex + 1} / {threadTotal}
-                </span>
+            {/* 已有笔记或笔记面板打开时直接露出快捷计数开关 */}
+            {(notes.length > 0 || notesOpen) && (
+              <div className="hidden @[500px]:inline-flex">
                 <Tooltip delay={400}>
                   <Tooltip.Trigger>
                     <Button
-                      isIconOnly
                       size="sm"
-                      variant="ghost"
-                      isDisabled={!onSelectPrevThread}
-                      aria-label={t('mail:threadView.prevThreadAria')}
-                      className="size-7 min-w-7 text-muted hover:text-foreground"
-                      onPress={onSelectPrevThread}
+                      variant={notesOpen ? 'secondary' : 'ghost'}
+                      aria-label={t('mail:threadView.notes')}
+                      className={cn(
+                        'gap-1 px-2',
+                        notes.length > 0 ? 'text-warning' : 'text-muted hover:text-foreground',
+                      )}
+                      onPress={() => setNotesOpen((v) => !v)}
                     >
-                      <ArrowLeft className="size-3.5" />
+                      <Comment className="size-4" />
+                      {notes.length > 0 && <span className="text-xs tabular-nums">{notes.length}</span>}
                     </Button>
                   </Tooltip.Trigger>
-                  <Tooltip.Content><p className="text-xs">{t('mail:threadView.prevThreadTooltip')}</p></Tooltip.Content>
-                </Tooltip>
-                <Tooltip delay={400}>
-                  <Tooltip.Trigger>
-                    <Button
-                      isIconOnly
-                      size="sm"
-                      variant="ghost"
-                      isDisabled={!onSelectNextThread}
-                      aria-label={t('mail:threadView.nextThreadAria')}
-                      className="size-7 min-w-7 text-muted hover:text-foreground"
-                      onPress={onSelectNextThread}
-                    >
-                      <ArrowRight className="size-3.5" />
-                    </Button>
-                  </Tooltip.Trigger>
-                  <Tooltip.Content><p className="text-xs">{t('mail:threadView.nextThreadTooltip')}</p></Tooltip.Content>
+                  <Tooltip.Content><p className="text-xs">{t('mail:threadView.notes')}</p></Tooltip.Content>
                 </Tooltip>
               </div>
             )}
 
-            <Chip size="sm" variant="soft" className="hidden xl:inline-flex">
-              <span className="size-2 rounded-full" style={{ backgroundColor: thread.account_color }} />
-              <Chip.Label>{thread.account_email}</Chip.Label>
-            </Chip>
+            {/* AI 一键总结 */}
+            <Separator orientation="vertical" className="mx-1 hidden h-4 @[500px]:block" />
+            <div className="hidden @[500px]:inline-flex">
+              <Tooltip delay={400}>
+                <Tooltip.Trigger>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isPending={summarizing}
+                    aria-label={t('mail:threadView.aiSummaryShort')}
+                    className="shrink-0 gap-1.5 px-2 text-xs text-accent"
+                    onPress={() => void handleSummarize()}
+                  >
+                    {summarizing ? <Spinner size="sm" color="current" /> : <Sparkles className="size-4" />}
+                    <span className="hidden @[620px]:inline">{t('mail:threadView.aiSummaryShort')}</span>
+                  </Button>
+                </Tooltip.Trigger>
+                <Tooltip.Content><p className="text-xs">{t('mail:threadView.summarizeThread')}</p></Tooltip.Content>
+              </Tooltip>
+            </div>
+          </div>
+
+          {/* 右侧：上/下一封 + 更多低频工具 + 回复组 */}
+          <div className="flex shrink-0 items-center gap-1">
+            {threadIndex >= 0 && threadTotal > 1 && (
+              <>
+                <div className="hidden items-center gap-0.5 pr-0.5 @[700px]:flex">
+                  <span className="px-1 font-mono text-xs whitespace-nowrap text-muted tabular-nums">
+                    {threadIndex + 1} / {threadTotal}
+                  </span>
+                  <Tooltip delay={400}>
+                    <Tooltip.Trigger>
+                      <Button
+                        isIconOnly
+                        size="sm"
+                        variant="ghost"
+                        isDisabled={!onSelectPrevThread}
+                        aria-label={t('mail:threadView.prevThreadAria')}
+                        className="size-7 min-w-7 text-muted hover:text-foreground"
+                        onPress={onSelectPrevThread}
+                      >
+                        <ArrowLeft className="size-3.5" />
+                      </Button>
+                    </Tooltip.Trigger>
+                    <Tooltip.Content><p className="text-xs">{t('mail:threadView.prevThreadTooltip')}</p></Tooltip.Content>
+                  </Tooltip>
+                  <Tooltip delay={400}>
+                    <Tooltip.Trigger>
+                      <Button
+                        isIconOnly
+                        size="sm"
+                        variant="ghost"
+                        isDisabled={!onSelectNextThread}
+                        aria-label={t('mail:threadView.nextThreadAria')}
+                        className="size-7 min-w-7 text-muted hover:text-foreground"
+                        onPress={onSelectNextThread}
+                      >
+                        <ArrowRight className="size-3.5" />
+                      </Button>
+                    </Tooltip.Trigger>
+                    <Tooltip.Content><p className="text-xs">{t('mail:threadView.nextThreadTooltip')}</p></Tooltip.Content>
+                  </Tooltip>
+                </div>
+                <Separator orientation="vertical" className="mx-0.5 hidden h-4 @[700px]:block" />
+              </>
+            )}
+
+            {/* 低频动作收纳菜单（在 AI 助手中讨论、未回提醒、私密笔记、白纸/自适应、打印，窄分栏补齐全部回复与转发） */}
+            <Dropdown>
+              <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
+                aria-label={t('mail:threadView.moreActionsAria')}
+                className={cn(
+                  thread.followup_triggered
+                    ? 'text-warning'
+                    : thread.followup_at || lightPaper
+                      ? 'text-accent'
+                      : 'text-muted hover:text-foreground',
+                )}
+              >
+                <Ellipsis className="size-4" />
+              </Button>
+              <Dropdown.Popover placement="bottom end" className="min-w-[210px]">
+                <Dropdown.Menu
+                  aria-label={t('mail:threadView.moreMenuAria')}
+                  onAction={(key) => {
+                    const k = String(key);
+                    if (k === 'reply_all') {
+                      openComposer('reply_all');
+                    } else if (k === 'forward') {
+                      openComposer('forward');
+                    } else if (k === 'summarize') {
+                      void handleSummarize();
+                    } else if (k === 'ask_ai') {
+                      onAskAI();
+                    } else if (k === 'followup_1d') {
+                      void applyThreadFollowup(computeFollowupDays(1));
+                    } else if (k === 'followup_3d') {
+                      void applyThreadFollowup(computeFollowupDays(3));
+                    } else if (k === 'followup_7d') {
+                      void applyThreadFollowup(computeFollowupDays(7));
+                    } else if (k === 'followup_clear') {
+                      void applyThreadFollowup(null);
+                    } else if (k === 'notes') {
+                      setNotesOpen((v) => !v);
+                    } else if (k === 'paper') {
+                      setPaperMode(lightPaper ? 'adaptive' : 'paper');
+                    } else if (k === 'print') {
+                      window.print();
+                    }
+                  }}
+                >
+                  <Dropdown.Item id="reply_all" className="@[560px]:hidden" textValue={t('mail:actions.replyAll')}>
+                    <ArrowUturnCcwLeft className="size-4 text-muted" />
+                    <HeroLabel>{t('mail:actions.replyAll')}</HeroLabel>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="forward" className="@[560px]:hidden" textValue={t('mail:actions.forward')}>
+                    <ArrowShapeTurnUpRight className="size-4 text-muted" />
+                    <HeroLabel>{t('mail:actions.forward')}</HeroLabel>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="summarize" className="@[500px]:hidden" textValue={t('mail:threadView.summarizeThread')}>
+                    <Sparkles className="size-4 text-accent" />
+                    <HeroLabel>{t('mail:threadView.summarizeThread')}</HeroLabel>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="ask_ai" textValue={t('mail:threadView.discussInAi')}>
+                    <MagicWand className="size-4 text-accent" />
+                    <HeroLabel>{t('mail:threadView.discussInAi')}</HeroLabel>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="notes" textValue={t('mail:threadView.notes')}>
+                    <Comment className="size-4 text-muted" />
+                    <HeroLabel>
+                      {t('mail:threadView.notes')}{notes.length > 0 ? ` (${notes.length})` : ''}
+                    </HeroLabel>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="followup_1d" textValue={t('mail:threadView.followup1d')}>
+                    <ClockArrowRotateLeft className="size-4 text-muted" />
+                    <HeroLabel>{t('mail:threadView.followup1d')}</HeroLabel>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="followup_3d" textValue={t('mail:threadView.followup3d')}>
+                    <ClockArrowRotateLeft className="size-4 text-muted" />
+                    <HeroLabel>{t('mail:threadView.followup3d')}</HeroLabel>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="followup_7d" textValue={t('mail:threadView.followup7d')}>
+                    <ClockArrowRotateLeft className="size-4 text-muted" />
+                    <HeroLabel>{t('mail:threadView.followup7d')}</HeroLabel>
+                  </Dropdown.Item>
+                  {thread.followup_at || thread.followup_triggered ? (
+                    <Dropdown.Item
+                      id="followup_clear"
+                      textValue={t('mail:threadView.followupClear')}
+                      variant="danger"
+                    >
+                      <ClockArrowRotateLeft className="size-4" />
+                      <HeroLabel>{t('mail:threadView.followupClear')}</HeroLabel>
+                    </Dropdown.Item>
+                  ) : null}
+                  <Dropdown.Item
+                    id="paper"
+                    textValue={lightPaper ? t('mail:threadView.paperDark') : t('mail:threadView.paperLight')}
+                  >
+                    {lightPaper ? <Moon className="size-4 text-muted" /> : <Sun className="size-4 text-muted" />}
+                    <HeroLabel>{lightPaper ? t('mail:threadView.paperDark') : t('mail:threadView.paperLight')}</HeroLabel>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="print" textValue={t('mail:threadView.printBtn')}>
+                    <Printer className="size-4 text-muted" />
+                    <HeroLabel>{t('mail:threadView.printBtn')}</HeroLabel>
+                  </Dropdown.Item>
+                </Dropdown.Menu>
+              </Dropdown.Popover>
+            </Dropdown>
+
+            <Separator orientation="vertical" className="mx-0.5 h-4" />
 
             <Tooltip delay={400}>
               <Tooltip.Trigger>
                 <Button
-                  isIconOnly
                   size="sm"
                   variant="secondary"
-                  aria-label={t('mail:threadView.askAiAria')}
-                  className="text-accent"
-                  onPress={onAskAI}
-                >
-                  <MagicWand className="size-4" />
-                </Button>
-              </Tooltip.Trigger>
-              <Tooltip.Content><p className="text-xs">{t('mail:threadView.askAiTooltip')}</p></Tooltip.Content>
-            </Tooltip>
-
-            <Tooltip delay={400}>
-              <Tooltip.Trigger>
-                <Button
-                  isIconOnly
-                  size="sm"
-                  variant="ghost"
-                  aria-label={t('mail:threadView.paperToggleAria')}
-                  className="text-muted hover:text-foreground"
-                  onPress={() => setPaperMode(lightPaper ? 'adaptive' : 'paper')}
-                >
-                  {lightPaper ? <Moon className="size-4" /> : <Sun className="size-4" />}
-                </Button>
-              </Tooltip.Trigger>
-              <Tooltip.Content>
-                <p className="text-xs">
-                  {lightPaper ? t('mail:threadView.paperDark') : t('mail:threadView.paperLight')}
-                </p>
-              </Tooltip.Content>
-            </Tooltip>
-
-            <Tooltip delay={400}>
-              <Tooltip.Trigger>
-                <Button
-                  isIconOnly
-                  size="sm"
-                  variant="ghost"
-                  aria-label={t('mail:threadView.printAria')}
-                  className="text-muted hover:text-foreground"
-                  onPress={() => window.print()}
-                >
-                  <Printer className="size-4" />
-                </Button>
-              </Tooltip.Trigger>
-              <Tooltip.Content>
-                <p className="text-xs">{t('mail:threadView.printTooltip')}</p>
-              </Tooltip.Content>
-            </Tooltip>
-
-            <Tooltip delay={400}>
-              <Tooltip.Trigger>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="hidden sm:inline-flex"
+                  className="hidden h-8 px-2.5 text-xs @[560px]:inline-flex"
                   onPress={() => openComposer('reply_all')}
                 >
                   <ArrowUturnCcwLeft className="size-3.5" />
@@ -2245,7 +2279,7 @@ export function ThreadView({
                 <Button
                   size="sm"
                   variant="secondary"
-                  className="hidden sm:inline-flex"
+                  className="hidden h-8 px-2.5 text-xs @[560px]:inline-flex"
                   onPress={() => openComposer('forward')}
                 >
                   <ArrowShapeTurnUpRight className="size-3.5" />
@@ -2255,8 +2289,13 @@ export function ThreadView({
               <Tooltip.Content><p className="text-xs">{t('mail:threadView.forwardTooltip')}</p></Tooltip.Content>
             </Tooltip>
 
-            <Button size="sm" variant="primary" onPress={() => openComposer('reply')}>
-              <ArrowShapeTurnUpLeft className="size-4" />
+            <Button
+              size="sm"
+              variant={replyOpen ? 'secondary' : 'primary'}
+              className="h-8 px-3 text-xs"
+              onPress={() => openComposer('reply')}
+            >
+              <ArrowShapeTurnUpLeft className="size-3.5" />
               {t('mail:actions.reply')}
             </Button>
           </div>
@@ -2266,88 +2305,123 @@ export function ThreadView({
         <ScrollShadow hideScrollBar className="min-h-0 flex-1 overflow-y-auto lg:px-5">
           <div className="flex flex-col gap-5 pb-6">
             {/* 主题、一键退订与标签/延后胶囊 */}
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <h1 className="min-w-0 flex-1 text-base leading-normal font-semibold text-foreground sm:text-lg">
-                  {thread.subject || t('mail:ai.noSubject')}
-                </h1>
-                {hasUnsubscribe && (
-                  <Button
-                    size="sm"
-                    variant={unsubscribedDone ? 'tertiary' : 'secondary'}
-                    isPending={unsubscribing}
-                    isDisabled={unsubscribedDone}
-                    className="h-7 shrink-0 px-2.5 text-xs"
-                    onPress={() => void handleUnsubscribe()}
-                  >
-                    {unsubscribing ? <Spinner size="sm" color="current" /> : null}
-                    {unsubscribedDone ? t('mail:threadView.unsubscribed') : t('mail:threadView.oneClickUnsub')}
-                  </Button>
-                )}
-              </div>
+            {(() => {
+              const collapsibleReadIds =
+                visibleMessages.length > 1
+                  ? visibleMessages
+                      .slice(0, -1)
+                      .filter((m) => m.is_read)
+                      .map((m) => m.id)
+                  : [];
+              const collapsedCount = expandAllMessages
+                ? 0
+                : collapsibleReadIds.filter((id) => !expandedMsgIds.has(id)).length;
 
-              {(thread.labels?.length ||
-                thread.snoozed_until ||
-                thread.followup_triggered ||
-                thread.followup_at) && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {thread.snoozed_until && (
-                    <Chip size="sm" color="warning" variant="soft">
-                      <Clock className="size-3" />
-                      {t('mail:threadView.snoozedUntil', { time: formatFullTime(thread.snoozed_until, i18n.language) })}
-                    </Chip>
+              return (
+                <div className="space-y-2">
+                  <h1 className="min-w-0 text-base leading-snug font-semibold text-foreground sm:text-lg">
+                    {thread.subject || t('mail:ai.noSubject')}
+                  </h1>
+
+                  {(collapsibleReadIds.length > 0 ||
+                    hasUnsubscribe ||
+                    Boolean(thread.labels?.length) ||
+                    Boolean(thread.snoozed_until) ||
+                    Boolean(thread.followup_triggered) ||
+                    Boolean(thread.followup_at)) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {collapsibleReadIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (collapsedCount > 0) {
+                              setExpandAllMessages(true);
+                            } else {
+                              setExpandAllMessages(false);
+                              setExpandedMsgIds(new Set());
+                            }
+                          }}
+                          className="no-print inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-surface-secondary px-2 text-xs font-medium text-foreground transition-colors hover:bg-default"
+                        >
+                          <ChevronDown className={cn('size-3 text-muted transition-transform', collapsedCount === 0 && 'rotate-180')} />
+                          {collapsedCount > 0
+                            ? t('mail:threadView.expandAllMessages', { count: visibleMessages.length })
+                            : t('mail:threadView.collapseReadMessages')}
+                        </button>
+                      )}
+                      {thread.snoozed_until && (
+                        <span className="inline-flex h-6 items-center gap-1 rounded-md border border-border/80 bg-surface-secondary px-2 text-xs text-muted">
+                          <Clock className="size-3 shrink-0" />
+                          {t('mail:threadView.snoozedUntil', { time: formatFullTime(thread.snoozed_until, i18n.language) })}
+                        </span>
+                      )}
+                      {thread.followup_triggered ? (
+                        <span className="inline-flex h-6 items-center gap-1.5 rounded-md border border-warning/60 bg-warning/12 px-2 text-xs font-medium text-warning">
+                          <ClockArrowRotateLeft className="size-3 shrink-0" />
+                          <span>{t('mail:threadView.followupOverdueBadge')}</span>
+                          <button
+                            type="button"
+                            aria-label={t('mail:threadView.followupClear')}
+                            onClick={() => void applyThreadFollowup(null)}
+                            className="cursor-pointer rounded-full p-0.5 opacity-75 hover:opacity-100"
+                          >
+                            <Xmark className="size-3" />
+                          </button>
+                        </span>
+                      ) : thread.followup_at ? (
+                        <span className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border/80 bg-surface-secondary px-2 text-xs text-muted">
+                          <Clock className="size-3 shrink-0" />
+                          <span>
+                            {t('mail:threadView.followupScheduledBadge', {
+                              time: formatFullTime(thread.followup_at, i18n.language),
+                            })}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={t('mail:threadView.followupClear')}
+                            onClick={() => void applyThreadFollowup(null)}
+                            className="cursor-pointer rounded-full p-0.5 opacity-75 hover:opacity-100"
+                          >
+                            <Xmark className="size-3" />
+                          </button>
+                        </span>
+                      ) : null}
+                      {thread.labels?.map((lb) => (
+                        <span
+                          key={lb.id}
+                          className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border/80 bg-surface-secondary px-2 text-xs font-medium text-foreground"
+                        >
+                          <span
+                            aria-hidden
+                            className="h-3 w-1 shrink-0 rounded-xs"
+                            style={{ backgroundColor: lb.color_hex }}
+                          />
+                          {lb.name}
+                          <button
+                            type="button"
+                            onClick={() => void onToggleLabel(thread.id, lb.id, true)}
+                            className="cursor-pointer text-muted opacity-80 hover:text-foreground hover:opacity-100"
+                          >
+                            <Xmark className="size-3" />
+                          </button>
+                        </span>
+                      ))}
+                      {hasUnsubscribe && (
+                        <button
+                          type="button"
+                          disabled={unsubscribedDone || unsubscribing}
+                          onClick={() => void handleUnsubscribe()}
+                          className="no-print inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-surface px-2 text-xs text-muted transition-colors hover:bg-default hover:text-foreground disabled:cursor-default disabled:opacity-60"
+                        >
+                          {unsubscribing ? <Spinner size="sm" color="current" /> : null}
+                          {unsubscribedDone ? t('mail:threadView.unsubscribed') : t('mail:threadView.oneClickUnsub')}
+                        </button>
+                      )}
+                    </div>
                   )}
-                  {thread.followup_triggered ? (
-                    <Chip size="sm" color="warning" variant="soft" className="gap-1.5 pr-1.5">
-                      <ClockArrowRotateLeft className="size-3" />
-                      <span>{t('mail:threadView.followupOverdueBadge')}</span>
-                      <button
-                        type="button"
-                        aria-label={t('mail:threadView.followupClear')}
-                        onClick={() => void applyThreadFollowup(null)}
-                        className="cursor-pointer rounded-full p-0.5 opacity-75 hover:opacity-100"
-                      >
-                        <Xmark className="size-3" />
-                      </button>
-                    </Chip>
-                  ) : thread.followup_at ? (
-                    <Chip size="sm" variant="soft" className="gap-1.5 pr-1.5 text-muted">
-                      <Clock className="size-3" />
-                      <span>
-                        {t('mail:threadView.followupScheduledBadge', {
-                          time: formatFullTime(thread.followup_at, i18n.language),
-                        })}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={t('mail:threadView.followupClear')}
-                        onClick={() => void applyThreadFollowup(null)}
-                        className="cursor-pointer rounded-full p-0.5 opacity-75 hover:opacity-100"
-                      >
-                        <Xmark className="size-3" />
-                      </button>
-                    </Chip>
-                  ) : null}
-                  {thread.labels?.map((lb) => (
-                    <span
-                      key={lb.id}
-                      className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium"
-                      style={{ backgroundColor: `${lb.color_hex}20`, color: lb.color_hex }}
-                    >
-                      <span className="size-1.5 rounded-full" style={{ backgroundColor: lb.color_hex }} />
-                      {lb.name}
-                      <button
-                        type="button"
-                        onClick={() => void onToggleLabel(thread.id, lb.id, true)}
-                        className="cursor-pointer opacity-70 hover:opacity-100"
-                      >
-                        <Xmark className="size-3" />
-                      </button>
-                    </span>
-                  ))}
                 </div>
-              )}
-            </div>
+              );
+            })()}
 
             {backfillQuotaError && (
               <Alert status="warning" className="no-print">
@@ -2521,9 +2595,58 @@ export function ThreadView({
               )}
             </AnimatePresence>
 
-            {/* 正式往来邮件消息流（严格排除草稿） */}
-            <div className="flex flex-col gap-6">
+            {/* 正式往来邮件消息流（多封会话默认折叠较早已读旧邮件，聚焦最新未读与待回复正文） */}
+            <div className="flex flex-col gap-4">
               {visibleMessages.map((msg, index) => {
+                const isLastMessage = index === visibleMessages.length - 1;
+                const canCollapseMsg = visibleMessages.length > 1 && !isLastMessage && msg.is_read;
+                const isMsgExpanded = !canCollapseMsg || expandAllMessages || expandedMsgIds.has(msg.id);
+                const senderLabel = msg.from_name || msg.from_email;
+
+                if (!isMsgExpanded) {
+                  const collapsedPreview = (
+                    msg.body_text?.trim() ||
+                    (msg.body_html ? msg.body_html.replace(/<[^>]+>/g, ' ') : '')
+                  )
+                    .replace(/\s+/g, ' ')
+                    .trim();
+
+                  return (
+                    <div key={msg.id} className="flex flex-col">
+                      <button
+                        type="button"
+                        aria-expanded={false}
+                        aria-label={t('mail:threadView.expandMessageAria', { sender: senderLabel })}
+                        onClick={() =>
+                          setExpandedMsgIds((prev) => {
+                            const next = new Set(prev);
+                            next.add(msg.id);
+                            return next;
+                          })
+                        }
+                        className="group flex w-full cursor-pointer items-center gap-3 rounded-xl border border-border/60 bg-surface-secondary/60 px-3 py-2 text-left transition-colors hover:bg-default/70"
+                      >
+                        <SenderAvatar name={msg.from_name} email={msg.from_email} size="sm" />
+                        <span className="max-w-[140px] shrink-0 truncate text-xs font-medium text-foreground sm:max-w-[200px]">
+                          {senderLabel}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-xs text-muted">
+                          {collapsedPreview || msg.subject || t('mail:threadView.noSubject')}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-2">
+                          {msg.attachments.length > 0 && (
+                            <Paperclip className="size-3 text-muted" />
+                          )}
+                          <span className="font-mono text-[11px] whitespace-nowrap text-muted tabular-nums">
+                            {formatFullTime(msg.sent_at, i18n.language)}
+                          </span>
+                          <ChevronDown className="size-3.5 text-muted transition-transform group-hover:text-foreground" />
+                        </div>
+                      </button>
+                    </div>
+                  );
+                }
+
                 const senderTrusted = isSenderTrusted(msg.from_email, trustedPatterns);
                 const allowRemote = senderTrusted || loadedRemoteIds.has(msg.id);
                 const rawBody = msg.body_html ? msg.body_html : plainTextToHtml(msg.body_text);
@@ -2564,7 +2687,7 @@ export function ThreadView({
                               }
                             >
                               <span className="cursor-default truncate text-sm leading-tight font-medium text-foreground hover:underline decoration-border underline-offset-2">
-                                {msg.from_name || msg.from_email}
+                                {senderLabel}
                               </span>
                             </SenderHoverCard>
                             {authBadge && (
@@ -2572,7 +2695,7 @@ export function ThreadView({
                                 <Tooltip.Trigger>
                                   <span
                                     className={cn(
-                                      'inline-flex cursor-help items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium',
+                                      'inline-flex cursor-help items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
                                       authBadge.level === 'pass' && 'bg-success/15 text-success',
                                       authBadge.level === 'warn' && 'bg-warning/15 text-warning',
                                       authBadge.level === 'neutral' && 'bg-default text-muted',
@@ -2595,7 +2718,7 @@ export function ThreadView({
                                       {authBadge.summary || (authBadge.fallbackKey ? t(authBadge.fallbackKey) : '')}
                                     </p>
                                     {msg.auth_results?.raw && (
-                                      <p className="line-clamp-3 font-mono text-[10px] opacity-70 break-all">
+                                      <p className="line-clamp-3 font-mono text-[11px] opacity-70 break-all">
                                         {msg.auth_results.raw}
                                       </p>
                                     )}
@@ -2604,7 +2727,7 @@ export function ThreadView({
                               </Tooltip>
                             )}
                           </div>
-                          <span className="truncate font-mono text-xs leading-tight text-muted">
+                          <span className="truncate text-xs leading-tight text-muted">
                             {msg.from_email}
                           </span>
                           <span className="mt-0.5 truncate text-xs leading-tight text-muted">
@@ -2615,9 +2738,40 @@ export function ThreadView({
                       </div>
 
                       <div className="flex shrink-0 flex-col items-end gap-1">
-                        <span className="font-mono text-xs whitespace-nowrap text-muted">
-                          {formatFullTime(msg.sent_at, i18n.language)}
-                        </span>
+                        <div className="flex items-center gap-1">
+                          <span className="font-mono text-xs whitespace-nowrap text-muted tabular-nums">
+                            {formatFullTime(msg.sent_at, i18n.language)}
+                          </span>
+                          {canCollapseMsg && (
+                            <Button
+                              isIconOnly
+                              size="sm"
+                              variant="ghost"
+                              aria-label={t('mail:threadView.collapseMessageAria', { sender: senderLabel })}
+                              className="no-print size-6 min-w-6 text-muted hover:text-foreground"
+                              onPress={() => {
+                                if (expandAllMessages) {
+                                  setExpandAllMessages(false);
+                                  const keepOther = new Set(
+                                    visibleMessages
+                                      .slice(0, -1)
+                                      .filter((m) => m.is_read && m.id !== msg.id)
+                                      .map((m) => m.id),
+                                  );
+                                  setExpandedMsgIds(keepOther);
+                                } else {
+                                  setExpandedMsgIds((prev) => {
+                                    const next = new Set(prev);
+                                    next.delete(msg.id);
+                                    return next;
+                                  });
+                                }
+                              }}
+                            >
+                              <ChevronDown className="size-3.5 rotate-180" />
+                            </Button>
+                          )}
+                        </div>
                         {/* 移动端合并为带清晰文案的「操作」菜单，避免 4 个无字小箭头让人猜 */}
                         <div className="no-print sm:hidden">
                           <Dropdown>
@@ -2914,7 +3068,7 @@ export function ThreadView({
                 );
               })}
 
-              {aiPreDrafts.length > 0 && (
+              {!replyOpen && aiPreDrafts.length > 0 && (
                 <div className="no-print space-y-2.5 border-t border-dashed border-accent/35 pt-4">
                   {aiPreDrafts.map((d) => {
                     const toSummary = (d.to ?? [])
@@ -3105,44 +3259,40 @@ export function ThreadView({
             <AnimatePresence>
               {replyOpen && (replyTargetMsg ?? lastMsg) && (
                 <m.div
+                  ref={replyBoxRef}
                   initial={reduced ? { opacity: 0 } : { opacity: 0, y: 10 }}
                   animate={reduced ? { opacity: 1 } : { opacity: 1, y: 0 }}
                   exit={reduced ? { opacity: 0 } : { opacity: 0, y: 10 }}
                   transition={reduced ? REDUCED_TRANSITION : { duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
                   className="no-print"
                 >
-                  <Surface variant="secondary" className="rounded-2xl border border-border p-3.5 space-y-3">
+                  <Surface variant="secondary" className="space-y-2.5 rounded-2xl border border-border p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Chip size="sm" color="accent" variant="soft">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="inline-flex h-6 shrink-0 items-center rounded-md border border-border/80 bg-surface px-2 text-xs font-semibold text-foreground">
                           {replyMode === 'reply'
                             ? t('mail:threadView.reply')
                             : replyMode === 'reply_all'
                               ? t('mail:threadView.replyAll')
                               : t('mail:threadView.forward')}
-                        </Chip>
-                        <span>
-                          {t('mail:threadView.fromAccountPrefix')}<strong className="text-foreground">{replyFromAlias || thread.account_email}</strong>
                         </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {sendAsAliases.length > 0 && (
+                        {sendAsAliases.length > 0 ? (
                           <Select
                             aria-label={t('mail:threadView.fromAliasAria')}
                             placeholder={t('mail:threadView.primaryEmailPlaceholder')}
                             variant="secondary"
-                            className="w-44"
+                            style={{ width: 'auto' }}
+                            className="min-w-0 max-w-[220px] sm:max-w-[260px]"
                             value={replyFromAlias || thread.account_email}
                             onChange={(val) => {
                               const picked = String(val ?? '');
                               setReplyFromAlias(picked === thread.account_email ? '' : picked);
                             }}
                           >
-                            <Select.Trigger className="h-8 text-xs">
-                              <At className="size-3.5 text-muted" />
-                              <Select.Value />
-                              <Select.Indicator />
+                            <Select.Trigger className="h-8 max-w-full gap-2 overflow-hidden px-2.5 text-xs">
+                              <At className="size-3.5 shrink-0 text-muted" />
+                              <Select.Value className="min-w-0 flex-1 truncate pr-1 text-left" />
+                              <Select.Indicator className="shrink-0" />
                             </Select.Trigger>
                             <Select.Popover>
                               <ListBox>
@@ -3160,8 +3310,14 @@ export function ThreadView({
                               </ListBox>
                             </Select.Popover>
                           </Select>
+                        ) : (
+                          <span className="truncate">
+                            {t('mail:threadView.fromAccountPrefix')}<strong className="text-foreground">{thread.account_email}</strong>
+                          </span>
                         )}
+                      </div>
 
+                      <div className="flex flex-wrap items-center gap-1">
                         {aliasProviderQuery.data?.configured && (
                           <Tooltip delay={300}>
                             <Tooltip.Trigger>
@@ -3185,7 +3341,8 @@ export function ThreadView({
                             aria-label={t('mail:threadView.insertTemplateAria')}
                             placeholder={t('mail:threadView.insertTemplateAria')}
                             variant="secondary"
-                            className="w-32"
+                            style={{ width: 'auto' }}
+                            className="min-w-0 max-w-[136px]"
                             value={null}
                             onChange={(val) => {
                               const tpl = templates.find((item) => item.id === String(val));
@@ -3195,10 +3352,10 @@ export function ThreadView({
                               }
                             }}
                           >
-                            <Select.Trigger className="h-8 text-xs">
-                              <FileCode className="size-3.5 text-muted" />
-                              <Select.Value />
-                              <Select.Indicator />
+                            <Select.Trigger className="h-8 max-w-full gap-1.5 overflow-hidden px-2.5 text-xs">
+                              <FileCode className="size-3.5 shrink-0 text-muted" />
+                              <Select.Value className="min-w-0 flex-1 truncate text-left" />
+                              <Select.Indicator className="shrink-0" />
                             </Select.Trigger>
                             <Select.Popover>
                               <ListBox>
@@ -3215,7 +3372,7 @@ export function ThreadView({
                         <Button
                           size="sm"
                           variant={aiPromptOpen ? 'secondary' : 'ghost'}
-                          className="text-accent"
+                          className="h-8 px-2 text-xs text-accent"
                           onPress={() => setAiPromptOpen((v) => !v)}
                         >
                           <Sparkles className="size-3.5" />
@@ -3269,15 +3426,24 @@ export function ThreadView({
                       </div>
                     )}
 
-                    {/* 收件人 / 抄送 / 密送 / 主题 */}
+                    {/* 收件人 / 抄送 / 密送 / 主题（单行紧凑水平排布） */}
                     <div className="space-y-2">
-                      <div className="flex items-end gap-2">
-                        <TextField className="flex-1" name="reply-to" value={replyToRaw} onChange={setReplyToRaw}>
-                          <HeroLabel className="text-xs">{t('mail:threadView.toLabel')}</HeroLabel>
-                          <Input placeholder={t('mail:threadView.toPlaceholder')} variant="primary" />
+                      <div className="flex items-center gap-2">
+                        <TextField
+                          className="flex min-w-0 flex-1 flex-row items-center gap-2"
+                          name="reply-to"
+                          value={replyToRaw}
+                          onChange={setReplyToRaw}
+                        >
+                          <HeroLabel className="shrink-0 text-xs text-muted">{t('mail:threadView.toLabel')}</HeroLabel>
+                          <Input
+                            placeholder={t('mail:threadView.toPlaceholder')}
+                            variant="primary"
+                            className="h-8 min-w-0 flex-1 text-xs"
+                          />
                         </TextField>
                         {!replyShowCcBcc && (
-                          <Button size="sm" variant="ghost" onPress={() => setReplyShowCcBcc(true)}>
+                          <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2 text-xs" onPress={() => setReplyShowCcBcc(true)}>
                             {t('mail:threadView.ccBccBtn')}
                           </Button>
                         )}
@@ -3285,21 +3451,21 @@ export function ThreadView({
 
                       {replyShowCcBcc && (
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          <TextField name="reply-cc" value={replyCcRaw} onChange={setReplyCcRaw}>
-                            <HeroLabel className="text-xs">{t('mail:threadView.ccLabel')}</HeroLabel>
-                            <Input placeholder={t('mail:threadView.optionalCommaPlaceholder')} variant="primary" />
+                          <TextField className="flex flex-row items-center gap-2" name="reply-cc" value={replyCcRaw} onChange={setReplyCcRaw}>
+                            <HeroLabel className="shrink-0 text-xs text-muted">{t('mail:threadView.ccLabel')}</HeroLabel>
+                            <Input placeholder={t('mail:threadView.optionalCommaPlaceholder')} variant="primary" className="h-8 min-w-0 flex-1 text-xs" />
                           </TextField>
-                          <TextField name="reply-bcc" value={replyBccRaw} onChange={setReplyBccRaw}>
-                            <HeroLabel className="text-xs">{t('mail:threadView.bccLabel')}</HeroLabel>
-                            <Input placeholder={t('mail:threadView.optionalCommaPlaceholder')} variant="primary" />
+                          <TextField className="flex flex-row items-center gap-2" name="reply-bcc" value={replyBccRaw} onChange={setReplyBccRaw}>
+                            <HeroLabel className="shrink-0 text-xs text-muted">{t('mail:threadView.bccLabel')}</HeroLabel>
+                            <Input placeholder={t('mail:threadView.optionalCommaPlaceholder')} variant="primary" className="h-8 min-w-0 flex-1 text-xs" />
                           </TextField>
                         </div>
                       )}
 
                       {replyMode === 'forward' && (
-                        <TextField name="reply-subject" value={replySubject} onChange={setReplySubject}>
-                          <HeroLabel className="text-xs">{t('mail:threadView.subjectLabel')}</HeroLabel>
-                          <Input placeholder={t('mail:threadView.forwardSubjectPlaceholder')} variant="primary" />
+                        <TextField className="flex flex-row items-center gap-2" name="reply-subject" value={replySubject} onChange={setReplySubject}>
+                          <HeroLabel className="shrink-0 text-xs text-muted">{t('mail:threadView.subjectLabel')}</HeroLabel>
+                          <Input placeholder={t('mail:threadView.forwardSubjectPlaceholder')} variant="primary" className="h-8 min-w-0 flex-1 text-xs" />
                         </TextField>
                       )}
                     </div>
@@ -3338,7 +3504,7 @@ export function ThreadView({
                     <ErrorBoundary variant="inline">
                       <Suspense
                         fallback={
-                          <div className="flex min-h-[140px] items-center justify-center rounded-xl border border-border bg-background/60">
+                          <div className="flex min-h-[96px] items-center justify-center rounded-xl border border-border bg-background/60">
                             <Spinner size="sm" />
                           </div>
                         }
@@ -3349,7 +3515,7 @@ export function ThreadView({
                               ? t('mail:threadView.forwardEditorPlaceholder')
                               : t('mail:threadView.replyEditorPlaceholder')
                           }
-                          minHeightClass="min-h-[140px]"
+                          minHeightClass="min-h-[96px] [--tiptap-min-h:96px]"
                           externalHTML={editorExtHTML}
                           externalVersion={editorExtVer}
                           onChange={handleReplyChange}
@@ -3404,7 +3570,7 @@ export function ThreadView({
                                 <Paperclip className="size-3 text-muted" />
                                 <Chip.Label className="max-w-[160px] truncate">{att.filename}</Chip.Label>
                                 {att.size_bytes > 0 && (
-                                  <span className="font-mono text-[10px] text-muted">{formatBytes(att.size_bytes)}</span>
+                                  <span className="font-mono text-[11px] text-muted">{formatBytes(att.size_bytes)}</span>
                                 )}
                                 <button
                                   type="button"
@@ -3535,7 +3701,7 @@ export function ThreadView({
             </Button>
             <Button
               size="sm"
-              variant="ghost"
+              variant="secondary"
               isPending={summarizing}
               className="gap-1 px-2.5 text-xs text-accent"
               onPress={() => void handleSummarize()}

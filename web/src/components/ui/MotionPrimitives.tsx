@@ -374,7 +374,7 @@ export function ReasoningBlock({
             {isStreaming ? <TextShimmer>{streamingLabel}</TextShimmer> : completeLabel}
           </span>
           {!isStreaming && typeof durationSeconds === 'number' && durationSeconds > 0 && (
-            <span className="shrink-0 font-mono text-[10px] text-muted tabular-nums">
+            <span className="shrink-0 font-mono text-[11px] text-muted tabular-nums">
               {durationSeconds}s
             </span>
           )}

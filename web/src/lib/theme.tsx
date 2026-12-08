@@ -188,7 +188,7 @@ export function ThemeSwitcher({ compact = false, idPrefix = 'theme' }: { compact
               <m.span
                 layoutId={`${idPrefix}-pill`}
                 transition={{ type: 'spring', bounce: 0.15, duration: 0.3 }}
-                className="absolute inset-0 -z-10 rounded-lg bg-surface shadow-surface"
+                className="absolute inset-0 -z-10 rounded-lg bg-surface shadow-surface ring-1 ring-inset ring-border/55"
               />
             )}
             <Icon className="size-3.5 shrink-0" />
@@ -253,7 +253,7 @@ export function ThemeSkinPicker({
                     />
                   )}
                   <span
-                    className="size-3 rounded-full border border-border/70"
+                    className="size-3 rounded-full ring-1 ring-foreground/25"
                     style={{
                       background:
                         item.swatchGradient ??

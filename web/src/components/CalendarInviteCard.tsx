@@ -134,7 +134,7 @@ export function CalendarInviteCard({
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-medium text-accent">{t('calendar.inviteTitle')}</span>
               {isCancelled && (
-                <Chip size="sm" color="danger" variant="soft" className="h-5 text-[10px]">
+                <Chip size="sm" color="danger" variant="soft" className="h-5 text-[11px]">
                   {t('calendar.cancelled')}
                 </Chip>
               )}

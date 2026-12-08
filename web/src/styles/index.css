@@ -30,10 +30,34 @@
  * 通过 html[data-skin="..."] 与 .light / .dark 组合生效
  * ============================================================ */
 
+/* 0. Default 标准皮肤可读性增强（确保 <14px 辅助文字与主色白字对比度 >= 4.5:1） */
+html[data-skin="default"].light {
+  --muted: oklch(46% 0.014 255);
+  --accent: oklch(49% 0.195 258);
+  --accent-foreground: #ffffff;
+  --accent-soft-foreground: oklch(38% 0.17 258);
+  --warning: oklch(44% 0.13 65);
+  --warning-foreground: #ffffff;
+  --success: oklch(43% 0.13 150);
+  --success-foreground: #ffffff;
+}
+
+html[data-skin="default"].dark {
+  --muted: oklch(72% 0.012 255);
+  --accent: oklch(73% 0.14 252);
+  --accent-foreground: oklch(15% 0.02 252);
+  --accent-soft-foreground: oklch(85% 0.09 252);
+}
+
 /* 1. Glass 毛玻璃皮肤 */
 html[data-skin="glass"].light {
   --glass-blur: 18px;
+  --muted: oklch(45% 0.016 252);
   --accent: oklch(34% 0.04 250);
+  --warning: oklch(44% 0.13 65);
+  --warning-foreground: #ffffff;
+  --success: oklch(43% 0.13 150);
+  --success-foreground: #ffffff;
   --field-border: oklch(0% 0 0 / 0.06);
   --separator: oklch(0% 0 0 / 0.09);
   --surface: oklch(100% 0 0 / 0.78);
@@ -50,6 +74,7 @@ html[data-skin="glass"].light {
 
 html[data-skin="glass"].dark {
   --glass-blur: 28px;
+  --muted: oklch(75% 0.012 245);
   --accent: oklch(86% 0.06 235);
   --accent-foreground: oklch(16% 0.01 240);
   --field-border: oklch(100% 0 0 / 0.08);
@@ -83,10 +108,14 @@ html[data-skin="mouve"].light {
   --surface-secondary: oklch(95% 0.012 300);
   --surface-tertiary: oklch(93.5% 0.016 300);
   --overlay: oklch(98% 0.008 300);
-  --muted: oklch(54% 0.03 300);
+  --muted: oklch(45% 0.03 300);
   --default: oklch(91.5% 0.014 300);
-  --accent: oklch(55% 0.18 300);
+  --accent: oklch(50% 0.19 300);
   --accent-foreground: oklch(99% 0 0);
+  --warning: oklch(44% 0.13 65);
+  --warning-foreground: #ffffff;
+  --success: oklch(43% 0.13 150);
+  --success-foreground: #ffffff;
   --field-background: oklch(97.2% 0.006 300);
   --field-border: oklch(87.5% 0.02 300);
   --border: oklch(88% 0.016 300);
@@ -137,7 +166,12 @@ html[data-skin="brutalism"] {
 
 html[data-skin="brutalism"].light {
   --surface-secondary: #f4f4f0;
+  --muted: oklch(45% 0 0);
   --accent: oklch(14% 0 0);
+  --warning: oklch(44% 0.13 65);
+  --warning-foreground: #ffffff;
+  --success: oklch(43% 0.13 150);
+  --success-foreground: #ffffff;
   --accent-foreground: oklch(99% 0 0);
   --border: oklch(20% 0 0 / 0.25);
   --field-border: var(--border);
@@ -231,8 +265,12 @@ html[data-skin="contrast"].dark {
   --overlay-shadow: 0 0 0 2px #ffffff;
 }
 
-html[data-skin="contrast"] :is(.card, .alert, .surface, .button, .input, .textarea, .search-field__group, .input-group, .select__trigger, .number-field__group, .date-input-group, .checkbox__control, .radio__control, .popover, .tooltip, .dropdown__popover, .combo-box__popover, .select__popover, .sheet__dialog, .modal__dialog, .bryfo-hover-card, .bryfo-context-menu, .border) {
+html[data-skin="contrast"] :is(.card, .alert, .surface:not(.surface--secondary), .button:not(.button--ghost), .input, .textarea, .search-field__group, .input-group, .select__trigger, .number-field__group, .date-input-group, .checkbox__control, .radio__control, .popover, .tooltip, .dropdown__popover, .combo-box__popover, .select__popover, .sheet__dialog, .modal__dialog, .bryfo-hover-card, .bryfo-context-menu, .border:not(.surface--secondary)) {
   border-width: 1.5px;
+}
+
+html[data-skin="contrast"] .button--ghost {
+  border-color: transparent;
 }
 
 html[data-skin="contrast"] .border-t {
@@ -256,6 +294,12 @@ html[data-skin="contrast"] :is(.surface, .alert, .card, .modal__dialog, .sheet__
   border-color: var(--border);
 }
 
+html[data-skin="contrast"] .surface.surface--secondary {
+  border-style: solid;
+  border-width: 1px;
+  border-color: color-mix(in oklab, var(--border) 32%, transparent);
+}
+
 :is(.search-field__group, .input-group, .number-field__group, .date-input-group, [data-slot="command-palette-search"], [data-slot="address-chip-group"]) input {
   border-width: 0 !important;
   outline: none !important;
@@ -264,6 +308,52 @@ html[data-skin="contrast"] :is(.surface, .alert, .card, .modal__dialog, .sheet__
 html[data-skin="contrast"] :is(.search-field__group, .input-group, .number-field__group, .date-input-group, [data-slot="address-chip-group"]):focus-within {
   border-color: var(--focus);
   box-shadow: 0 0 0 2px var(--focus);
+}
+
+/* 输入框占位符可读对比度保障（亮暗全皮肤 >= 4.5:1） */
+:is(.input, .textarea, .search-field__input, input, textarea)::placeholder {
+  color: color-mix(in oklab, var(--muted) 86%, var(--foreground));
+  opacity: 1;
+}
+
+html[data-skin="contrast"] :is(.input, .textarea, .search-field__input, input, textarea)::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* 语义化自定义邮件标签胶囊：混入前景色保证亮/暗模式文字对比度 >= 4.5:1 */
+.bryfo-label-tag {
+  --label-tone: var(--label-color, var(--muted));
+  background-color: color-mix(in oklab, var(--label-tone) 12%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--label-tone) 28%, transparent);
+  color: color-mix(in oklab, var(--label-tone) 48%, var(--foreground));
+}
+
+.dark .bryfo-label-tag {
+  background-color: color-mix(in oklab, var(--label-tone) 18%, var(--surface));
+  border-color: color-mix(in oklab, var(--label-tone) 36%, transparent);
+  color: color-mix(in oklab, var(--label-tone) 58%, var(--foreground));
+}
+
+/* 侧边栏滑动激活底板：兼顾柔和皮肤微浮雕与高对比/粗野皮肤的清晰色块边界 */
+.bryfo-nav-active-pill {
+  background-color: color-mix(in oklab, var(--accent) 10%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 24%, transparent), var(--surface-shadow, none);
+}
+
+.dark .bryfo-nav-active-pill {
+  background-color: color-mix(in oklab, var(--accent) 15%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 32%, transparent), var(--surface-shadow, none);
+}
+
+html[data-skin="contrast"] .bryfo-nav-active-pill {
+  background-color: color-mix(in oklab, var(--accent) 10%, var(--surface));
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--accent) 55%, transparent);
+}
+
+html[data-skin="contrast"].dark .bryfo-nav-active-pill {
+  background-color: color-mix(in oklab, var(--accent) 16%, var(--surface));
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--accent) 60%, transparent);
 }
 
 /* 键盘焦点可见轮廓（全皮肤无障碍保障） */
@@ -307,7 +397,7 @@ html[data-skin="contrast"] :is(.search-field__group, .input-group, .number-field
 /* TipTap 富文本编辑器（亮/暗主题自适应） */
 .tiptap {
   outline: none;
-  min-height: 160px;
+  min-height: var(--tiptap-min-h, 160px);
   font-size: 0.875rem;
   line-height: 1.65;
   color: var(--foreground);

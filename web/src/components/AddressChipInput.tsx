@@ -113,6 +113,8 @@ interface AddressChipInputProps {
   id?: string;
   name?: string;
   label?: string;
+  inlineLabel?: boolean;
+  labelClassName?: string;
   placeholder?: string;
   ariaLabel?: string;
   value: string[];
@@ -127,6 +129,8 @@ export function AddressChipInput({
   id,
   name,
   label,
+  inlineLabel = false,
+  labelClassName,
   placeholder,
   ariaLabel,
   value,
@@ -288,9 +292,22 @@ export function AddressChipInput({
   }
 
   return (
-    <div className={cn('relative flex flex-col gap-1', className)}>
+    <div
+      className={cn(
+        'relative',
+        inlineLabel ? 'flex items-center gap-2' : 'flex flex-col gap-1',
+        className,
+      )}
+    >
       {label && (
-        <Label htmlFor={id} className="text-xs font-medium">
+        <Label
+          htmlFor={id}
+          className={cn(
+            'text-xs font-medium',
+            inlineLabel && 'w-14 shrink-0 text-muted',
+            labelClassName,
+          )}
+        >
           {label}
         </Label>
       )}
@@ -298,7 +315,8 @@ export function AddressChipInput({
         data-slot="address-chip-group"
         onClick={() => inputRef.current?.focus()}
         className={cn(
-          'flex min-h-9 w-full flex-wrap items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs transition-colors',
+          'flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs transition-colors',
+          !inlineLabel && 'w-full',
           variant === 'primary'
             ? 'border-border bg-surface'
             : 'border-field-border bg-field-background',
@@ -399,7 +417,7 @@ export function AddressChipInput({
                   )}
                 </div>
                 {contact.interaction_count > 0 && (
-                  <span className="shrink-0 font-mono text-[10px] text-muted tabular-nums">
+                  <span className="shrink-0 font-mono text-[11px] text-muted tabular-nums">
                     {t('addressChip.interactions', { count: contact.interaction_count })}
                   </span>
                 )}

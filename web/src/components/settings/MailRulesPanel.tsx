@@ -592,9 +592,9 @@ export function MailRulesPanel({ labels, onError, onChanged }: MailRulesPanelPro
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-2 rounded-xl border border-border/70 bg-surface p-2.5 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-2 rounded-xl bg-surface p-2.5 ring-1 ring-inset ring-border/45 sm:grid-cols-2">
                     <div className="space-y-1">
-                      <div className="text-[10px] font-medium text-muted">
+                      <div className="text-[11px] font-medium text-muted">
                         {t('settings:rules.triggerConditions')}
                       </div>
                       <div className="flex flex-wrap gap-1">
@@ -609,7 +609,7 @@ export function MailRulesPanel({ labels, onError, onChanged }: MailRulesPanelPro
                       </div>
                     </div>
                     <div className="space-y-1">
-                      <div className="text-[10px] font-medium text-muted">
+                      <div className="text-[11px] font-medium text-muted">
                         {t('settings:rules.executeActions')}
                       </div>
                       <div className="flex flex-wrap gap-1">
