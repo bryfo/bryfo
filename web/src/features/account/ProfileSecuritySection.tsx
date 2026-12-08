@@ -155,7 +155,7 @@ export function ProfileSecuritySection({ user }: { user: User }) {
         </div>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          <div className="flex items-center justify-between rounded-xl border border-border/60 bg-surface px-3 py-2.5">
+          <div className="flex items-center justify-between rounded-xl bg-surface px-3 py-2.5 ring-1 ring-inset ring-border/45">
             <span className="flex items-center gap-2 font-medium text-foreground">
               <Lock className="size-3.5 text-accent" />
               {t('settings:accountCenter.methods.password')}
@@ -167,7 +167,7 @@ export function ProfileSecuritySection({ user }: { user: User }) {
             </Chip>
           </div>
 
-          <div className="flex items-center justify-between rounded-xl border border-border/60 bg-surface px-3 py-2.5">
+          <div className="flex items-center justify-between rounded-xl bg-surface px-3 py-2.5 ring-1 ring-inset ring-border/45">
             <span className="flex items-center gap-2 font-medium text-foreground">
               <Key className="size-3.5 text-accent" />
               {t('settings:accountCenter.methods.oidc')}
@@ -179,7 +179,7 @@ export function ProfileSecuritySection({ user }: { user: User }) {
             </Chip>
           </div>
 
-          <div className="flex items-center justify-between rounded-xl border border-border/60 bg-surface px-3 py-2.5">
+          <div className="flex items-center justify-between rounded-xl bg-surface px-3 py-2.5 ring-1 ring-inset ring-border/45">
             <span className="flex items-center gap-2 font-medium text-foreground">
               <Shield className="size-3.5 text-success" />
               {t('settings:accountCenter.methods.totp')}

@@ -60,7 +60,7 @@ export function AdminLayout({ deploymentMode, billingEnabled }: AdminLayoutProps
   function renderNavList(_layoutScope: 'desktop' | 'mobile', onSelect?: () => void) {
     return (
       <div className="flex h-full flex-col">
-        <div className="space-y-2 border-b border-border px-4 py-4">
+        <div className="space-y-2 border-b border-border/45 px-4 py-3.5">
           <div className="flex items-center gap-2">
             <ShieldKeyhole className="size-5 text-accent" />
             <span className="text-sm font-semibold text-foreground">{t('admin:brand')}</span>
@@ -87,19 +87,23 @@ export function AdminLayout({ deploymentMode, billingEnabled }: AdminLayoutProps
                   cn(
                     'relative flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs transition-colors',
                     isActive
-                      ? 'bg-surface font-semibold text-foreground shadow-surface'
+                      ? 'bryfo-nav-active-pill font-semibold text-foreground'
                       : 'text-muted hover:bg-default/60 hover:text-foreground',
                   )
                 }
               >
-                <Icon className="size-4 shrink-0" />
-                <span className="truncate">{t(item.labelKey)}</span>
+                {({ isActive }) => (
+                  <>
+                    <Icon className={cn('size-4 shrink-0', isActive && 'text-accent')} />
+                    <span className="truncate">{t(item.labelKey)}</span>
+                  </>
+                )}
               </NavLink>
             );
           })}
         </nav>
 
-        <div className="space-y-2.5 border-t border-border p-3">
+        <div className="space-y-2.5 border-t border-border/45 p-3">
           {_layoutScope === 'mobile' && (
             <div className="flex items-center justify-between gap-2 px-1">
               <span className="text-xs text-muted">{t('common:theme.skinAria')}</span>
@@ -133,7 +137,7 @@ export function AdminLayout({ deploymentMode, billingEnabled }: AdminLayoutProps
       </a>
 
       {/* Desktop Sidebar */}
-      <aside className="no-print hidden w-60 shrink-0 border-r border-border bg-default/30 lg:block">
+      <aside className="no-print hidden w-60 shrink-0 border-r border-border/50 bg-surface-secondary/50 lg:block">
         <div className="sticky top-0 h-screen">{renderNavList('desktop')}</div>
       </aside>
 
@@ -152,7 +156,7 @@ export function AdminLayout({ deploymentMode, billingEnabled }: AdminLayoutProps
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="no-print sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-border bg-background/95 px-3 py-2.5 backdrop-blur-sm sm:gap-3 sm:px-6">
+        <header className="no-print sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-border/50 bg-background/95 px-3 py-2.5 backdrop-blur-sm sm:gap-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2">
             <Button
               isIconOnly
@@ -177,6 +181,7 @@ export function AdminLayout({ deploymentMode, billingEnabled }: AdminLayoutProps
               size="sm"
               variant="secondary"
               aria-label={t('admin:backToMail')}
+              className="lg:hidden"
               onPress={() => navigate('/mail')}
             >
               <ChevronLeft className="size-4" />

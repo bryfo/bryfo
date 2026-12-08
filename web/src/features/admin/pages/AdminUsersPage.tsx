@@ -819,7 +819,7 @@ export function AdminUsersPage({ billingEnabled, currentUser }: AdminUsersPagePr
                               {billingEnabled && (
                                 <div className="mt-1 font-mono text-[11px] tabular-nums text-muted">
                                   {formatLocaleNumber(u.total_credits ?? 0)}{' '}
-                                  <span className="text-[10px]">
+                                  <span className="text-[11px]">
                                     ({formatLocaleNumber(u.paid_credits ?? 0)}+
                                     {formatLocaleNumber(u.bonus_credits ?? 0)})
                                   </span>
@@ -1570,7 +1570,7 @@ export function AdminUsersPage({ billingEnabled, currentUser }: AdminUsersPagePr
                                   )}
                                 </div>
                                 <div
-                                  className="truncate font-mono text-[10px] text-muted"
+                                  className="truncate font-mono text-[11px] text-muted"
                                   title={s.user_agent}
                                 >
                                   {s.user_agent || '—'}
@@ -1578,13 +1578,13 @@ export function AdminUsersPage({ billingEnabled, currentUser }: AdminUsersPagePr
                               </td>
                               <td className="px-3 py-2 font-mono text-[11px]">
                                 <div>{s.last_used_ip || s.ip_address || '—'}</div>
-                                <div className="text-[10px] text-muted">
+                                <div className="text-[11px] text-muted">
                                   {s.login_method || 'password'}
                                 </div>
                               </td>
                               <td className="px-3 py-2 whitespace-nowrap text-[11px] text-muted">
                                 <div>{formatLocaleDateTime(s.last_active_at)}</div>
-                                <div className="text-[10px]">
+                                <div className="text-[11px]">
                                   {t('admin:users.colCreated')}: {formatLocaleDateTime(s.created_at)}
                                 </div>
                               </td>
@@ -1652,7 +1652,7 @@ export function AdminUsersPage({ billingEnabled, currentUser }: AdminUsersPagePr
                           <tr key={tok.id}>
                             <td className="px-3 py-2">
                               <div className="font-medium text-foreground">{tok.name}</div>
-                              <div className="font-mono text-[10px] text-muted">
+                              <div className="font-mono text-[11px] text-muted">
                                 {tok.token_prefix}…
                               </div>
                             </td>
@@ -1663,7 +1663,7 @@ export function AdminUsersPage({ billingEnabled, currentUser }: AdminUsersPagePr
                             </td>
                             <td className="px-3 py-2 font-mono text-[11px] text-muted">
                               <div>{tok.last_used_ip || tok.created_ip || '—'}</div>
-                              <div className="text-[10px]">
+                              <div className="text-[11px]">
                                 {tok.last_used_at ? formatLocaleDateTime(tok.last_used_at) : '—'}
                               </div>
                             </td>
@@ -1755,7 +1755,7 @@ export function AdminUsersPage({ billingEnabled, currentUser }: AdminUsersPagePr
                                   {acc.provider_preset || acc.imap_host}
                                 </Chip>
                               </div>
-                              <div className="mt-0.5 font-mono text-[10px] text-muted">
+                              <div className="mt-0.5 font-mono text-[11px] text-muted">
                                 {t('admin:users.lastSyncPrefix')}:{' '}
                                 {acc.last_sync_at ? formatLocaleDateTime(acc.last_sync_at) : '—'}
                               </div>

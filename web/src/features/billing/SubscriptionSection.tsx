@@ -149,7 +149,7 @@ export function SubscriptionSection({ ctrl }: { ctrl: BillingController }) {
           </div>
 
           {entitlements?.deployment_mode === 'cloud' && (
-            <div className="rounded-xl border border-border/70 bg-surface px-3 py-2 text-xs text-muted">
+            <div className="rounded-xl bg-surface px-3 py-2 text-xs text-muted ring-1 ring-inset ring-border/45">
               {(entitlements.connected_accounts_count ?? 0) === 0
                 ? t('billing:wallet.welcomeCreditsLocked')
                 : t('billing:wallet.welcomeCreditsUnlocked')}
@@ -561,7 +561,7 @@ export function SubscriptionSection({ ctrl }: { ctrl: BillingController }) {
                             </Button>
                           )}
                           {isLowerPaidPlan && !hasStripeSubscription && (
-                            <p className="rounded-xl border border-border/70 bg-surface px-2.5 py-2 text-[11px] leading-relaxed text-muted">
+                            <p className="rounded-xl bg-surface px-2.5 py-2 text-[11px] leading-relaxed text-muted ring-1 ring-inset ring-border/45">
                               {t('billing:subscription.nonStripeDowngradeHint')}
                             </p>
                           )}

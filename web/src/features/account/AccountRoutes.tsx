@@ -19,8 +19,8 @@ import { SubscriptionSection } from '@/features/billing/SubscriptionSection';
 import { useBillingController } from '@/features/billing/useBillingController';
 import { api, apiRequest, clearStepUpToken } from '@/lib/api/client';
 import type { APIToken, User, UserSession } from '@/lib/api/types';
-import { ThemeSwitcher } from '@/lib/theme';
-import { cn } from '@/lib/utils';
+import { ThemeSkinPicker, ThemeSwitcher } from '@/lib/theme';
+import { cn, initialsOf } from '@/lib/utils';
 import { LanguageSwitcher } from '@/shared/i18n/LanguageSwitcher';
 import { AccountSectionHeader } from './components/QuotaMeter';
 import { DataSovereigntySection } from './DataSovereigntySection';
@@ -91,7 +91,7 @@ export function AccountRoutes() {
   }
 
   const displayTitle = user.display_name?.trim() || user.email.split('@')[0] || user.email;
-  const avatarInitial = displayTitle.slice(0, 1).toUpperCase();
+  const avatarInitial = initialsOf(user.display_name, user.email);
   const activeSessionCount = sessionsQuery.data?.sessions?.length ?? 1;
   const mcpTokenCount = mcpTokensQuery.data?.tokens?.length ?? 0;
 
@@ -142,7 +142,7 @@ export function AccountRoutes() {
   return (
     <div className="min-h-screen bg-background text-foreground">
       {/* Subtle top utility bar */}
-      <header className="sticky top-0 z-20 border-b border-border/60 bg-background/90 backdrop-blur-md">
+      <header className="sticky top-0 z-20 border-b border-border/50 bg-background/90 backdrop-blur-md">
         <div className="mx-auto flex h-13 max-w-[1060px] items-center justify-between gap-3 px-4 sm:px-6">
           <button
             type="button"
@@ -156,6 +156,9 @@ export function AccountRoutes() {
           <div className="flex items-center gap-2">
             <LanguageSwitcher compact />
             <ThemeSwitcher compact idPrefix="account-center-theme" />
+            <div className="hidden sm:flex">
+              <ThemeSkinPicker compact idPrefix="account-center-skin" />
+            </div>
           </div>
         </div>
       </header>
@@ -163,11 +166,11 @@ export function AccountRoutes() {
       {/* Kettu-inspired 236px Sticky Rail + Focused Single-Column Main Stage */}
       <div className="mx-auto grid max-w-[1060px] grid-cols-1 gap-6 px-4 pt-6 pb-20 sm:px-6 lg:grid-cols-[236px_minmax(0,1fr)] lg:gap-10 lg:pt-8">
         <aside className="space-y-3.5 lg:sticky lg:top-20 lg:self-start">
-          {/* Identity Card (.k-ub__me style) */}
-          <div className="flex items-center gap-3 rounded-2xl border border-border/70 bg-surface p-3 shadow-xs">
+          {/* Identity Header (clean borderless header matching workspace Sidebar) */}
+          <div className="flex items-center gap-3 px-2 py-1">
             <div
               aria-hidden
-              className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-semibold text-accent-foreground"
+              className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-accent-foreground"
             >
               {avatarInitial}
             </div>
@@ -189,32 +192,36 @@ export function AccountRoutes() {
                 end={end}
                 className={({ isActive }) =>
                   cn(
-                    'flex h-9 shrink-0 items-center gap-2.5 rounded-xl px-2.5 text-[13.5px] transition-colors',
+                    'flex h-9 shrink-0 items-center gap-2.5 rounded-xl px-2.5 text-xs transition-colors',
                     isActive
-                      ? 'border border-border/70 bg-surface font-medium text-foreground shadow-xs'
+                      ? 'bryfo-nav-active-pill font-semibold text-foreground'
                       : 'font-normal text-muted hover:bg-default/50 hover:text-foreground',
                   )
                 }
               >
-                <Icon className="size-4 shrink-0" />
-                <span className="truncate">{label}</span>
-                {typeof badge === 'number' && (
-                  <span className="ml-auto rounded-md bg-default/70 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted">
-                    {badge}
-                  </span>
+                {({ isActive }) => (
+                  <>
+                    <Icon className={cn('size-4 shrink-0', isActive && 'text-accent')} />
+                    <span className="truncate">{label}</span>
+                    {typeof badge === 'number' && (
+                      <span className="ml-auto rounded-md bg-default/70 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted">
+                        {badge}
+                      </span>
+                    )}
+                  </>
                 )}
               </NavLink>
             ))}
           </nav>
 
           {/* Quiet Secondary Footer Links (.k-ub__nav--quiet style) */}
-          <nav className="hidden gap-0.5 border-t border-border/60 pt-3 lg:grid">
+          <nav className="hidden gap-0.5 border-t border-border/45 pt-3 lg:grid">
             <button
               type="button"
               onClick={() => navigate('/privacy')}
               className="flex h-8.5 w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 text-left text-xs text-muted transition-colors hover:bg-default/50 hover:text-foreground"
             >
-              <ShieldCheck className="size-3.5 shrink-0 text-success" />
+              <ShieldCheck className="size-3.5 shrink-0 text-muted" />
               <span className="truncate">{t('common:nav.privacyGuide')}</span>
             </button>
 

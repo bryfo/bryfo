@@ -328,7 +328,7 @@ export function SystemHealthPanel({
                 <div className="mt-1 font-mono text-sm font-semibold text-foreground">
                   {formatLocaleBytes(st.runtime.heap_alloc_bytes)}
                 </div>
-                <div className="mt-0.5 font-mono text-[10px] text-muted">
+                <div className="mt-0.5 font-mono text-[11px] text-muted">
                   {t('settings:systemHealth.cards.heapSub', {
                     sys: formatLocaleBytes(st.runtime.sys_bytes),
                     cycles: st.runtime.gc_cycles,
@@ -343,7 +343,7 @@ export function SystemHealthPanel({
                 <div className="mt-1 font-mono text-sm font-semibold text-foreground">
                   {st.runtime.goroutines}
                 </div>
-                <div className="mt-0.5 font-mono text-[10px] text-muted">
+                <div className="mt-0.5 font-mono text-[11px] text-muted">
                   {t('settings:systemHealth.cards.goroutinesSub', {
                     version: st.runtime.go_version,
                     cpus: st.runtime.num_cpu,
@@ -358,7 +358,7 @@ export function SystemHealthPanel({
                 <div className="mt-1 font-mono text-sm font-semibold text-foreground">
                   {st.imap_idle.online_connections} / {st.imap_idle.active_accounts}
                 </div>
-                <div className="mt-0.5 text-[10px] text-muted">
+                <div className="mt-0.5 text-[11px] text-muted">
                   {t('settings:systemHealth.cards.idleSub', { total: st.imap_idle.total_accounts })}
                 </div>
               </div>
@@ -370,7 +370,7 @@ export function SystemHealthPanel({
                 <div className="mt-1 font-mono text-sm font-semibold text-foreground">
                   {formatLocaleBytes(st.database.total_size_bytes)}
                 </div>
-                <div className="mt-0.5 font-mono text-[10px] text-muted">
+                <div className="mt-0.5 font-mono text-[11px] text-muted">
                   {t('settings:systemHealth.cards.dbSub', {
                     acquired: st.database.pool_acquired_conns,
                     max: st.database.pool_max_conns,
@@ -519,7 +519,7 @@ export function SystemHealthPanel({
                   )}
 
                   <div
-                    className="truncate font-mono text-[10px] text-muted"
+                    className="truncate font-mono text-[11px] text-muted"
                     title={st.blob_storage.dir}
                   >
                     {t('settings:systemHealth.blob.dirMeta', {
@@ -671,7 +671,7 @@ export function SystemHealthPanel({
                     </div>
                     <div className="grid grid-cols-3 gap-1 font-mono text-[11px]">
                       <div>
-                        <div className="text-[10px] text-muted">
+                        <div className="text-[11px] text-muted">
                           {t('settings:systemHealth.queues.pending')}
                         </div>
                         <div
@@ -683,13 +683,13 @@ export function SystemHealthPanel({
                         </div>
                       </div>
                       <div>
-                        <div className="text-[10px] text-muted">
+                        <div className="text-[11px] text-muted">
                           {t('settings:systemHealth.queues.active')}
                         </div>
                         <div className="text-accent">{q.active}</div>
                       </div>
                       <div>
-                        <div className="text-[10px] text-muted">
+                        <div className="text-[11px] text-muted">
                           {t('settings:systemHealth.queues.retryArchived')}
                         </div>
                         <div
@@ -703,7 +703,7 @@ export function SystemHealthPanel({
                         </div>
                       </div>
                     </div>
-                    <div className="flex items-center justify-between border-t border-border/60 pt-1.5 font-mono text-[10px] text-muted">
+                    <div className="flex items-center justify-between border-t border-border/60 pt-1.5 font-mono text-[11px] text-muted">
                       <span>
                         {t('settings:systemHealth.queues.processedToday', {
                           count: q.processed_today,
@@ -740,7 +740,7 @@ export function SystemHealthPanel({
                           <span className="font-mono font-medium text-foreground">{task.type}</span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-[10px] text-muted">
+                          <span className="font-mono text-[11px] text-muted">
                             {t('settings:systemHealth.queues.retryMeta', {
                               retried: task.retried,
                               max: task.max_retry,
@@ -770,7 +770,7 @@ export function SystemHealthPanel({
                         </div>
                       </div>
                       {task.last_err && (
-                        <div className="mt-1 break-all font-mono text-[10px] text-danger">
+                        <div className="mt-1 break-all font-mono text-[11px] text-danger">
                           {task.last_err}
                         </div>
                       )}
@@ -826,7 +826,7 @@ export function SystemHealthPanel({
                           {errItem.provider_preset}
                         </Chip>
                       </div>
-                      <span className="font-mono text-[10px] text-muted">
+                      <span className="font-mono text-[11px] text-muted">
                         {formatLocaleDateTime(errItem.updated_at)}
                       </span>
                     </div>

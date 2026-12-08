@@ -597,7 +597,7 @@ export function AdminAIPage({ billingEnabled }: AdminAIPageProps) {
                 <div className="mt-1 font-mono text-lg font-semibold text-foreground tabular-nums">
                   {formatLocaleNumber(usage.totals.total_tokens)}
                 </div>
-                <div className="mt-0.5 font-mono text-[10px] text-muted">
+                <div className="mt-0.5 font-mono text-[11px] text-muted">
                   {formatLocaleNumber(usage.totals.prompt_tokens)} +{' '}
                   {formatLocaleNumber(usage.totals.completion_tokens)}
                 </div>
@@ -612,7 +612,7 @@ export function AdminAIPage({ billingEnabled }: AdminAIPageProps) {
                 >
                   {(errorRate * 100).toFixed(1)}%
                 </div>
-                <div className="mt-0.5 font-mono text-[10px] text-muted">
+                <div className="mt-0.5 font-mono text-[11px] text-muted">
                   {t('admin:ai.usage.errorCallsCount', { count: errorCalls })}
                 </div>
               </Surface>
@@ -676,7 +676,7 @@ export function AdminAIPage({ billingEnabled }: AdminAIPageProps) {
                             <div className="font-medium text-foreground">
                               {u.display_name || u.user_email}
                             </div>
-                            <div className="font-mono text-[10px] text-muted">{u.user_email}</div>
+                            <div className="font-mono text-[11px] text-muted">{u.user_email}</div>
                           </td>
                           <td className="px-3 py-2 text-right font-mono tabular-nums">
                             {formatLocaleNumber(u.calls)}

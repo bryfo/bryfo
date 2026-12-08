@@ -93,7 +93,7 @@ export function OverviewSection({
 
         <div className="flex flex-wrap items-center gap-3">
           {billingEnabled && (
-            <div className="rounded-xl border border-border/60 bg-surface px-3.5 py-2 text-right">
+            <div className="rounded-xl bg-surface px-3.5 py-2 text-right">
               <div className="text-[11px] text-muted">{t('billing:wallet.totalCredits')}</div>
               <div className="text-lg font-bold tracking-tight text-foreground tabular-nums">
                 {formatLocaleNumber(entitlements?.wallet.total_credits ?? 0)}
@@ -114,7 +114,7 @@ export function OverviewSection({
       {/* Kettu-style 4px Quota Meters */}
       <Surface
         variant="secondary"
-        className="divide-y divide-border/60 rounded-2xl border border-border/70 p-5"
+        className="divide-y divide-border/45 rounded-2xl !border-0 p-5"
       >
         <QuotaMeter
           label={t('settings:accountCenter.limits.mailboxesLabel')}
@@ -161,11 +161,14 @@ export function OverviewSection({
         )}
       </Surface>
 
-      {/* 2x2 Quick Navigation Cards */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      {/* Unified 2x2 Quick Navigation Grid */}
+      <Surface
+        variant="secondary"
+        className="grid grid-cols-1 divide-y divide-border/45 overflow-hidden rounded-2xl !border-0 sm:grid-cols-2 sm:divide-y-0"
+      >
         <Link
           to="/account/profile"
-          className="group flex flex-col justify-between gap-2 rounded-2xl border border-border/70 bg-surface p-4 transition-colors hover:border-border hover:bg-default/35"
+          className="group flex flex-col justify-between gap-2 p-4 transition-colors hover:bg-default/45 sm:border-r sm:border-b sm:border-border/45"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -186,7 +189,7 @@ export function OverviewSection({
 
         <Link
           to="/account/devices"
-          className="group flex flex-col justify-between gap-2 rounded-2xl border border-border/70 bg-surface p-4 transition-colors hover:border-border hover:bg-default/35"
+          className="group flex flex-col justify-between gap-2 p-4 transition-colors hover:bg-default/45 sm:border-b sm:border-border/45"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -208,7 +211,7 @@ export function OverviewSection({
 
         <Link
           to={billingEnabled ? '/account/orders' : '/mail'}
-          className="group flex flex-col justify-between gap-2 rounded-2xl border border-border/70 bg-surface p-4 transition-colors hover:border-border hover:bg-default/35"
+          className="group flex flex-col justify-between gap-2 p-4 transition-colors hover:bg-default/45 sm:border-r sm:border-border/45"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -237,7 +240,7 @@ export function OverviewSection({
 
         <Link
           to="/account/data"
-          className="group flex flex-col justify-between gap-2 rounded-2xl border border-border/70 bg-surface p-4 transition-colors hover:border-border hover:bg-default/35"
+          className="group flex flex-col justify-between gap-2 p-4 transition-colors hover:bg-default/45"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -250,7 +253,7 @@ export function OverviewSection({
             <ArrowRight className="size-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
           </div>
         </Link>
-      </div>
+      </Surface>
     </div>
   );
 }

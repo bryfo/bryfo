@@ -77,7 +77,7 @@ export function OrdersLedgerSection({ ctrl }: { ctrl: BillingController }) {
                         {formatOrderMoney(order.amount_cents, getOrderCurrency(order))}
                       </div>
                       {(order.proration_credit_cents ?? 0) > 0 && (
-                        <div className="text-[10px] text-muted">
+                        <div className="text-[11px] text-muted">
                           {t('billing:orders.prorationNote', {
                             credit: formatOrderMoney(
                               order.proration_credit_cents!,

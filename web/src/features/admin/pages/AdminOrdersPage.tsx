@@ -460,7 +460,7 @@ export function AdminOrdersPage() {
                               <div>
                                 {ord.provider} / {ord.channel}
                               </div>
-                              <div className="font-mono text-[10px] text-muted">{currencyCode}</div>
+                              <div className="font-mono text-[11px] text-muted">{currencyCode}</div>
                             </td>
                             <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
                               <div>{formatCurrencyAmount(ord.amount_cents, currencyCode)}</div>

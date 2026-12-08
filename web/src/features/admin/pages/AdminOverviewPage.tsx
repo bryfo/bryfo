@@ -126,40 +126,41 @@ export function AdminOverviewPage() {
         </Button>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-        {cards.map((card, idx) => (
-          <m.div
-            key={card.label}
-            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
-            animate={reduced ? { opacity: 1 } : { opacity: 1, y: 0 }}
-            transition={
-              reduced
-                ? REDUCED_TRANSITION
-                : { ...MOTION_SPRING.snappy, delay: Math.min(idx * 0.03, 0.24) }
-            }
-          >
-            <Surface
-              variant="secondary"
-              className="h-full rounded-2xl border border-border p-4"
+      {/* Unified KPI Telemetry Matrix */}
+      <Surface
+        variant="secondary"
+        className="overflow-hidden rounded-2xl p-0"
+      >
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
+          {cards.map((card, idx) => (
+            <m.div
+              key={card.label}
+              initial={reduced ? { opacity: 0 } : { opacity: 0, y: 6 }}
+              animate={reduced ? { opacity: 1 } : { opacity: 1, y: 0 }}
+              transition={
+                reduced
+                  ? REDUCED_TRANSITION
+                  : { ...MOTION_SPRING.snappy, delay: Math.min(idx * 0.025, 0.2) }
+              }
+              className="border-r border-b border-border/40 p-4"
             >
               <div className="text-xs text-muted">{card.label}</div>
-              <div className="mt-1.5 text-2xl font-bold tracking-tight tabular-nums">
+              <div className="mt-1.5 text-2xl font-medium tracking-tight text-foreground tabular-nums">
                 {typeof card.numeric === 'number' ? (
                   <AnimatedNumber value={card.numeric} />
                 ) : (
                   card.formatted
                 )}
               </div>
-            </Surface>
-          </m.div>
-        ))}
-      </div>
+            </m.div>
+          ))}
+        </div>
+      </Surface>
 
       {/* 14-day Trend Chart */}
       <Surface
         variant="secondary"
-        className="space-y-4 rounded-2xl border border-border p-5"
+        className="space-y-4 rounded-2xl p-5"
       >
         <h2 className="text-sm font-semibold">{t('admin:overview.trendTitle')}</h2>
 

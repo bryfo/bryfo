@@ -520,14 +520,14 @@ export function UsersAuditPanel({
                       </td>
                       <td className="px-3 py-2">
                         <div className="font-medium text-foreground">{actionLabel(log.action)}</div>
-                        <div className="font-mono text-[10px] text-muted">{log.action}</div>
+                        <div className="font-mono text-[11px] text-muted">{log.action}</div>
                       </td>
                       <td className="px-3 py-2">
                         <div className="font-mono text-[11px] text-foreground">
                           {log.actor_email || '-'}
                         </div>
                         {cleanIp && (
-                          <div className="font-mono text-[10px] text-muted">{cleanIp}</div>
+                          <div className="font-mono text-[11px] text-muted">{cleanIp}</div>
                         )}
                       </td>
                       <td className="max-w-xs px-3 py-2">
@@ -539,7 +539,7 @@ export function UsersAuditPanel({
                         )}
                         {metaSummary && (
                           <div
-                            className="truncate font-mono text-[10px] text-muted"
+                            className="truncate font-mono text-[11px] text-muted"
                             title={metaSummary}
                           >
                             {metaSummary}

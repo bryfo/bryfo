@@ -688,17 +688,17 @@ export function PrivacyFilterPanel({ onError }: PrivacyFilterPanelProps) {
 
             <div className="space-y-1.5 rounded-xl bg-background/80 p-2.5 font-mono text-[11px]">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] text-muted">EMAIL</span>
+                <span className="text-[11px] text-muted">EMAIL</span>
                 <span className="truncate rounded-md bg-accent/15 px-1.5 py-0.5 text-accent">
                   cgbpn.vzzgt@corp-mail.invalid
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] text-muted">PHONE</span>
+                <span className="text-[11px] text-muted">PHONE</span>
                 <span className="rounded-md bg-success/15 px-1.5 py-0.5 text-success">13879782196</span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] text-muted">SECRET</span>
+                <span className="text-[11px] text-muted">SECRET</span>
                 <span className="rounded-md bg-danger/15 px-1.5 py-0.5 text-danger">ghp_Wz1x6M6j...</span>
               </div>
             </div>
@@ -1091,7 +1091,7 @@ export function PrivacyFilterPanel({ onError }: PrivacyFilterPanelProps) {
                           </Chip>
                         )}
                       </div>
-                      <div className="mt-0.5 max-w-md truncate font-mono text-[10px] text-muted" title={rule.pattern}>
+                      <div className="mt-0.5 max-w-md truncate font-mono text-[11px] text-muted" title={rule.pattern}>
                         {rule.id} · {rule.pattern}
                       </div>
                     </td>
@@ -1431,7 +1431,7 @@ export function PrivacyFilterPanel({ onError }: PrivacyFilterPanelProps) {
                         type="button"
                         onClick={() => setRuleKind(k)}
                         className={cn(
-                          'cursor-pointer rounded-lg border px-2 py-0.5 font-mono text-[10px] transition-colors',
+                          'cursor-pointer rounded-lg border px-2 py-0.5 font-mono text-[11px] transition-colors',
                           ruleKind.toUpperCase() === k
                             ? 'border-accent bg-accent/15 text-accent'
                             : 'border-border bg-default/40 text-muted hover:text-foreground',
