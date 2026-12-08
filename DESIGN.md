@@ -28,7 +28,7 @@
 - `web/src/components/AddressChipInput.tsx`：收件人/抄送/密送地址芯片输入，紧凑邮件表单统一开启 `inlineLabel` 单行横向对齐。
 - `web/src/components/RichEditor.tsx`：富文本邮件编辑器，工具栏宽度拉满 `100%` 并闭合底边分割线。
 - `web/src/components/ui/MarkdownContent.tsx`：所有 AI 总结、智能问答与流式回复的统一 Markdown 渲染出口。
-- `.bryfo-nav-active-pill` 与 `.bryfo-label-tag`（定义于 `web/src/styles/index.css`）：跨 5 套皮肤均清晰可见的侧栏激活底板与对比度达标的自定义标签样式。
+- `.bryfo-nav-active-pill`、`.tabs__indicator` 与 `.bryfo-label-tag`（定义于 `web/src/styles/index.css`）：跨 5 套皮肤均清晰可见的侧栏/分段激活底板、Tabs 指示器与对比度达标的自定义标签样式。
 
 ## 样板页面
 - `web/src/components/ThreadList.tsx`：邮件列表、按需展开检索区、跨皮肤选中行、单行标签上限与账号短前缀已完全按本规范完成。
@@ -38,8 +38,10 @@
 - `web/src/components/AISidebar.tsx`：AI 邮件助手侧栏轻量气泡与输入区已完全按本规范完成。
 - `web/src/components/FeedView.tsx`：订阅阅读流无框短前缀账号标识、暗色透明沙箱正文与单层卡片边界已完全按本规范完成。
 - `web/src/components/SettingsModal.tsx`：多面板设置弹窗跨皮肤激活导航与各子面板次级面块降噪已完全按本规范完成。
-- `web/src/features/account/AccountRoutes.tsx`：个人中心与账单工作台导航激活态、皮肤切换器与配额卡片层级已完全按本规范完成。
+- `web/src/features/account/AccountRoutes.tsx`：个人中心与账单工作台导航激活态、皮肤切换器、设备/MCP 面板与隐私数据面板层级已完全按本规范完成。
 - `web/src/features/admin/AdminLayout.tsx`：管理后台导航外壳、概览指标卡与各管理子页 `11px` 字号下限已完全按本规范完成。
+- `web/src/components/AuthPage.tsx`、`web/src/components/OnboardingCard.tsx` 与 `web/src/components/AddAccountModal.tsx`：登录注册页跨皮肤 Tabs 与紧凑顶栏、首次引导清单单层分割及添加邮箱弹窗模式切换与表单对齐已完全按本规范完成。
+- `web/src/features/legal/PrivacyPage.tsx` 与 `web/src/features/legal/TermsPage.tsx`：隐私说明与服务条款页紧凑顶栏、无框明度矩阵与去卡片化长文分隔排版已完全按本规范完成。
 
 ## 用户取舍
 - 2026-12-08：高对比皮肤下 `.button--ghost` 纯图标按钮常态不加粗黑实线框，选中会话行用左侧 `3px` 主色竖条加浅主色底区分（用户确认）

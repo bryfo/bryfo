@@ -221,7 +221,7 @@ export function AddAccountModal({
 
             <Modal.Body className="space-y-4">
               {claimableDomains.length > 0 && (
-                <div className="grid grid-cols-2 gap-2 rounded-2xl border border-border bg-default/40 p-1.5">
+                <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-default/65 p-1">
                   <button
                     type="button"
                     onClick={() => {
@@ -230,10 +230,10 @@ export function AddAccountModal({
                       setErrorCode(null);
                     }}
                     className={cn(
-                      'flex cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors',
+                      'flex cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs transition-colors',
                       mode === 'claim'
-                        ? 'bg-surface text-foreground shadow-surface'
-                        : 'text-muted hover:text-foreground',
+                        ? 'bryfo-nav-active-pill font-semibold text-foreground'
+                        : 'font-medium text-muted hover:text-foreground',
                     )}
                   >
                     <Globe className="size-3.5 text-accent" />
@@ -247,10 +247,10 @@ export function AddAccountModal({
                       setErrorCode(null);
                     }}
                     className={cn(
-                      'flex cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors',
+                      'flex cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs transition-colors',
                       mode === 'connect'
-                        ? 'bg-surface text-foreground shadow-surface'
-                        : 'text-muted hover:text-foreground',
+                        ? 'bryfo-nav-active-pill font-semibold text-foreground'
+                        : 'font-medium text-muted hover:text-foreground',
                     )}
                   >
                     <span className="truncate">{t('mail:addAccount.claim.connectExistingTab')}</span>
@@ -411,10 +411,10 @@ export function AddAccountModal({
                       type="button"
                       onClick={() => selectPreset(p)}
                       className={cn(
-                        'flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors',
+                        'flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors',
                         presetId === p.id
-                          ? 'border-accent bg-accent/10 font-medium text-foreground'
-                          : 'border-border bg-default/40 text-muted hover:border-foreground/20 hover:text-foreground',
+                          ? 'bryfo-nav-active-pill font-semibold text-foreground'
+                          : 'bg-surface-secondary/75 text-muted ring-1 ring-inset ring-border/45 hover:bg-default/55 hover:text-foreground',
                       )}
                     >
                       <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: p.default_color }} />
@@ -460,18 +460,18 @@ export function AddAccountModal({
                       }
                     }}
                   >
-                    <Label>{t('mail:addAccount.emailLabel')}</Label>
-                    <Input placeholder="name@example.com" variant="secondary" />
+                    <Label className="text-xs">{t('mail:addAccount.emailLabel')}</Label>
+                    <Input placeholder="name@example.com" variant="primary" />
                   </TextField>
 
                   <TextField name="display_name" value={displayName} onChange={setDisplayName}>
-                    <Label>{t('mail:addAccount.displayNameLabel')}</Label>
-                    <Input placeholder={t('mail:addAccount.displayNamePlaceholder')} variant="secondary" />
+                    <Label className="text-xs">{t('mail:addAccount.displayNameLabel')}</Label>
+                    <Input placeholder={t('mail:addAccount.displayNamePlaceholder')} variant="primary" />
                   </TextField>
 
                   <div className="flex flex-col gap-1.5">
-                    <Label>{t('mail:addAccount.colorLabel')}</Label>
-                    <div className="flex h-10 items-center gap-2 rounded-xl bg-default/70 px-3">
+                    <Label className="text-xs">{t('mail:addAccount.colorLabel')}</Label>
+                    <div className="flex h-10 items-center gap-2 rounded-xl border border-field-border bg-field-background px-3">
                       <input
                         type="color"
                         aria-label={t('mail:addAccount.colorLabel')}
@@ -491,8 +491,8 @@ export function AddAccountModal({
                     value={password}
                     onChange={setPassword}
                   >
-                    <Label>{t('mail:addAccount.passwordLabel')}</Label>
-                    <Input className="font-mono" placeholder={t('mail:addAccount.passwordPlaceholder')} variant="secondary" />
+                    <Label className="text-xs">{t('mail:addAccount.passwordLabel')}</Label>
+                    <Input className="font-mono" placeholder={t('mail:addAccount.passwordPlaceholder')} variant="primary" />
                   </TextField>
                 </div>
 

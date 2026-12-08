@@ -8,7 +8,7 @@ import { api, ApiError } from '@/lib/api/client';
 import { getErrorSeverity, type ErrorSeverity } from '@/lib/api/errorFeedback';
 import type { User } from '@/lib/api/types';
 import { commercialApi } from '@/shared/api/commercial';
-import { ThemeSwitcher } from '@/lib/theme';
+import { ThemeSkinPicker, ThemeSwitcher } from '@/lib/theme';
 import { i18n, normalizeLocale, setLanguagePreference, translateErrorCode } from '@/shared/i18n';
 import { LanguageSwitcher } from '@/shared/i18n/LanguageSwitcher';
 import { BryfoLogo } from '@/shared/ui/BryfoLogo';
@@ -301,8 +301,11 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <LanguageSwitcher />
+          <LanguageSwitcher compact />
           <ThemeSwitcher compact idPrefix="auth-theme" />
+          <div className="hidden sm:flex">
+            <ThemeSkinPicker compact idPrefix="auth-skin" />
+          </div>
         </div>
       </div>
 
@@ -319,7 +322,7 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
         <Card.Content className="flex flex-col gap-4">
           {oidcChallengeToken ? (
             <>
-              <p className="rounded-xl border border-border bg-default/40 px-3 py-2.5 text-xs leading-relaxed text-muted">
+              <p className="rounded-xl bg-surface-secondary/75 px-3 py-2.5 text-xs leading-relaxed text-muted ring-1 ring-inset ring-border/45">
                 {t('common:oidcTotp.description')}
               </p>
 
@@ -562,9 +565,9 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
               {mode === 'login' && providers?.oidc_enabled && (
                 <>
                   <div className="flex items-center gap-2 text-xs text-muted">
-                    <span className="h-px flex-1 bg-border" />
+                    <span className="h-px flex-1 bg-border/45" />
                     <span>{t('auth:orContinueWith')}</span>
-                    <span className="h-px flex-1 bg-border" />
+                    <span className="h-px flex-1 bg-border/45" />
                   </div>
                   <Button
                     variant="secondary"

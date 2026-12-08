@@ -61,7 +61,7 @@ export function OnboardingCard({
 
   return (
     <div className={cn('mx-auto flex w-full max-w-md flex-col gap-3 px-2 py-4', className)}>
-      <Surface variant="secondary" className="rounded-2xl border border-border p-4 space-y-4">
+      <Surface variant="secondary" className="rounded-2xl !border-0 p-4 space-y-4">
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <Chip size="sm" color="accent" variant="soft" className="h-5 text-[11px]">
@@ -81,12 +81,12 @@ export function OnboardingCard({
           </div>
         </div>
 
-        <div className="space-y-2.5">
+        <div className="divide-y divide-border/45 overflow-hidden rounded-xl bg-surface">
           {/* Step 1: Connect mailbox */}
           <div
             className={cn(
-              'rounded-xl border p-3 transition-colors',
-              step1Done ? 'border-success/35 bg-success/5' : 'border-border bg-surface/80',
+              'px-3.5 py-3 transition-colors',
+              step1Done && 'bg-success/8',
             )}
           >
             <div className="flex items-start justify-between gap-2">
@@ -122,8 +122,8 @@ export function OnboardingCard({
           {/* Step 2: Configure AI & Privacy */}
           <div
             className={cn(
-              'rounded-xl border p-3 transition-colors',
-              step2Done ? 'border-success/35 bg-success/5' : 'border-border bg-surface/80',
+              'px-3.5 py-3 transition-colors',
+              step2Done && 'bg-success/8',
             )}
           >
             <div className="flex items-start justify-between gap-2">
@@ -168,8 +168,8 @@ export function OnboardingCard({
           {/* Step 3: Learn Keyboard Shortcuts */}
           <div
             className={cn(
-              'rounded-xl border p-3 transition-colors',
-              step3Done ? 'border-success/35 bg-success/5' : 'border-border bg-surface/80',
+              'px-3.5 py-3 transition-colors',
+              step3Done && 'bg-success/8',
             )}
           >
             <div className="flex items-start justify-between gap-2">

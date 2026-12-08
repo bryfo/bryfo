@@ -89,8 +89,13 @@ export function DualImpactChecklist({
   className,
 }: DualImpactChecklistProps) {
   return (
-    <div className={cn('grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2', className)}>
-      <div className="space-y-1.5 rounded-xl border border-danger/25 bg-danger/5 p-3">
+    <div
+      className={cn(
+        'grid grid-cols-1 gap-px overflow-hidden rounded-2xl bg-border/45 text-xs sm:grid-cols-2',
+        className,
+      )}
+    >
+      <div className="space-y-1.5 bg-surface-secondary p-3.5">
         <div className="flex items-center gap-1.5 font-semibold text-danger">
           <TrashBin className="size-3.5 shrink-0" />
           <span>{deletedTitle}</span>
@@ -105,7 +110,7 @@ export function DualImpactChecklist({
         </ul>
       </div>
 
-      <div className="space-y-1.5 rounded-xl border border-success/25 bg-success/5 p-3">
+      <div className="space-y-1.5 bg-surface-secondary p-3.5">
         <div className="flex items-center gap-1.5 font-semibold text-success">
           <CircleCheck className="size-3.5 shrink-0" />
           <span>{keptTitle}</span>

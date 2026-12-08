@@ -3,11 +3,12 @@ import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Check, ShieldCheck } from '@gravity-ui/icons';
-import { Button, Card, Chip, Spinner } from '@heroui/react';
+import { Button, Chip, Spinner } from '@heroui/react';
 import { api } from '@/lib/api/client';
-import { ThemeSwitcher } from '@/lib/theme';
+import { ThemeSkinPicker, ThemeSwitcher } from '@/lib/theme';
 import { loadTermsTranslations } from '@/shared/i18n';
 import { LanguageSwitcher } from '@/shared/i18n/LanguageSwitcher';
+import { BryfoLogo } from '@/shared/ui/BryfoLogo';
 
 interface TermsSection {
   id: string;
@@ -75,25 +76,40 @@ export function TermsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <Button size="sm" variant="secondary" onPress={handleBack}>
-            <ArrowLeft className="size-4" />
-            {t('terms:nav.backToMail')}
-          </Button>
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="ghost" onPress={() => navigate('/privacy')}>
+    <div className="min-h-screen w-full bg-background text-foreground selection:bg-accent/20">
+      <header className="sticky top-0 z-40 border-b border-border/50 bg-surface/90 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-3 px-4 sm:px-6">
+          <div className="flex items-center gap-3">
+            <Button size="sm" variant="ghost" onPress={handleBack}>
+              <ArrowLeft className="size-3.5" />
+              <span>{t('terms:nav.backToMail')}</span>
+            </Button>
+            <div className="hidden items-center gap-2 sm:flex">
+              <BryfoLogo className="size-6" />
+              <span className="text-sm font-semibold text-foreground">{appName}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="hidden sm:inline-flex"
+              onPress={() => navigate('/privacy')}
+            >
               {t('terms:nav.privacyLink')}
             </Button>
-            <LanguageSwitcher />
-            <ThemeSwitcher />
+            <LanguageSwitcher compact />
+            <ThemeSwitcher compact idPrefix="inapp-terms-theme" />
+            <div className="hidden sm:flex">
+              <ThemeSkinPicker compact idPrefix="inapp-terms-skin" />
+            </div>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6 sm:py-12">
-        <div className="space-y-3">
+      <main className="mx-auto max-w-4xl px-4 py-10 sm:px-6 sm:py-14">
+        <section className="max-w-2xl space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <Chip size="sm" variant="soft" color="accent">
               <ShieldCheck className="size-3.5" />
@@ -102,28 +118,37 @@ export function TermsPage() {
             <Chip size="sm" variant="soft">
               {t('terms:hero.version')}
             </Chip>
+            <button
+              type="button"
+              onClick={() => navigate('/privacy')}
+              className="text-xs font-medium text-accent underline-offset-2 hover:underline sm:hidden"
+            >
+              {t('terms:nav.privacyLink')}
+            </button>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+          <h1 className="text-2xl leading-tight font-semibold tracking-tight text-foreground sm:text-4xl">
             {t('terms:hero.title', { appName })}
           </h1>
-          <p className="max-w-2xl text-sm leading-relaxed text-muted">
+          <p className="text-sm leading-relaxed text-muted sm:text-base sm:leading-7">
             {t('terms:hero.subtitle', { appName })}
           </p>
-        </div>
+        </section>
 
-        <div className="space-y-4">
+        <div className="mt-8 divide-y divide-border/45 border-t border-border/45">
           {sections.map((sec) => (
-            <Card key={sec.id} className="rounded-2xl border border-border bg-surface p-5">
-              <h2 className="text-base font-semibold text-foreground">{sec.title}</h2>
-              <ul className="mt-3 space-y-2 text-xs leading-relaxed text-muted">
+            <section key={sec.id} className="py-6">
+              <h2 className="text-base font-semibold tracking-tight text-foreground sm:text-lg">
+                {sec.title}
+              </h2>
+              <ul className="mt-3 space-y-2.5 text-xs leading-6 text-foreground/90 sm:text-sm">
                 {sec.items.map((item, idx) => (
-                  <li key={`${sec.id}-${idx}`} className="flex items-start gap-2">
-                    <Check className="mt-0.5 size-3.5 shrink-0 text-accent" />
+                  <li key={`${sec.id}-${idx}`} className="flex items-start gap-2.5">
+                    <Check className="mt-1 size-3.5 shrink-0 text-accent" />
                     <span>{item}</span>
                   </li>
                 ))}
               </ul>
-            </Card>
+            </section>
           ))}
         </div>
       </main>

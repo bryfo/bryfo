@@ -1194,7 +1194,7 @@ export function SecuritySettingsPanel({
 
       {/* 4. Active Login Devices & Sessions */}
       {showSessions && (
-      <Surface variant="secondary" className="rounded-2xl p-4 space-y-3">
+      <Surface variant="secondary" className="rounded-2xl !border-0 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <Display className="size-4 text-accent" />
@@ -1222,11 +1222,11 @@ export function SecuritySettingsPanel({
             <span>{t('common:loading')}</span>
           </div>
         ) : activeSessions.length === 0 ? (
-          <div className="rounded-xl border border-border/70 bg-surface px-3 py-2.5 text-muted">
+          <div className="rounded-xl bg-surface px-3 py-2.5 text-muted">
             {t('settings:security.sessions.empty')}
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="divide-y divide-border/45 overflow-hidden rounded-xl bg-surface">
             {activeSessions.map((sess) => {
               const deviceSummary = summarizeUserAgent(
                 sess.user_agent,
@@ -1241,7 +1241,7 @@ export function SecuritySettingsPanel({
               return (
                 <div
                   key={sess.session_id_hash}
-                  className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border/70 bg-surface px-3.5 py-2.5"
+                  className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -1323,48 +1323,46 @@ export function SecuritySettingsPanel({
       </Surface>
       )}
 
-      {/* 6. GDPR Export All Mail Data (Step-Up Protected) */}
+      {/* 6. GDPR Export All Mail Data & Permanent Account Deletion (Step-Up Protected) */}
       {showDataDanger && (
         <>
-      <Surface variant="secondary" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
-        <div className="flex items-center gap-2.5">
-          <ArrowDownToLine className="size-4 text-accent" />
-          <div>
-            <div className="font-semibold text-foreground">{t('settings:security.exportTitle')}</div>
-            <div className="text-muted">{t('settings:security.exportDesc')}</div>
+      <Surface variant="secondary" className="divide-y divide-border/45 rounded-2xl !border-0 px-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+          <div className="flex items-start gap-2.5">
+            <ArrowDownToLine className="mt-0.5 size-4 shrink-0 text-accent" />
+            <div>
+              <div className="font-semibold text-foreground">{t('settings:security.exportTitle')}</div>
+              <div className="leading-relaxed text-muted">{t('settings:security.exportDesc')}</div>
+            </div>
           </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            isPending={exportingArchive}
+            onPress={() => void handleExportArchive()}
+          >
+            {exportingArchive ? (
+              <Spinner size="sm" color="current" />
+            ) : (
+              <ArrowDownToLine className="size-3.5" />
+            )}
+            {t('settings:security.exportButton')}
+          </Button>
         </div>
-        <Button
-          size="sm"
-          variant="secondary"
-          isPending={exportingArchive}
-          onPress={() => void handleExportArchive()}
-        >
-          {exportingArchive ? (
-            <Spinner size="sm" color="current" />
-          ) : (
-            <ArrowDownToLine className="size-3.5" />
-          )}
-          {t('settings:security.exportButton')}
-        </Button>
-      </Surface>
 
-      {/* 6. Danger Zone: Permanent Account Deletion */}
-      <Surface
-        variant="secondary"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-danger/35 bg-danger/5 p-4"
-      >
-        <div className="flex items-center gap-2.5">
-          <TrashBin className="size-4 shrink-0 text-danger" />
-          <div>
-            <div className="font-semibold text-danger">{t('settings:security.dangerTitle')}</div>
-            <div className="text-muted">{t('settings:security.dangerDesc')}</div>
+        <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+          <div className="flex items-start gap-2.5">
+            <TrashBin className="mt-0.5 size-4 shrink-0 text-danger" />
+            <div>
+              <div className="font-semibold text-danger">{t('settings:security.dangerTitle')}</div>
+              <div className="leading-relaxed text-muted">{t('settings:security.dangerDesc')}</div>
+            </div>
           </div>
+          <Button size="sm" variant="danger-soft" onPress={openDeleteAccountModal}>
+            <TrashBin className="size-3.5" />
+            {t('settings:security.deleteButton')}
+          </Button>
         </div>
-        <Button size="sm" variant="danger-soft" onPress={openDeleteAccountModal}>
-          <TrashBin className="size-3.5" />
-          {t('settings:security.deleteButton')}
-        </Button>
       </Surface>
 
       {/* Permanent Account Deletion Modal */}

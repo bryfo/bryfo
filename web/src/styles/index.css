@@ -300,6 +300,14 @@ html[data-skin="contrast"] .surface.surface--secondary {
   border-color: color-mix(in oklab, var(--border) 32%, transparent);
 }
 
+html[data-skin="contrast"] .tabs__indicator {
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--accent) 60%, transparent);
+}
+
+html[data-skin="brutalism"] .tabs__indicator {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
 :is(.search-field__group, .input-group, .number-field__group, .date-input-group, [data-slot="command-palette-search"], [data-slot="address-chip-group"]) input {
   border-width: 0 !important;
   outline: none !important;

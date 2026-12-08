@@ -130,7 +130,7 @@ export function MCPApprovalModal({ isOpen, onOpenChange, onDecided }: MCPApprova
                   </Chip>
                 </div>
 
-                <pre className="max-h-40 overflow-auto rounded-xl border border-border bg-background/80 p-2.5 font-mono text-[11px] text-foreground">
+                <pre className="max-h-40 overflow-auto rounded-xl bg-surface p-2.5 font-mono text-[11px] text-foreground ring-1 ring-inset ring-border/45">
                   {JSON.stringify(act.payload, null, 2)}
                 </pre>
 

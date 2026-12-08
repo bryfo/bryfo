@@ -200,25 +200,26 @@ export function McpSettingsPanel({
         </Alert>
       )}
 
-      <Surface variant="secondary" className="flex flex-wrap items-center justify-between gap-2 rounded-2xl p-3.5">
-        <div>
-          <div className="font-semibold text-foreground">{t('settings:mcp.endpointTitle')}</div>
-          <div className="mt-0.5 font-mono text-[11px] text-accent">{window.location.origin}/mcp</div>
+      <Surface variant="secondary" className="divide-y divide-border/45 rounded-2xl !border-0 px-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
+          <div>
+            <div className="font-semibold text-foreground">{t('settings:mcp.endpointTitle')}</div>
+            <div className="mt-0.5 font-mono text-[11px] text-accent">{window.location.origin}/mcp</div>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            onPress={() => {
+              onCloseModal();
+              onOpenMCPApprovals();
+            }}
+          >
+            <ShieldExclamation className="size-3.5 text-warning" />
+            {t('settings:mcp.viewApprovals')}
+          </Button>
         </div>
-        <Button
-          size="sm"
-          variant="secondary"
-          onPress={() => {
-            onCloseModal();
-            onOpenMCPApprovals();
-          }}
-        >
-          <ShieldExclamation className="size-3.5 text-warning" />
-          {t('settings:mcp.viewApprovals')}
-        </Button>
-      </Surface>
 
-      <Surface variant="secondary" className="rounded-2xl p-4 space-y-3">
+        <div className="space-y-3 py-4">
         <div className="font-semibold text-foreground">{t('settings:mcp.issueTokenTitle')}</div>
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
           <TextField isDisabled={mcpLocked} value={tokenName} onChange={setTokenName}>
@@ -261,7 +262,7 @@ export function McpSettingsPanel({
           </TextField>
         </div>
 
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-surface p-3">
+        <div className="flex items-center justify-between gap-3 rounded-xl bg-surface p-3">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 font-medium text-foreground">
               <ShieldCheck className="size-3.5 text-accent" />
@@ -328,45 +329,48 @@ export function McpSettingsPanel({
             {t('settings:mcp.generateButton')}
           </Button>
         </div>
-      </Surface>
-
-      {createdToken && (
-        <Alert status="success">
-          <Alert.Indicator />
-          <Alert.Content className="w-full space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <Alert.Title>{t('settings:mcp.createdAlertTitle')}</Alert.Title>
-              <Button
-                size="sm"
-                variant="secondary"
-                onPress={() => void copyText(t('settings:mcp.copyTokenLabel'), createdToken)}
-              >
-                <Copy className="size-3.5" />
-                {t('common:copy')}
-              </Button>
-            </div>
-            <div className="break-all rounded-xl bg-background/80 p-2 font-mono text-[11px] text-foreground">
-              {createdToken}
-            </div>
-          </Alert.Content>
-        </Alert>
-      )}
-
-      <Surface variant="secondary" className="rounded-2xl p-3.5 space-y-2">
-        <div className="flex items-center justify-between text-muted">
-          <span>{t('settings:mcp.snippetTitle')}</span>
-          <Button
-            size="sm"
-            variant="ghost"
-            onPress={() => void copyText(t('settings:mcp.copyJsonLabel'), mcpSnippet)}
-          >
-            <Copy className="size-3.5" />
-            {t('settings:mcp.copyJsonButton')}
-          </Button>
         </div>
-        <pre className="overflow-x-auto rounded-xl bg-background/80 p-3 font-mono text-[11px] text-foreground">
-          {mcpSnippet}
-        </pre>
+
+        {createdToken && (
+          <div className="py-3.5">
+            <Alert status="success">
+              <Alert.Indicator />
+              <Alert.Content className="w-full space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Alert.Title>{t('settings:mcp.createdAlertTitle')}</Alert.Title>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => void copyText(t('settings:mcp.copyTokenLabel'), createdToken)}
+                  >
+                    <Copy className="size-3.5" />
+                    {t('common:copy')}
+                  </Button>
+                </div>
+                <div className="break-all rounded-xl bg-background/80 p-2 font-mono text-[11px] text-foreground">
+                  {createdToken}
+                </div>
+              </Alert.Content>
+            </Alert>
+          </div>
+        )}
+
+        <div className="space-y-2 py-3.5">
+          <div className="flex items-center justify-between text-muted">
+            <span>{t('settings:mcp.snippetTitle')}</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onPress={() => void copyText(t('settings:mcp.copyJsonLabel'), mcpSnippet)}
+            >
+              <Copy className="size-3.5" />
+              {t('settings:mcp.copyJsonButton')}
+            </Button>
+          </div>
+          <pre className="overflow-x-auto rounded-xl bg-background/80 p-3 font-mono text-[11px] text-foreground">
+            {mcpSnippet}
+          </pre>
+        </div>
       </Surface>
 
       <div className="space-y-1.5">
@@ -376,7 +380,7 @@ export function McpSettingsPanel({
             <Surface
               key={tok.id}
               variant="secondary"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-2.5"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl !border-0 px-3.5 py-2.5"
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">

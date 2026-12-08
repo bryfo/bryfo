@@ -393,7 +393,7 @@ export function AttachmentPreviewModal({
             )}
 
             {kind === 'image' && !mediaError && (
-              <div className="flex max-h-[68vh] items-center justify-center overflow-auto rounded-xl border border-border bg-background/60 p-3">
+              <div className="flex max-h-[68vh] items-center justify-center overflow-auto rounded-xl bg-surface-secondary/75 p-3 ring-1 ring-inset ring-border/45">
                 <img
                   src={inlineHref}
                   alt={attachment.filename}
@@ -415,7 +415,7 @@ export function AttachmentPreviewModal({
             {kind === 'pdf' && (
               <div className="space-y-2.5">
                 {pdfDoc && pdfNumPages > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-default/40 px-3 py-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-secondary/75 px-3 py-1.5 ring-1 ring-inset ring-border/45">
                     <div className="flex items-center gap-1">
                       <Tooltip delay={200}>
                         <Tooltip.Trigger>
@@ -504,7 +504,7 @@ export function AttachmentPreviewModal({
                     <span>{t('attachment.pdfLoading')}</span>
                   </div>
                 ) : pdfDoc ? (
-                  <div className="flex max-h-[62vh] justify-center overflow-auto rounded-xl border border-border bg-default/30 p-3">
+                  <div className="flex max-h-[62vh] justify-center overflow-auto rounded-xl bg-surface-secondary/65 p-3 ring-1 ring-inset ring-border/45">
                     <canvas ref={canvasRef} className="rounded-md bg-white shadow-sm" />
                   </div>
                 ) : null}
@@ -527,7 +527,7 @@ export function AttachmentPreviewModal({
                     <span>{t('attachment.textLoading')}</span>
                   </div>
                 ) : (
-                  <pre className="max-h-[62vh] overflow-auto rounded-xl border border-border bg-background p-3.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
+                  <pre className="max-h-[62vh] overflow-auto rounded-xl bg-surface-secondary/75 p-3.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground ring-1 ring-inset ring-border/45">
                     {textContent}
                   </pre>
                 )}
@@ -535,7 +535,7 @@ export function AttachmentPreviewModal({
             )}
 
             {kind === 'audio' && !mediaError && (
-              <div className="rounded-xl border border-border bg-background/60 p-4">
+              <div className="rounded-xl bg-surface-secondary/75 p-4 ring-1 ring-inset ring-border/45">
                 <audio
                   controls
                   src={inlineHref}
@@ -546,7 +546,7 @@ export function AttachmentPreviewModal({
             )}
 
             {kind === 'video' && !mediaError && (
-              <div className="flex items-center justify-center overflow-hidden rounded-xl border border-border bg-black">
+              <div className="flex items-center justify-center overflow-hidden rounded-xl bg-black ring-1 ring-inset ring-border/45">
                 <video
                   controls
                   src={inlineHref}

@@ -238,38 +238,41 @@ export function PersonalPrivacyPanel({ onCloseModal }: PersonalPrivacyPanelProps
         </Alert>
       )}
 
-      <div className="flex items-center justify-between rounded-2xl border border-border bg-default/40 p-4">
-        <span className="text-sm font-medium text-foreground">{t('settings:personalPrivacy.enabledLabel')}</span>
-        <Switch
-          aria-label={t('settings:personalPrivacy.enabledLabel')}
-          isDisabled={privacyLocked}
-          isSelected={enabled}
-          onChange={setEnabled}
-        >
-          <Switch.Content>
-            <Switch.Control>
-              <Switch.Thumb />
-            </Switch.Control>
-          </Switch.Content>
-        </Switch>
-      </div>
+      <Surface variant="secondary" className="divide-y divide-border/45 rounded-2xl !border-0 px-4">
+        <div className="space-y-3 py-4">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium text-foreground">{t('settings:personalPrivacy.enabledLabel')}</span>
+            <Switch
+              aria-label={t('settings:personalPrivacy.enabledLabel')}
+              isDisabled={privacyLocked}
+              isSelected={enabled}
+              onChange={setEnabled}
+            >
+              <Switch.Content>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+              </Switch.Content>
+            </Switch>
+          </div>
 
-      {!enabled && !privacyLocked && (
-        <Alert status="warning">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description className="text-xs">
-              {t('settings:personalPrivacy.pausedNotice')}
-            </Alert.Description>
-          </Alert.Content>
-        </Alert>
-      )}
+          {!enabled && !privacyLocked && (
+            <Alert status="warning">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Description className="text-xs">
+                  {t('settings:personalPrivacy.pausedNotice')}
+                </Alert.Description>
+              </Alert.Content>
+            </Alert>
+          )}
+        </div>
 
-      <div className="flex flex-col gap-4 rounded-2xl border border-border bg-default/40 p-4">
+        <div className="flex flex-col gap-4 py-4">
         <Select
           fullWidth
           isDisabled={privacyLocked}
-          variant="secondary"
+          variant="primary"
           value={mode || '__inherit__'}
           onChange={(k) => {
             if (k != null && !Array.isArray(k)) {
@@ -309,13 +312,13 @@ export function PersonalPrivacyPanel({ onCloseModal }: PersonalPrivacyPanelProps
         </TextField>
 
         {/* Visual Custom Rule Builder */}
-        <div className="space-y-3 border-t border-border/60 pt-3">
+        <div className="space-y-3 border-t border-border/45 pt-3">
           <div className="text-xs font-semibold text-foreground">
             {t('settings:personalPrivacy.customRulesCount', { count: rules.length })}
           </div>
 
           {rules.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border/70 px-3 py-3 text-muted">
+            <div className="rounded-xl bg-surface/80 px-3 py-3 text-muted ring-1 ring-inset ring-border/40">
               {t('settings:personalPrivacy.noCustomRules')}
             </div>
           ) : (
@@ -323,10 +326,9 @@ export function PersonalPrivacyPanel({ onCloseModal }: PersonalPrivacyPanelProps
               {rules.map((r, idx) => {
                 const isRuleEnabled = r.enabled !== false;
                 return (
-                  <Surface
+                  <div
                     key={r.id || `${r.name}-${idx}`}
-                    variant="secondary"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 px-3 py-2"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface px-3 py-2 ring-1 ring-inset ring-border/45"
                   >
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -369,7 +371,7 @@ export function PersonalPrivacyPanel({ onCloseModal }: PersonalPrivacyPanelProps
                         <TrashBin className="size-3.5" />
                       </Button>
                     </div>
-                  </Surface>
+                  </div>
                 );
               })}
             </div>
@@ -460,22 +462,23 @@ export function PersonalPrivacyPanel({ onCloseModal }: PersonalPrivacyPanelProps
               </div>
             </Disclosure.Content>
           </Disclosure>
-        </div>
-      </div>
 
-      <div className="flex justify-end">
-        <Button
-          variant="primary"
-          isPending={saveMut.isPending}
-          isDisabled={privacyLocked || saveMut.isPending}
-          onPress={() => saveMut.mutate()}
-        >
-          {t('common:save')}
-        </Button>
-      </div>
+          <div className="flex justify-end pt-1">
+            <Button
+              variant="primary"
+              isPending={saveMut.isPending}
+              isDisabled={privacyLocked || saveMut.isPending}
+              onPress={() => saveMut.mutate()}
+            >
+              {t('common:save')}
+            </Button>
+          </div>
+        </div>
+        </div>
+      </Surface>
 
       {/* Live PII Redaction Preview Sandbox */}
-      <Surface variant="secondary" className="rounded-2xl p-4 space-y-3">
+      <Surface variant="secondary" className="rounded-2xl !border-0 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-start gap-2">
             <Flask className="mt-0.5 size-4 shrink-0 text-accent" />
@@ -546,7 +549,7 @@ export function PersonalPrivacyPanel({ onCloseModal }: PersonalPrivacyPanelProps
         )}
 
         {testResult && (
-          <div className="space-y-3 rounded-2xl border border-border bg-surface p-3.5">
+          <div className="space-y-3 rounded-2xl bg-surface p-3.5 ring-1 ring-inset ring-border/45">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 <Chip size="sm" variant="soft" color={testResult.hits.length > 0 ? 'accent' : 'default'}>
@@ -575,7 +578,7 @@ export function PersonalPrivacyPanel({ onCloseModal }: PersonalPrivacyPanelProps
                   {testResult.hits.map((hit, idx) => (
                     <span
                       key={`${hit.rule_id}-${hit.start}-${idx}`}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-default/40 px-2 py-1 font-mono text-[11px]"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-surface-secondary px-2 py-1 font-mono text-[11px] ring-1 ring-inset ring-border/45"
                     >
                       <Chip size="sm" variant="soft" color={hit.high_risk ? 'danger' : 'accent'}>
                         {hit.kind}
@@ -594,7 +597,7 @@ export function PersonalPrivacyPanel({ onCloseModal }: PersonalPrivacyPanelProps
                 <div className="text-[11px] font-medium text-foreground">
                   {t('settings:personalPrivacy.sandbox.maskedTitle')}
                 </div>
-                <pre className="max-h-44 overflow-auto rounded-xl border border-border/70 bg-background/80 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-foreground">
+                <pre className="max-h-44 overflow-auto rounded-xl bg-surface-secondary/75 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-foreground ring-1 ring-inset ring-border/45">
                   {testResult.masked_text}
                 </pre>
               </div>
@@ -602,7 +605,7 @@ export function PersonalPrivacyPanel({ onCloseModal }: PersonalPrivacyPanelProps
                 <div className="text-[11px] font-medium text-foreground">
                   {t('settings:personalPrivacy.sandbox.restoredTitle')}
                 </div>
-                <pre className="max-h-44 overflow-auto rounded-xl border border-border/70 bg-background/80 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-foreground">
+                <pre className="max-h-44 overflow-auto rounded-xl bg-surface-secondary/75 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-foreground ring-1 ring-inset ring-border/45">
                   {testResult.restored_text}
                 </pre>
               </div>

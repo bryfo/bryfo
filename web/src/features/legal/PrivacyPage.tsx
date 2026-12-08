@@ -14,9 +14,9 @@ import {
   ShieldKeyhole,
   Terminal,
 } from '@gravity-ui/icons';
-import { Button, Card, Chip, Spinner } from '@heroui/react';
+import { Button, Chip, Spinner, Surface } from '@heroui/react';
 import { api } from '@/lib/api/client';
-import { ThemeSwitcher } from '@/lib/theme';
+import { ThemeSkinPicker, ThemeSwitcher } from '@/lib/theme';
 import { loadPrivacyTranslations } from '@/shared/i18n';
 import { LanguageSwitcher } from '@/shared/i18n/LanguageSwitcher';
 import { BryfoLogo } from '@/shared/ui/BryfoLogo';
@@ -179,7 +179,7 @@ export function PrivacyPage() {
 
   return (
     <div className="min-h-screen w-full bg-background text-foreground selection:bg-accent/20">
-      <header className="sticky top-0 z-40 border-b border-border/80 bg-surface/90 backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-border/50 bg-surface/90 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
           <div className="flex items-center gap-3">
             <Button size="sm" variant="ghost" onPress={handleBack}>
@@ -192,12 +192,16 @@ export function PrivacyPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <LanguageSwitcher />
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <LanguageSwitcher compact />
             <ThemeSwitcher compact idPrefix="inapp-privacy-theme" />
+            <div className="hidden sm:flex">
+              <ThemeSkinPicker compact idPrefix="inapp-privacy-skin" />
+            </div>
             <Button
               size="sm"
               variant="secondary"
+              className="hidden sm:inline-flex"
               onPress={() => navigate(isSignedIn ? '/mail' : '/auth/login')}
             >
               <span>{isSignedIn ? t('common:nav.mail') : t('privacy:nav.signIn')}</span>
@@ -226,34 +230,32 @@ export function PrivacyPage() {
           </p>
         </section>
 
-        <section className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {highlights.map((item) => {
-            const Icon = HIGHLIGHT_ICONS[item.key] || ShieldCheck;
-            return (
-              <Card key={item.key} className="border border-border bg-surface p-4">
-                <Card.Header className="flex flex-col items-start gap-2.5 pb-1.5">
-                  <div className="flex size-8 items-center justify-center rounded-xl border border-border bg-default/40 text-accent">
-                    <Icon className="size-4" />
+        <Surface variant="secondary" className="mt-8 overflow-hidden rounded-2xl !border-0 p-0">
+          <div className="grid grid-cols-1 gap-px bg-border/45 sm:grid-cols-2 lg:grid-cols-4">
+            {highlights.map((item) => {
+              const Icon = HIGHLIGHT_ICONS[item.key] || ShieldCheck;
+              return (
+                <div key={item.key} className="flex flex-col gap-1.5 bg-surface-secondary p-4">
+                  <div className="flex items-center gap-2">
+                    <Icon className="size-4 shrink-0 text-accent" />
+                    <div className="text-sm font-semibold text-foreground">{item.title}</div>
                   </div>
-                  <Card.Title className="text-sm font-semibold text-foreground">{item.title}</Card.Title>
-                </Card.Header>
-                <Card.Content>
                   <p className="text-xs leading-5 text-muted">{item.desc}</p>
-                </Card.Content>
-              </Card>
-            );
-          })}
-        </section>
+                </div>
+              );
+            })}
+          </div>
+        </Surface>
 
         <nav
           aria-label={t('privacy:nav.tocLabel')}
-          className="mt-8 flex flex-wrap gap-2 rounded-2xl border border-border bg-default/35 p-3"
+          className="mt-6 flex flex-wrap gap-1.5 rounded-2xl bg-surface-secondary p-2.5"
         >
           {tocSections.map((sec) => (
             <a
               key={sec.id}
               href={`#${sec.id}`}
-              className="rounded-lg border border-border/80 bg-surface px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:border-accent/40 hover:text-foreground"
+              className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-foreground"
             >
               {sec.title}
             </a>
@@ -268,17 +270,19 @@ export function PrivacyPage() {
             <p className="text-sm leading-relaxed text-muted">
               {t('privacy:sections.commitments.intro', { appName })}
             </p>
-            <ul className="space-y-2.5">
-              {commitmentItems.map((line) => (
-                <li
-                  key={line}
-                  className="flex items-start gap-2.5 rounded-xl border border-border bg-surface px-4 py-3 text-xs leading-6 text-foreground/90 sm:text-sm"
-                >
-                  <Check className="mt-1 size-4 shrink-0 text-success" />
-                  <span>{line}</span>
-                </li>
-              ))}
-            </ul>
+            <Surface variant="secondary" className="rounded-2xl !border-0 px-4 py-1">
+              <ul className="divide-y divide-border/45">
+                {commitmentItems.map((line) => (
+                  <li
+                    key={line}
+                    className="flex items-start gap-2.5 py-3 text-xs leading-6 text-foreground/90 sm:text-sm"
+                  >
+                    <Check className="mt-1 size-4 shrink-0 text-success" />
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+            </Surface>
           </section>
 
           <section id="data-processed" className="scroll-mt-20 space-y-3">
@@ -288,16 +292,16 @@ export function PrivacyPage() {
             <p className="text-sm leading-relaxed text-muted">
               {t('privacy:sections.dataProcessed.intro')}
             </p>
-            <div className="overflow-x-auto rounded-2xl border border-border bg-surface">
+            <Surface variant="secondary" className="overflow-x-auto rounded-2xl !border-0 p-0">
               <table className="w-full min-w-[600px] border-collapse text-left text-xs sm:text-sm">
                 <thead>
-                  <tr className="border-b border-border bg-default/40 text-xs font-semibold text-muted">
+                  <tr className="border-b border-border/50 bg-default/45 text-xs font-semibold text-muted">
                     <th className="px-4 py-3">{t('privacy:sections.dataProcessed.columns.category')}</th>
                     <th className="px-4 py-3">{t('privacy:sections.dataProcessed.columns.details')}</th>
                     <th className="px-4 py-3">{t('privacy:sections.dataProcessed.columns.purpose')}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border/80">
+                <tbody className="divide-y divide-border/45">
                   {dataRows.map((row) => (
                     <tr key={row.category} className="align-top">
                       <td className="px-4 py-3 font-medium text-foreground whitespace-nowrap">
@@ -309,7 +313,7 @@ export function PrivacyPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </Surface>
           </section>
 
           <section id="ai-privacy" className="scroll-mt-20 space-y-3">
@@ -322,18 +326,16 @@ export function PrivacyPage() {
             <p className="text-sm leading-relaxed text-muted">
               {t('privacy:sections.aiPrivacy.intro')}
             </p>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {aiItems.map((item) => (
-                <Card key={item.label} className="border border-border bg-surface p-4">
-                  <Card.Header className="pb-1.5">
-                    <Card.Title className="text-sm font-semibold text-foreground">{item.label}</Card.Title>
-                  </Card.Header>
-                  <Card.Content>
+            <Surface variant="secondary" className="overflow-hidden rounded-2xl !border-0 p-0">
+              <div className="grid grid-cols-1 gap-px bg-border/45 md:grid-cols-2">
+                {aiItems.map((item) => (
+                  <div key={item.label} className="space-y-1.5 bg-surface-secondary p-4">
+                    <div className="text-sm font-semibold text-foreground">{item.label}</div>
                     <p className="text-xs leading-6 text-muted sm:text-[13px]">{item.desc}</p>
-                  </Card.Content>
-                </Card>
-              ))}
-            </div>
+                  </div>
+                ))}
+              </div>
+            </Surface>
           </section>
 
           <section id="mcp" className="scroll-mt-20 space-y-3">
@@ -344,17 +346,19 @@ export function PrivacyPage() {
               </h2>
             </div>
             <p className="text-sm leading-relaxed text-muted">{t('privacy:sections.mcp.intro')}</p>
-            <ul className="space-y-2.5">
-              {mcpItems.map((line) => (
-                <li
-                  key={line}
-                  className="flex items-start gap-2.5 rounded-xl border border-border bg-surface px-4 py-3 text-xs leading-6 text-foreground/90 sm:text-sm"
-                >
-                  <ShieldCheck className="mt-1 size-4 shrink-0 text-accent" />
-                  <span>{line}</span>
-                </li>
-              ))}
-            </ul>
+            <Surface variant="secondary" className="rounded-2xl !border-0 px-4 py-1">
+              <ul className="divide-y divide-border/45">
+                {mcpItems.map((line) => (
+                  <li
+                    key={line}
+                    className="flex items-start gap-2.5 py-3 text-xs leading-6 text-foreground/90 sm:text-sm"
+                  >
+                    <ShieldCheck className="mt-1 size-4 shrink-0 text-accent" />
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+            </Surface>
           </section>
 
           <section id="storage-encryption" className="scroll-mt-20 space-y-3">
@@ -367,35 +371,33 @@ export function PrivacyPage() {
             <p className="text-sm leading-relaxed text-muted">
               {t('privacy:sections.storageEncryption.intro')}
             </p>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {storageItems.map((item) => (
-                <Card key={item.label} className="border border-border bg-surface p-4">
-                  <Card.Header className="pb-1.5">
-                    <Card.Title className="text-sm font-semibold text-foreground">{item.label}</Card.Title>
-                  </Card.Header>
-                  <Card.Content>
+            <Surface variant="secondary" className="overflow-hidden rounded-2xl !border-0 p-0">
+              <div className="grid grid-cols-1 gap-px bg-border/45 md:grid-cols-2">
+                {storageItems.map((item) => (
+                  <div key={item.label} className="space-y-1.5 bg-surface-secondary p-4">
+                    <div className="text-sm font-semibold text-foreground">{item.label}</div>
                     <p className="text-xs leading-6 text-muted sm:text-[13px]">{item.desc}</p>
-                  </Card.Content>
-                </Card>
-              ))}
-            </div>
+                  </div>
+                ))}
+              </div>
+            </Surface>
           </section>
 
           <section id="deployment-modes" className="scroll-mt-20 space-y-3">
             <h2 className="text-lg font-semibold tracking-tight text-foreground sm:text-xl">
               {t('privacy:sections.deploymentModes.title')}
             </h2>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <Card className="border border-border bg-surface p-5">
-                <Card.Header className="flex flex-col items-start gap-2 pb-2">
-                  <Chip size="sm" variant="soft" color="success">
-                    {t('privacy:sections.deploymentModes.selfHosted.badge')}
-                  </Chip>
-                  <Card.Title className="text-base font-semibold text-foreground">
-                    {t('privacy:sections.deploymentModes.selfHosted.title')}
-                  </Card.Title>
-                </Card.Header>
-                <Card.Content>
+            <Surface variant="secondary" className="overflow-hidden rounded-2xl !border-0 p-0">
+              <div className="grid grid-cols-1 gap-px bg-border/45 md:grid-cols-2">
+                <div className="space-y-3 bg-surface-secondary p-5">
+                  <div className="flex flex-col items-start gap-2">
+                    <Chip size="sm" variant="soft" color="success">
+                      {t('privacy:sections.deploymentModes.selfHosted.badge')}
+                    </Chip>
+                    <div className="text-base font-semibold text-foreground">
+                      {t('privacy:sections.deploymentModes.selfHosted.title')}
+                    </div>
+                  </div>
                   <ul className="space-y-2 text-xs leading-6 text-muted sm:text-[13px]">
                     {selfHostedPoints.map((pt) => (
                       <li key={pt} className="flex items-start gap-2">
@@ -404,19 +406,17 @@ export function PrivacyPage() {
                       </li>
                     ))}
                   </ul>
-                </Card.Content>
-              </Card>
+                </div>
 
-              <Card className="border border-border bg-surface p-5">
-                <Card.Header className="flex flex-col items-start gap-2 pb-2">
-                  <Chip size="sm" variant="soft" color="accent">
-                    {t('privacy:sections.deploymentModes.cloud.badge')}
-                  </Chip>
-                  <Card.Title className="text-base font-semibold text-foreground">
-                    {t('privacy:sections.deploymentModes.cloud.title')}
-                  </Card.Title>
-                </Card.Header>
-                <Card.Content>
+                <div className="space-y-3 bg-surface-secondary p-5">
+                  <div className="flex flex-col items-start gap-2">
+                    <Chip size="sm" variant="soft" color="accent">
+                      {t('privacy:sections.deploymentModes.cloud.badge')}
+                    </Chip>
+                    <div className="text-base font-semibold text-foreground">
+                      {t('privacy:sections.deploymentModes.cloud.title')}
+                    </div>
+                  </div>
                   <ul className="space-y-2 text-xs leading-6 text-muted sm:text-[13px]">
                     {cloudPoints.map((pt) => (
                       <li key={pt} className="flex items-start gap-2">
@@ -425,9 +425,9 @@ export function PrivacyPage() {
                       </li>
                     ))}
                   </ul>
-                </Card.Content>
-              </Card>
-            </div>
+                </div>
+              </div>
+            </Surface>
           </section>
 
           <section id="retention-deletion" className="scroll-mt-20 space-y-4">
@@ -440,16 +440,16 @@ export function PrivacyPage() {
             <p className="text-sm leading-relaxed text-muted">
               {t('privacy:sections.retentionDeletion.intro')}
             </p>
-            <div className="overflow-x-auto rounded-2xl border border-border bg-surface">
+            <Surface variant="secondary" className="overflow-x-auto rounded-2xl !border-0 p-0">
               <table className="w-full min-w-[560px] border-collapse text-left text-xs sm:text-sm">
                 <thead>
-                  <tr className="border-b border-border bg-default/40 text-xs font-semibold text-muted">
+                  <tr className="border-b border-border/50 bg-default/45 text-xs font-semibold text-muted">
                     <th className="px-4 py-3">{t('privacy:sections.retentionDeletion.columns.record')}</th>
                     <th className="px-4 py-3">{t('privacy:sections.retentionDeletion.columns.retention')}</th>
                     <th className="px-4 py-3">{t('privacy:sections.retentionDeletion.columns.control')}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border/80">
+                <tbody className="divide-y divide-border/45">
                   {retentionRows.map((row) => (
                     <tr key={row.record} className="align-top">
                       <td className="px-4 py-3 font-medium text-foreground">{row.record}</td>
@@ -461,31 +461,32 @@ export function PrivacyPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </Surface>
 
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {gdprActions.map((act) => (
-                <Card key={act.label} className="border border-border bg-default/30 p-4">
-                  <Card.Header className="pb-1.5">
-                    <Card.Title className="text-sm font-semibold text-foreground">{act.label}</Card.Title>
-                  </Card.Header>
-                  <Card.Content>
+            <Surface variant="secondary" className="overflow-hidden rounded-2xl !border-0 p-0">
+              <div className="grid grid-cols-1 gap-px bg-border/45 md:grid-cols-2">
+                {gdprActions.map((act) => (
+                  <div key={act.label} className="space-y-1.5 bg-surface-secondary p-4">
+                    <div className="text-sm font-semibold text-foreground">{act.label}</div>
                     <p className="text-xs leading-6 text-muted sm:text-[13px]">{act.desc}</p>
-                  </Card.Content>
-                </Card>
-              ))}
-            </div>
+                  </div>
+                ))}
+              </div>
+            </Surface>
           </section>
 
           <section id="verification" className="scroll-mt-20 space-y-3">
             <h2 className="text-lg font-semibold tracking-tight text-foreground sm:text-xl">
               {t('privacy:sections.verification.title')}
             </h2>
-            <div className="space-y-2.5 rounded-2xl border border-border bg-surface p-5 text-xs leading-6 text-muted sm:text-sm">
+            <Surface
+              variant="secondary"
+              className="space-y-2.5 rounded-2xl !border-0 p-5 text-xs leading-6 text-muted sm:text-sm"
+            >
               {verificationItems.map((line) => (
                 <p key={line}>{line}</p>
               ))}
-            </div>
+            </Surface>
           </section>
         </div>
       </main>
