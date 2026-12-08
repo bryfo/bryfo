@@ -170,6 +170,8 @@
 
 ## 7. Frontend UX, HeroUI v3, Motion Performance & Mobile Rules
 
+> **Visual & Interaction Design Specification**: Read and follow [`DESIGN.md`](./DESIGN.md) for all visual hierarchy, 5-skin semantic color role boundaries, border density, typography floors (`>= 11px`, `>= 4.5:1`), and reference workspace components before modifying UI views or styles.
+
 ### 7.1 HeroUI v3 Compound Anatomy, English-Default i18n & Theme Skins
 - **HeroUI v3 `*.Content` Rule**: In `@heroui/react@3.2.x`, `<Switch>`, `<Checkbox>`, and `<Radio>` render outer React Aria field wrappers while the interactive button lives on `*.Content`. Omitting `*.Content` renders an unclickable control! Always write `<Switch><Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control>...</Switch.Content></Switch>` (and likewise for `Checkbox` and `Radio`), enforced by static Vitest checks.
 - **English-Default Bilingual i18n (`en` & `zh-CN`)**:
