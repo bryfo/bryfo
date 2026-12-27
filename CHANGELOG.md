@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Multi-Workspace Electron Desktop Client (`desktop/`)**: Isolated `WebContentsView` workspaces uniting Bryfo Cloud, Self-Hosted instances (PKCE `bryfo://` OAuth handoff via `POST /api/v1/auth/desktop/exchange` and per-host TLS certificate pinning), and an embedded zero-Redis local SQLite sidecar (`BRYFO_LOCAL_BOOT_TOKEN`, graceful HTTP shutdown + stdin EOF fallback, fail-closed OS keychain `safeStorage` `master.key.enc` handling with `0600` fallback only on fresh headless Linux installs), plus cross-platform release workflow (`.github/workflows/desktop-release.yml`).
+- **Dual-DB PostgreSQL + Zero-Redis SQLite Local Mode (`internal/dbx`, `internal/localbus`, `queue/sqlite_worker.go`, `ai/search_sqlite.go`)**: Added `DEPLOYMENT_MODE=local` (`DATABASE_URL=sqlite://./data/bryfo.db`), portable `dbx` SQL abstraction enforced by `TestDualDBDialectLint`, SQLite core schema migrations (`0001_core_init.sql`, `0002_passkeys.sql`) enforced by `TestSQLiteMigrationsAndCoreSchemaParity`, FTS5 local search, and in-process `localbus` events/jobs without requiring PostgreSQL or Valkey.
+- **WebAuthn Passkeys (PostgreSQL `0022_passkeys.sql` & SQLite `0002_passkeys.sql`)**: Added passwordless sign-in, passkey Step-Up verification with strict ownership checking (`403 PASSKEY_OWNERSHIP_MISMATCH`), Signal API `404 PASSKEY_NOT_FOUND` cleanup, authenticator `clone_warning` tracking, and rename/delete management endpoints under `/api/v1/auth/passkeys/*`.
+- **Encrypted Web → Local One-Click Migration (`POST /api/v1/account/export` & `POST /api/v1/account/restore`)**: Supports `config_only` and `full` `.zip` migration bundles with optional `credentials_vault.json` encrypted using **Argon2id (`t=3, m=64 MiB, p=2`) + AES-256-GCM** (`min 12` char passphrase), plus idempotent restore merging accounts, labels, rules, templates, contacts, notes, trusted senders, screener/unsubscribe state, privacy overlay, AI preferences, and offline mail.
+- **Embeddable Local Engine Facade (`backend/pkg/mobilecore/`)**: Reusable Go package exposing the zero-Redis SQLite Bryfo runtime for native desktop and mobile shells.
+
 ## [0.2.6] - 2026-12-08
 
 ### Added

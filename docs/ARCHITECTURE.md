@@ -1,6 +1,6 @@
 # Bryfo System Architecture
 
-Bryfo is a self-hostable and multi-tenant cloud AI email workspace built as a single-binary Go backend (`backend/cmd/bryfo`) paired with a React + HeroUI v3 Progressive Web App (`web/`). It supports multiple deployment topologies (`APP_MODE=all`, `api`, `worker` and `DEPLOYMENT_MODE=self_hosted`, `cloud`) backed by PostgreSQL 17 (`pgvector` + `pg_trgm`), Valkey 8 (`Asynq`), and content-addressed local or S3-compatible object storage.
+Bryfo is a self-hostable, multi-tenant cloud, and zero-Redis local SQLite AI email workspace built as a single-binary Go backend (`backend/cmd/bryfo`), an embeddable Go engine (`backend/pkg/mobilecore`), an Electron multi-workspace desktop shell (`desktop/`), and a React + HeroUI v3 Progressive Web App (`web/`). It supports multiple deployment topologies (`APP_MODE=all`, `api`, `worker` and `DEPLOYMENT_MODE=self_hosted`, `cloud`, `local`) backed by PostgreSQL 17 (`pgvector` + `pg_trgm`) + Valkey 8 (`Asynq`) or standalone SQLite (FTS5) + in-process `localbus`, and content-addressed local or S3-compatible object storage.
 
 ---
 
@@ -103,8 +103,12 @@ Bryfo compiles into one binary (`/usr/local/bin/bryfo`) configured by `APP_MODE`
 
 ### Key Package Map (`backend/internal/`)
 
-- **`config/`**: Loads environment variables (including optional `.env` / `../deploy/.env`), resolves PostgreSQL DSN (`DATABASE_URL` or `PG*` components with URL-encoding), and applies `DEPLOYMENT_MODE` defaults (`self_hosted` vs `cloud`).
-- **`db/`**: `pgx` connection pooling (`DB_MAX_CONNS`), embedded SQL migrations `0001`-`0019` guarded by `pg_advisory_lock(7418529630147)` and SHA-256 `schema_migrations.checksum` verification.
+- **`config/`**: Loads environment variables (including optional `.env` / `../deploy/.env`), resolves PostgreSQL or SQLite DSN (`DATABASE_URL=sqlite://...` or `PG*` components with URL-encoding), and applies `DEPLOYMENT_MODE` defaults (`self_hosted` vs `cloud` vs `local`).
+- **`db/` & `dbx/`**: `pgx` connection pooling (`DB_MAX_CONNS`) and `modernc.org/sqlite` support, dual-DB SQL dialect adapter (`dbx.DB`, `dbx.Tx`, enforced by AST lint `TestDualDBDialectLint`), embedded **22 PostgreSQL migrations (`0001`–`0022`) + 3 SQLite core migrations (`sqlite/0001_core_init.sql`–`0003_push_prefs_notnull.sql`)** verified by SHA-256 checksums and `TestSQLiteMigrationsAndCoreSchemaParity`.
+- **`localbus/` & `queue/sqlite_worker.go`**: Zero-Redis in-process pub/sub event bus and SQLite-backed background job runner used when `DEPLOYMENT_MODE=local`.
+- **`ai/search_sqlite.go`**: SQLite FTS5 lexical search implementation implementing the same `ai.SearchStore` contract as PostgreSQL `pg_trgm` + `pgvector` HNSW hybrid search.
+- **`backend/pkg/mobilecore/`**: Embeddable Go runtime facade packaging the zero-Redis SQLite Bryfo engine for Electron/mobile hosts.
+- **`desktop/`**: Electron multi-workspace client hosting Bryfo Cloud, Self-Hosted instances (PKCE `bryfo://` OAuth + per-host TLS cert pinning), and the embedded local SQLite sidecar inside isolated `WebContentsView` sessions (`main/` modules: `workspaceManager.ts`, `localRuntime.ts`, `migrationCoordinator.ts`, `oauthCoordinator.ts`, `navigationGuard.ts`, `serverDiscovery.ts`).
 - **`crypto/`**: Multi-key AES-256-GCM `KeyRing` (`CREDENTIALS_ENCRYPTION_KEYS`) envelope encryption for database secrets and `bryfo rotate-keys` key rotation across 5 PostgreSQL tables (`mail_accounts`, `system_settings`, `users.totp_secret_enc`, `privacy_alias_configs`, `user_ai_configs`) plus live Valkey `privacy:sess:*` and `totp:pending:*` envelopes.
 - **`mailserver/`**: Managed Stalwart v1.2.1 JMAP control plane (`mailserver_domains`, `managed_mailboxes`, `mailserver_cleanup_tasks`), DNS ownership/MX/SPF/DKIM/DMARC verifier, plan entitlement sync, and graceful worker drain.
 - **`netguard/` & `mail/ssrf.go`**: Pre-dial DNS resolution, private/reserved CIDR rejection, literal-IP socket dialing, and redirect target re-validation (max 3 hops).

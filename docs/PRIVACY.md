@@ -68,10 +68,11 @@ External Model Context Protocol access via Streamable HTTP (`/mcp`) is disabled 
 
 ---
 
-## 6. Self-Hosted (`self_hosted`) vs. Cloud (`cloud`)
+## 6. Self-Hosted (`self_hosted`), Cloud (`cloud`) & Local SQLite (`local`)
 
 - **Self-Hosted (`self_hosted`, MIT)**: PostgreSQL, Valkey, blob storage, encryption keys, and local embedding containers stay 100% under the operator's infrastructure. Bryfo sends zero telemetry, analytics, or license calls home.
-- **Cloud (`cloud`)**: Enforces tenant row scoping, forced public-only BYOK dialing (`ForcePublicOnly`), Step-Up 2FA verification for high-risk actions, and append-only database triggers blocking `DELETE`/`TRUNCATE`/mutation on `security_audit_logs`.
+- **Local SQLite (`local`, Desktop / Single-Binary)**: Stores all mail, indexes (FTS5), rules, notes, and passkeys on the user's own device inside a single SQLite database + local blob directory with zero PostgreSQL or Valkey dependencies.
+- **Cloud (`cloud`)**: Enforces tenant row scoping, forced public-only BYOK dialing (`ForcePublicOnly`), Step-Up 2FA/Passkey verification for high-risk actions, and append-only database triggers blocking `DELETE`/`TRUNCATE`/mutation on `security_audit_logs`.
 
 ---
 
@@ -80,13 +81,13 @@ External Model Context Protocol access via Streamable HTTP (`/mcp`) is disabled 
 | Data / Artifact | Retention / TTL | Removal Mechanism |
 | :--- | :--- | :--- |
 | Valkey PII session maps (`privacy:sess:*`) | 24 hours | Automatic Redis/Valkey expiry or key rotation |
-| Web login sessions (`bryfo_session`) | 7 days | Instant manual revocation in **Settings -> Security** |
-| Undo-send cancellation tokens | Up to 60 seconds | Discarded on cancellation or delivery |
+| Web login sessions (`bryfo_session`) | 7 days | Instant manual revocation in **Account Center -> Devices & Clients** |
+| Undo-send cancellation tokens | Up to 30 seconds | Discarded on cancellation or delivery |
 | MCP write approvals / Step-Up tokens | 15 min (MCP) / 10 min (Step-Up) | Automatic TTL expiry or rejection/logout |
 | Mailboxes, messages, vectors, attachments | Until disconnected or account deleted | Cloud on-demand cache expires in 7d; tombstone GC sweeps unreferenced blobs after 1h |
 | Security audit & AI usage logs | De-identified after erasure | Foreign keys set to `NULL` (`ON DELETE SET NULL`); zero email bodies stored |
 
-- **Data Export (`GET /api/v1/account/export`)**: Protected by `X-Bryfo-Step-Up`. Streams a portable `.zip` archive containing `mail.mbox`, `messages_metadata.json`, `contacts.json`, and `manifest.json`.
+- **Data Export & Encrypted Migration Bundles (`GET` / `POST /api/v1/account/export`, `POST /api/v1/account/restore`)**: Protected by `X-Bryfo-Step-Up`. Supports `config_only` and `full` `.zip` archives (`mail.mbox`, `messages_metadata.json`, `contacts.json`, `manifest.json`). When `include_credentials=true` with a passphrase (`>= 12` chars), mailbox and AI keys are sealed inside `credentials_vault.json` using **Argon2id (`t=3, m=64 MiB, p=2`) + AES-256-GCM** (with KDF upper-bound validation on decrypt to prevent DoS); omitting it exports zero secrets.
 - **Permanent Account Deletion (`POST /api/v1/auth/account/delete`)**: Protected by `X-Bryfo-Step-Up` and explicit confirmation (`DELETE` or account email). Executes `DeleteUserCascade` in a single transaction, deleting user profile, mail accounts, messages, attachment/blob references, embeddings, drafts, notes, rules, AI conversations, personal privacy configs, and MCP tokens (and queuing managed mailbox cleanup when enabled).
 
 ---

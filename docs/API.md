@@ -41,6 +41,8 @@ Errors return JSON using a uniform envelope:
 
 > `Accept-Language` selects localized validation and domain error messages (`en` default fallback; `zh-CN` supported).
 
+Notable Passkey, Desktop OAuth, Local Mode & Migration machine error codes: `INVALID_PASSKEY_NAME`, `PASSKEY_VERIFY_FAILED`, `PASSKEY_NOT_FOUND` (explicit HTTP `404` for WebAuthn Signal API cleanup), `NO_PASSKEYS`, `PASSKEY_OWNERSHIP_MISMATCH` (`403`), `PASSKEY_ALREADY_EXISTS`, `PASSKEY_LAST_FACTOR`, `WEBAUTHN_NOT_SUPPORTED`, `WEBAUTHN_SERIALIZE_FAILED`, `INVALID_PKCE` (`400`), `LOCAL_SINGLE_USER` (`403`), `FEATURE_UNAVAILABLE_IN_LOCAL_MODE`, `INVALID_MIGRATION_PASSPHRASE` (`400`), `INVALID_MIGRATION_ARCHIVE` (`400`), `RESTORE_FAILED`.
+
 ### Redis Rate Limits
 
 | Scope / Endpoint | Limit |
@@ -80,17 +82,22 @@ Errors return JSON using a uniform envelope:
 
 | Method | Path | Description |
 | :--- | :--- | :--- |
-| `GET` | `/auth/providers` | Returns enabled auth capabilities, deployment mode, 5 emergency kill-switch flags, and optional `maintenance_banner` (`<= 500` chars). |
+| `GET` | `/auth/providers` | Returns enabled auth capabilities (including `passkeys_enabled`, `desktop_capabilities`), deployment mode (`self_hosted`, `cloud`, `local`), 5 emergency kill-switch flags, and optional `maintenance_banner` (`<= 500` chars). |
 | `GET` | `/public/plans` | Public read-only subscription plan catalog (`active_subscribers` scrubbed to `0`) available when `BILLING_ENABLED=true` for external marketing pages. |
 | `POST` | `/auth/login` | Authenticates with email + password (and optional TOTP / recovery code), rotating any prior session cookie and setting `bryfo_session`. |
-| `POST` | `/auth/register` | Creates an account (requires invite code when invite-only, or email verification code / Turnstile in cloud mode). |
+| `POST` | `/auth/register` | Creates an account (requires invite code when invite-only, or email verification code / Turnstile in cloud mode; returns `403 LOCAL_SINGLE_USER` in `local` mode). |
 | `POST` | `/auth/logout` | Revokes the active session and clears `bryfo_session`. |
 | `POST` | `/auth/send-code` | Sends email registration verification code via `SYSTEM_SMTP_*`. |
 | `POST` | `/auth/forgot-password` | Dispatches password reset verification code. |
 | `POST` | `/auth/reset-password` | Completes password reset using verification code. |
-| `GET` | `/auth/oidc/start` | Initiates OIDC SSO authorization redirect (`20/m` per IP). |
-| `GET` | `/auth/oidc/callback` | Handles OIDC code exchange (`CompleteOIDCWithOptions`), blocks unauthenticated takeovers of password accounts (`?error=oidc_link_requires_login`), enforces `emergency_read_only`, and redirects 2FA-enabled accounts to `/auth/login?oidc_totp=<token>`. |
+| `GET` | `/auth/oidc/start` | Initiates OIDC SSO authorization redirect (`20/m` per IP). Pass `?client=desktop` with a PKCE `code_challenge` for Electron desktop handoff. |
+| `GET` | `/auth/oidc/callback` | Handles OIDC code exchange (`CompleteOIDCWithOptions`), blocks unauthenticated takeovers of password accounts (`?error=oidc_link_requires_login`), enforces `emergency_read_only`, redirects 2FA-enabled accounts to `/auth/login?oidc_totp=<token>`, and for `?client=desktop` redirects via a CSP-safe `bryfo://` deep-link with a 60s single-use ticket. |
 | `POST` | `/auth/oidc/totp` | Verifies 6-digit TOTP or recovery code against a 5-minute single-use `challenge_token`, minting `bryfo_session` and returning `{"user": user}`. |
+| `POST` | `/auth/desktop/exchange` | Exchanges a 60s desktop OIDC ticket + PKCE `code_verifier` (`INVALID_PKCE` on mismatch) for an `HttpOnly` `bryfo_session` cookie inside the isolated desktop `WebContentsView`. |
+| `POST` | `/auth/local/bootstrap` | **Loopback-only (`DEPLOYMENT_MODE=local`)**: verifies peer loopback IP and constant-time `BRYFO_LOCAL_BOOT_TOKEN` (`X-Bryfo-Local-Boot` header or JSON `boot_token`) to mint the local single-user `bryfo_session` cookie. |
+| `POST` | `/auth/local/shutdown` | **Loopback-only (`DEPLOYMENT_MODE=local`)**: requests cross-platform graceful sidecar shutdown authenticated by `X-Bryfo-Local-Boot` (desktop client falls back to stdin EOF / `SIGTERM` for older sidecars). |
+| `POST` | `/auth/passkeys/login/begin` | Starts discoverable WebAuthn Passkey assertion (`challenge_id` + `PublicKeyCredentialRequestOptions`). |
+| `POST` | `/auth/passkeys/login/finish` | Verifies Passkey assertion and mints `bryfo_session`. Returns explicit `404 PASSKEY_NOT_FOUND` on unknown/deleted credentials so clients can invoke WebAuthn Signal API cleanup (`signalUnknownCredential`). |
 | `GET` | `/accounts/oauth/{provider}/callback` | Completes XOAUTH2 authorization for mail accounts (`google` / `microsoft`; blocked with `503 EMERGENCY_READ_ONLY` during emergency read-only mode). |
 | `ANY` | `/payments/callback/{provider}` | Fail-closed payment gateway webhook (`alipay`, `wxpay`, `epay`). CSRF-exempt. |
 | `POST` | `/webhooks/stripe` | Fail-closed Stripe signed webhook handler. CSRF-exempt. |
@@ -101,9 +108,16 @@ Errors return JSON using a uniform envelope:
 
 | Method | Path | Step-Up | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/auth/me` | No | Returns current user profile (`display_name`, `has_password`, `has_oidc`, `totp_enabled`, `role`, preferences). |
+| `GET` | `/auth/me` | No | Returns current user profile (`display_name`, `has_password`, `has_oidc`, `has_passkeys`, `totp_enabled`, `role`, preferences). |
 | `PATCH` | `/auth/profile` | No | Updates user's `display_name` (`<= 64` runes, trimmed, control characters rejected via `INVALID_DISPLAY_NAME`), audits `auth.profile.update`, and invalidates cached session state. |
 | `PATCH` | `/auth/password` | No | Updates password after verifying current password (`5/10m` rate limit) and revokes other sessions & MCP tokens. |
+| `GET` | `/auth/passkeys` | No | Lists registered WebAuthn passkeys (`rp_id`, `passkey_user_id`, `passkeys[]` including `clone_warning`). |
+| `POST` | `/auth/passkeys/register/begin` | **Yes** | Starts WebAuthn passkey registration challenge. |
+| `POST` | `/auth/passkeys/register/finish` | **Yes** | Verifies attestation, validates nickname (`INVALID_PASSKEY_NAME`), and stores credential in `user_passkeys`. |
+| `PATCH` | `/auth/passkeys/{id}` | No | Renames a passkey (`1–64` chars, no control characters). |
+| `DELETE` | `/auth/passkeys/{id}` | **Yes** | Deletes a passkey and returns the refreshed `passkeys` list for Signal API sync. |
+| `POST` | `/auth/passkeys/step-up/begin` | No | Starts user-bound Passkey Step-Up assertion (`allowCredentials` restricted to caller's passkeys; `400 NO_PASSKEYS` if none). |
+| `POST` | `/auth/passkeys/step-up/finish` | No | Verifies ownership (`403 PASSKEY_OWNERSHIP_MISMATCH` on cross-account credential) and mints a 10-minute session-bound `X-Bryfo-Step-Up` token. |
 | `POST` | `/auth/totp/setup` | No | Stages pending TOTP secret in Valkey (`totp:pending:<uid>`, 10m TTL) and returns provisioning URI. |
 | `POST` | `/auth/totp/enable` | No | Verifies TOTP code (`totp:used` replay guard), enables 2FA, audits `auth.totp.enable`, and returns 10 recovery codes. |
 | `POST` | `/auth/totp/disable` | No | Verifies current TOTP / recovery code and disables 2FA (`auth.totp.recovery_used` audited when using recovery code). |
@@ -112,8 +126,10 @@ Errors return JSON using a uniform envelope:
 | `GET` | `/security/sessions` | No | Lists active sessions within the 7-day sliding window (`is_current`, IP, UA, login method). |
 | `DELETE` | `/security/sessions/{hash}` | No | Revokes an individual session by `session_id_hash` and terminates its SSE stream. |
 | `POST` | `/auth/account/delete` | **Yes** | GDPR right-to-erasure cascade (`DeleteUserCascade`; requires `"DELETE"` or matching email confirmation). |
-| `GET` | `/account/export` | **Yes** | Streams GDPR `.zip` archive (`mail.mbox`, `messages_metadata.json`, `contacts.json`, `manifest.json`). |
+| `GET` | `/account/export` | **Yes** | Streams GDPR / migration `.zip` archive (`?scope=full\|config_only`; never accepts passphrases in query strings). |
+| `POST` | `/account/export` | **Yes** | Streams migration `.zip` archive accepting JSON `{scope: "full"\|"config_only", include_credentials: bool, passphrase: string}` (`>= 12` chars when encrypting `credentials_vault.json` via Argon2id + AES-256-GCM). |
 | `POST` | `/account/import` | No | Multipart `.eml` / `.mbox` / `.zip` mail import (capped at `256 MiB` / reverse-proxy `260m` and `2,000` messages). |
+| `POST` | `/account/restore` | No | Multipart Bryfo migration bundle restore (`.zip` / `.json`; flags `restore_config`, `restore_mail`, `skip_credentials`, `passphrase`). Capped at `256 MiB / 2,000` messages in server mode and `2 GiB / 50,000` messages in `local` mode. |
 | `GET` | `/privacy/my-config` | No | Retrieves user's `UserPrivacyOverlay` settings (append-only custom rules + masking preferences). |
 | `PUT` | `/privacy/my-config` | No | Updates user's privacy overlay configuration. |
 | `POST` | `/privacy/test` | No | Tests PII detection and masking/obfuscation output against sample text using current overlay rules. |

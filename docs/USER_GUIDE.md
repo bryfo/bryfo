@@ -21,7 +21,7 @@ Open **Settings (`⌘K` -> Settings -> Accounts)** or click **Add Account** in t
 
 ### Per-Account Profiles, Aliases & Archive Import
 
-- **Send-As Aliases & Signatures**: Configure per-account display names, color badges, rich Signatures, `Send-As` aliases, and **Undo Send** delay (`0–60` seconds) under **Settings -> Accounts**.
+- **Send-As Aliases & Signatures**: Configure per-account display names, color badges, rich Signatures, `Send-As` aliases, and **Undo Send** delay (`0–30` seconds) under **Settings -> Accounts**.
 - **Privacy Relay Aliases**: Connect **SimpleLogin** or **Addy.io** API keys to generate disposable relay aliases directly from the composer.
 - **Importing Historical Mail (`POST /api/v1/account/import`)**: Upload `.eml`, `.mbox`, or `.zip` archives (up to `256 MiB` and `2,000` messages per upload) to ingest historical mail with automatic SHA-256 attachment deduplication.
 
@@ -46,7 +46,7 @@ Bryfo separates high-signal conversations from newsletters, strangers, and low-p
 ### `Awaiting Reply`, Snooze, Undo Send & Subscriptions
 - **Follow-Up Reminders (`Awaiting Reply`)**: Set a `1d`, `3d`, or `7d` follow-up reminder when sending an email or from any thread header. If an external reply arrives first, the reminder clears automatically; otherwise, Bryfo bumps the thread back to the top of `Inbox` when due.
 - **Snooze & Scheduled Send**: Snooze threads until later today, tomorrow, next week, or a custom timestamp, and schedule outbound drafts to send at an exact future time.
-- **Undo Send (`<= 60s`)**: Outbound messages are held briefly in a cancellable delivery queue; click **Undo** in the toast banner to reopen the draft before SMTP transmission.
+- **Undo Send (`0–30s`)**: Outbound messages are held briefly in a cancellable delivery queue; click **Undo** in the toast banner to reopen the draft before SMTP transmission.
 - **Subscription Audit & Bulk Unsubscribe**: Open **Command Palette (`⌘K`) -> Subscriptions** to audit mailing lists by volume and read rate, then run bounded RFC 8058 One-Click unsubscribes (`<= 20` senders at once) with optional one-step archival of past issues.
 - **Templates, Rules, Private Notes & Calendar RSVP**:
   - Save reusable reply **Templates** and attach private, local-only **Thread Notes** (never sent over SMTP).
@@ -84,7 +84,7 @@ Press `/` from anywhere in the workspace to focus search. Bryfo combines structu
 ### Bidirectional PII Redaction & Personal Privacy Overlay
 Before any prompt or tool output leaves Bryfo for a cloud LLM:
 1. **Mandatory Site Baseline**: Pure-Go validators mask `EMAIL`, `PHONE`, `ID_CARD` (checksum-validated), `BANK_CARD` (Luhn-validated), context-gated `OTP` codes, `SECRET` credentials (API keys, JWTs, PEM blocks, DB URIs), and `IP` addresses.
-2. **Personal Privacy Overlay (`Settings -> Personal Privacy`)**: Add your own custom regex rules (e.g., internal project codenames, customer IDs, invoice prefixes) and allowlist entries, and verify masking live in the **Interactive Redaction Sandbox** (`POST /api/v1/privacy/try-it`) before saving.
+2. **Personal Privacy Overlay (`Settings -> Personal Privacy`)**: Add your own custom regex rules (e.g., internal project codenames, customer IDs, invoice prefixes) and allowlist entries, and verify masking live in the **Interactive Redaction Sandbox** (`POST /api/v1/privacy/test`) before saving.
 3. **Encrypted Session Rehydration**: Placeholders are stored in AES-256-GCM encrypted Valkey session maps (`privacy:sess:*`) and restored in real time via `StreamUnmasker` as tokens stream back to your browser.
 
 ### Email Tracking & Link Protection
@@ -151,7 +151,10 @@ Bryfo includes a built-in **Streamable HTTP Model Context Protocol (MCP)** serve
 - **5 Theme Skins × 3 Color Modes**: Switch between `High Contrast` (default, WCAG AAA with crisp `1.5px` borders), `Default`, `Glass`, `Mouve`, and `Brutalism` across `Light`, `Dark`, and `System` modes (`⌘K` -> Theme, or sidebar theme switcher).
 - **Languages**: English (`en`, default) and Simplified Chinese (`zh-CN`).
 - **Offline PWA & VAPID Web Push**: Install Bryfo as a desktop or mobile PWA (on iOS/iPadOS Safari, tap **Share -> Add to Home Screen** first to unlock Web Push); configure per-device notifications, `hide_preview` lock-screen masking, and timezone-aware quiet hours in **Settings -> Security / Notifications** (on Brave, enable *"Use Google services for push messaging"* in `brave://settings/privacy`).
-- **GDPR Data Export & Account Deletion**: Export a complete portable `.zip` archive of your profile, settings, rules, notes, and `.eml` messages (`POST /api/v1/account/export`), or permanently erase your account (`DELETE /api/v1/account`) with Step-Up verification.
+- **Passkeys (WebAuthn)**: Add Touch ID, Face ID, Windows Hello, or hardware security keys in **Account Center -> Profile & Security** for passwordless sign-in and one-touch Step-Up verification. Deleted passkeys automatically sync removal to compatible password managers via WebAuthn Signal API (`404 PASSKEY_NOT_FOUND`).
+- **Bryfo Desktop Client (`desktop/`)**: Download installers from GitHub Releases to manage **Bryfo Cloud**, **Self-Hosted** instances (with browser PKCE sign-in and per-host self-signed cert pinning), and a zero-Redis **Local SQLite** workspace side-by-side in isolated views.
+- **Web → Local One-Click Migration**: In **Account Center -> Data & Privacy**, export either a lightweight `config_only` bundle or a `full` offline `.zip` archive (optionally encrypting mailbox/AI keys into `credentials_vault.json` with a `>= 12`-char temporary passphrase). Restore it into your Local workspace from **Settings -> Accounts → Import / Migrate from Web** or the Desktop Migration modal.
+- **GDPR Data Export & Account Deletion**: Export a complete portable `.zip` archive of your profile, settings, rules, notes, and `.eml` messages (`GET /api/v1/account/export` or `POST /api/v1/account/export`), or permanently erase your account (`POST /api/v1/auth/account/delete`) with Step-Up verification.
 
 ### Keyboard Shortcuts Reference
 

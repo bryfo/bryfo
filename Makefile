@@ -11,7 +11,7 @@ DEV_DATABASE_URL ?= postgres://bryfo:bryfo-dev-password@127.0.0.1:5432/bryfo?ssl
 DEV_REDIS_ADDR ?= 127.0.0.1:6379
 DEV_ENC_KEYS ?= 1:ZGV2LWxvY2FsLW9ubHktMzItYnl0ZS1hZXMta2V5LTE=
 
-.PHONY: help dev-infra dev-infra-down dev-backend dev-frontend test test-race build lint migrate-status migrate-dry-run e2e e2e-install backup restore clean
+.PHONY: help dev-infra dev-infra-down dev-backend dev-frontend dev-desktop test test-race test-desktop build build-desktop lint lint-desktop migrate-status migrate-dry-run e2e e2e-install backup restore clean
 
 help: ## Show available developer targets
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -32,13 +32,22 @@ dev-backend: ## Run Go backend API + Worker locally (uses docker-compose.dev.yml
 dev-frontend: ## Run Vite frontend dev server on :5173
 	cd web && $(PNPM) dev
 
+dev-desktop: ## Run Electron desktop multi-workspace client in dev mode
+	cd desktop && $(PNPM) dev
+
 lint: ## Run Go vet and TypeScript typecheck
 	cd backend && $(GO) vet ./...
 	cd web && $(PNPM) exec tsc -b
 
+lint-desktop: ## Run TypeScript typecheck for Electron desktop main & renderer
+	cd desktop && $(PNPM) typecheck
+
 test: ## Run Go unit tests and frontend Vitest suite
 	cd backend && GOFLAGS="$(GOFLAGS)" $(GO) test ./...
 	cd web && $(PNPM) exec vitest run --maxWorkers=$(VITEST_WORKERS)
+
+test-desktop: ## Run Electron desktop Vitest suite
+	cd desktop && $(PNPM) test
 
 test-race: ## Run Go test suite with the race detector
 	cd backend && GOFLAGS="$(GOFLAGS)" $(GO) test -race -count=1 ./...
@@ -47,6 +56,9 @@ build: ## Build frontend assets and Go binary to bin/bryfo
 	cd web && $(PNPM) build
 	@mkdir -p $(dir $(BIN_OUT))
 	cd backend && CGO_ENABLED=0 GOFLAGS="$(GOFLAGS)" $(GO) build -o ../$(BIN_OUT) ./cmd/bryfo
+
+build-desktop: ## Build desktop Go sidecar and Electron desktop bundle
+	cd desktop && $(PNPM) build:sidecar && $(PNPM) build
 
 migrate-status: ## Show database migration status and checksum verification
 	cd backend && \

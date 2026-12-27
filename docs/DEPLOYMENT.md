@@ -66,9 +66,9 @@ The production compose configuration applies defense-in-depth container restrict
 - `APP_MODE=api`: Runs stateless HTTP API + SSE + MCP frontend only (scales behind L7 proxy).
 - `APP_MODE=worker`: Runs Asynq consumers, periodic GC (`0 */6 * * *`), and background sync/AI tasks, plus a lightweight health/Prometheus listener on `WORKER_METRICS_ADDR` (automatically falling back to `LISTEN_ADDR` / `:8080` when unset so container `HEALTHCHECK` succeeds out of the box).
 
-### Database Migrations (`0001`-`0019`)
+### Database Migrations (`0001`-`0022` PostgreSQL + SQLite Core)
 
-Bryfo embeds all 19 SQL migrations (`0001_init.sql` through `0019_proactive_ai_digests_and_feed.sql`, initializing `pgcrypto`, `vector`, `pg_trgm`, forensic session/blocklist tables in `0013`, immutable `DELETE`/`TRUNCATE` audit triggers + CNY/USD dual-currency pricing in `0014`, Stalwart managed mailserver control-plane tables in `0015`, Route B plan alignment + custom plan slug constraints + UTC push defaults in `0016`, `messages.from_alias` `NOT NULL DEFAULT ''` schema alignment in `0017`, Screener/follow-up/writing-style/attachment-search columns in `0018`, and `ai_digests` / `is_ai_predraft` / `idx_threads_feed` in `0019`) directly in the binary.
+Bryfo embeds **22 PostgreSQL migrations (`0001_init.sql` through `0022_passkeys.sql`)** and **3 SQLite core migrations (`sqlite/0001_core_init.sql` through `0003_push_prefs_notnull.sql`)** directly in the binary. PostgreSQL migrations initialize `pgcrypto`, `vector`, `pg_trgm`, forensic session/blocklist tables (`0013`), immutable `DELETE`/`TRUNCATE` audit triggers + CNY/USD dual-currency pricing (`0014`), Stalwart managed mailserver control-plane tables (`0015`), Route B plan alignment + custom plan slug constraints + UTC push defaults (`0016`), `messages.from_alias` `NOT NULL DEFAULT ''` schema alignment (`0017`), Screener/follow-up/writing-style/attachment-search columns (`0018`), `ai_digests` / `is_ai_predraft` / `idx_threads_feed` (`0019`), OTP candidate/resolution columns (`0020`–`0021`), and `user_passkeys` (`0022`). `bryfo migrate` supports both `postgres://` and `sqlite://` DSNs, and `TestSQLiteMigrationsAndCoreSchemaParity` enforces parity across the 34 core personal tables.
 
 - **Automatic vs Manual**: Set `AUTO_MIGRATE=true` for zero-step container startups, or `AUTO_MIGRATE=false` for controlled production rollouts using the CLI:
   ```bash
@@ -96,17 +96,30 @@ To rotate `CREDENTIALS_ENCRYPTION_KEYS`:
 
 ---
 
-## 3. `self_hosted` vs `cloud` Deployment Modes
+## 3. `self_hosted`, `cloud` & `local` Deployment Modes
 
 `DEPLOYMENT_MODE` selects built-in architectural defaults in `backend/internal/config/config.go`:
 
-| Behavior / Default | `DEPLOYMENT_MODE=self_hosted` (default) | `DEPLOYMENT_MODE=cloud` |
-| :--- | :--- | :--- |
-| `BILLING_ENABLED` | `false` (billing & plan endpoints disabled unless explicitly enabled) | `true` (enables plans, packages, credit ledger, checkouts, webhooks) |
-| `MAIL_ALLOW_PRIVATE_SERVERS` | `true` (allows LAN/VPN IMAP/SMTP servers) | `false` (strictly blocks private/metadata CIDRs via `netguard`) |
-| `AI_ALLOW_PRIVATE_ENDPOINTS` | `true` (allows site admin private Ollama/vLLM; **BYOK remains strictly public-only**) | `false` (strictly blocks private endpoints for both site AI and BYOK) |
-| `STORAGE_ONDEMAND_THRESHOLD_BYTES` | `0` (stores all attachments eagerly in blob store) | `2097152` (`2 MiB`; larger attachments fetched on-demand from IMAP up to 35 MiB, cached 7d) |
-| IMAP `IDLE` Policy | Persistent per-account connections (`IDLE_*` tuning) | Active-window tiering driven by Valkey `user:active:<uid>` |
+| Behavior / Default | `DEPLOYMENT_MODE=self_hosted` (default) | `DEPLOYMENT_MODE=cloud` | `DEPLOYMENT_MODE=local` |
+| :--- | :--- | :--- | :--- |
+| Database / Queue | PostgreSQL 17 (`pgvector`) + Valkey 8 (`Asynq`) | PostgreSQL 17 (`pgvector`) + Valkey 8 (`Asynq`) | Single-file SQLite (`sqlite://./data/bryfo.db`) + FTS5 + in-process `localbus` (zero Redis) |
+| `BILLING_ENABLED` | `false` (disabled unless explicitly enabled) | `true` (plans, packages, credit ledger, webhooks) | `false` (single-user standalone / desktop sidecar) |
+| `MAIL_ALLOW_PRIVATE_SERVERS` | `true` (allows LAN/VPN IMAP/SMTP servers) | `false` (strictly blocks private/metadata CIDRs via `netguard`) | `true` (allows local mail bridges & LAN relays) |
+| `AI_ALLOW_PRIVATE_ENDPOINTS` | `true` (allows site admin private Ollama/vLLM; **BYOK remains strictly public-only**) | `false` (strictly blocks private endpoints for both site AI and BYOK) | `true` (BYOK remains strictly public-only unless local config applies) |
+| `STORAGE_ONDEMAND_THRESHOLD_BYTES` | `0` (stores all attachments eagerly in blob store) | `2097152` (`2 MiB`; larger attachments fetched on-demand from IMAP up to 35 MiB, cached 7d) | `0` (local filesystem blob store) |
+| IMAP `IDLE` Policy | Persistent per-account connections (`IDLE_*` tuning) | Active-window tiering driven by Valkey `user:active:<uid>` | Persistent per-account connections |
+
+### Single-Binary Local SQLite Mode (`DEPLOYMENT_MODE=local`)
+
+Run Bryfo standalone without PostgreSQL or Valkey (used by the Electron desktop sidecar or `backend/pkg/mobilecore/`):
+
+```bash
+DEPLOYMENT_MODE=local \
+DATABASE_URL=sqlite://./data/bryfo.db \
+CREDENTIALS_ENCRYPTION_KEYS="1:$(openssl rand -base64 32)" \
+BRYFO_LOCAL_BOOT_TOKEN="$(openssl rand -hex 24)" \
+./bin/bryfo
+```
 
 For `cloud` registrations, password reset emails, and bot mitigation, configure System SMTP and Cloudflare Turnstile in `/admin/security` (or via optional `SYSTEM_SMTP_*` and `TURNSTILE_*` seed variables; see Section 9).
 
@@ -276,8 +289,10 @@ Most operational integrations are stored encrypted in `system_settings` and hot-
 | `APP_PUBLIC_URL` | Bootstrap (Required) | `https://mail.example.com` | Public HTTPS origin (`COOKIE_SECURE` auto-derives `true` when `https://`). |
 | `CREDENTIALS_ENCRYPTION_KEYS` | Bootstrap (Required) | `1:<base64-32B>[,2:<base64-32B>]` | AES-256-GCM keyring (`1:`, `v1:`, or bare 32-byte base64; all-zero keys rejected). |
 | `TRUSTED_PROXIES` | Bootstrap | `127.0.0.1/32` | Reverse-proxy CIDRs permitted to supply `X-Forwarded-For` / `X-Real-IP`. |
-| `DEPLOYMENT_MODE` | Bootstrap | `self_hosted` (`self_hosted` \| `cloud`) | Selects single-tenant vs multi-tenant SaaS defaults. |
-| `DATABASE_URL` / `PG*` | Bootstrap | Assembled from `PGHOST`..`PGDATABASE` | PostgreSQL 17 (`pgvector`) connection DSN (`DB_MAX_CONNS=16`, `AUTO_MIGRATE=true`). |
+| `DEPLOYMENT_MODE` | Bootstrap | `self_hosted` (`self_hosted` \| `cloud` \| `local`) | Selects single-tenant, multi-tenant SaaS, or zero-Redis SQLite local defaults. |
+| `DATABASE_URL` / `PG*` | Bootstrap | Assembled from `PGHOST`..`PGDATABASE` (or `sqlite://./data/bryfo.db` in `local`) | PostgreSQL 17 (`pgvector`) or SQLite connection DSN (`DB_MAX_CONNS=16`, `AUTO_MIGRATE=true`). |
+| `WEBAUTHN_RP_ID` / `WEBAUTHN_RP_ORIGINS` | Optional Bootstrap | Derived from `APP_PUBLIC_URL` | Optional overrides for WebAuthn Passkey Relying Party ID and allowed origin CSV. |
+| `BRYFO_LOCAL_BOOT_TOKEN` | Bootstrap (`local` desktop) | Empty | Loopback-only constant-time token required by `POST /api/v1/auth/local/bootstrap`. |
 | `REDIS_ADDR` / `REDIS_PASSWORD` / `REDIS_DB` | Bootstrap | `valkey:6379` / empty / `0` | Valkey 8 (`noeviction`) connection parameters. |
 | `BRYFO_IMAGE` | Optional Bootstrap | `ghcr.io/bryfo/bryfo:latest` | Container image tag pulled by `deploy/docker-compose.yml` (pin explicit semver tags in production). |
 | `BRYFO_LISTEN_HOST` / `BRYFO_HTTP_PORT` / `LISTEN_ADDR` | Bootstrap | `127.0.0.1` / `8080` (`:8080`) | Bind address for both Docker host port mapping and direct `bryfo` binary execution. |
