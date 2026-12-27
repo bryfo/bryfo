@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bryfo</string>
+    <string name="notification_channel_mail_name">New Mail</string>
+    <string name="notification_channel_mail_desc">Notifications for incoming emails</string>
+    <string name="notification_channel_otp_name">Verification Codes</string>
+    <string name="notification_channel_otp_desc">One-time verification codes detected in incoming emails</string>
+    <string name="notification_action_copy_otp">Copy Code</string>
+    <string name="notification_otp_copied">Verification code copied</string>
+</resources>

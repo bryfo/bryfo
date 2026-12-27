@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bryfo</string>
+    <string name="notification_channel_mail_name">新邮件通知</string>
+    <string name="notification_channel_mail_desc">接收新邮件到达提醒</string>
+    <string name="notification_channel_otp_name">验证码提醒</string>
+    <string name="notification_channel_otp_desc">从新邮件中识别并提醒一次性验证码</string>
+    <string name="notification_action_copy_otp">复制验证码</string>
+    <string name="notification_otp_copied">验证码已复制</string>
+</resources>
