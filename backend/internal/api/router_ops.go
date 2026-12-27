@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"bryfo/internal/dbx"
 	"bryfo/internal/ops"
 	"bryfo/internal/storage"
 
@@ -42,6 +43,14 @@ func WithReadinessDependencies(pool *pgxpool.Pool, rdb *redis.Client, isShutting
 	}
 }
 
+// WithDBReadiness 注入 /readyz 就绪检查所需的双库 dbx.DB（SQLite 本地模式零 Redis 使用）与停机状态回调。
+func WithDBReadiness(database dbx.DB, isShuttingDown func() bool) RouterOption {
+	return func(s *Server) {
+		s.dbxDB = database
+		s.isShuttingDown = isShuttingDown
+	}
+}
+
 // registerOpsRoutes 在根路由器挂载 /metrics（受 METRICS_TOKEN Bearer 或管理员 Session 保护）与 /readyz。
 func (s *Server) registerOpsRoutes(r chi.Router) {
 	r.Get("/readyz", s.handleReadyz)
@@ -53,6 +62,14 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 		shutting := s.isShuttingDown != nil && s.isShuttingDown()
 		if shutting {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ready": false, "status": "shutting_down"})
+			return
+		}
+		if s.dbxDB != nil {
+			if err := s.dbxDB.Ping(r.Context()); err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ready": false, "status": "db_unavailable", "db": string(s.dbxDB.Dialect().Name())})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ready": true, "status": "ready", "db": string(s.dbxDB.Dialect().Name())})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ready": true, "status": "ready"})

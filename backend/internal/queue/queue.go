@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bryfo/internal/ai"
+	"bryfo/internal/dbx"
 	"bryfo/internal/extras"
 	"bryfo/internal/mail"
 	"bryfo/internal/storage"
@@ -448,6 +449,7 @@ type Worker struct {
 	aiSvc           *ai.Service
 	proactiveRunner proactiveAIRunner
 	gcPool          *pgxpool.Pool
+	gcDB            dbx.DB
 	gcBlobs         storage.Store
 	scheduler       *asynq.Scheduler
 	logger          *slog.Logger
@@ -797,7 +799,14 @@ func (w *Worker) handleAppendSent(ctx context.Context, t *asynq.Task) error {
 }
 
 func (w *Worker) handleMaintenanceGC(ctx context.Context, _ *asynq.Task) error {
-	if w.gcPool == nil || w.gcBlobs == nil {
+	if w.gcBlobs == nil {
+		return nil
+	}
+	if w.gcDB != nil {
+		_, err := RunMaintenanceGCWithDB(ctx, w.gcDB, w.gcBlobs, w.logger, w.getOnPlanChanged())
+		return err
+	}
+	if w.gcPool == nil {
 		return nil
 	}
 	_, err := RunMaintenanceGCWithHook(ctx, w.gcPool, w.gcBlobs, w.logger, w.getOnPlanChanged())

@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"bryfo/internal/crypto"
+	"bryfo/internal/localbus"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -211,9 +212,10 @@ func (e *Engine) Detect(ctx context.Context, text string, highRiskOnly bool) []S
 	return out
 }
 
-// SessionStore 管理会话级双向映射的 Redis Hash AES-256-GCM 加密持久化（按条目 HSetNX/HSet 避免并发 Lost Update）。
+// SessionStore 管理会话级双向映射的加密持久化（服务端走 Redis Hash，本地模式回退至 localbus.KV，均按条目 HSetNX 避免并发 Lost Update）。
 type SessionStore struct {
 	rdb     *redis.Client
+	localKV *localbus.KV
 	keyring *crypto.KeyRing
 	ttl     time.Duration
 }
@@ -221,6 +223,23 @@ type SessionStore struct {
 func NewSessionStore(rdb *redis.Client, keyring *crypto.KeyRing) *SessionStore {
 	return &SessionStore{
 		rdb:     rdb,
+		keyring: keyring,
+		ttl:     SessionRedisTTL,
+	}
+}
+
+func NewLocalSessionStore(kv *localbus.KV, keyring *crypto.KeyRing) *SessionStore {
+	return &SessionStore{
+		localKV: kv,
+		keyring: keyring,
+		ttl:     SessionRedisTTL,
+	}
+}
+
+func NewSessionStoreWithLocal(rdb *redis.Client, kv *localbus.KV, keyring *crypto.KeyRing) *SessionStore {
+	return &SessionStore{
+		rdb:     rdb,
+		localKV: kv,
 		keyring: keyring,
 		ttl:     SessionRedisTTL,
 	}
@@ -294,16 +313,22 @@ func (st *SessionStore) loadLegacyString(ctx context.Context, scopeKey string) (
 }
 
 func (st *SessionStore) Load(ctx context.Context, scopeKey string) (*sessionSnapshot, error) {
-	if st == nil || st.rdb == nil || st.keyring == nil || scopeKey == "" {
+	if st == nil || (st.rdb == nil && st.localKV == nil) || st.keyring == nil || scopeKey == "" {
 		return nil, nil
 	}
 	redisKey := SessionRedisPrefix + scopeKey
-	fields, err := st.rdb.HGetAll(ctx, redisKey).Result()
-	if err != nil {
-		if strings.Contains(err.Error(), "WRONGTYPE") {
-			return st.loadLegacyString(ctx, scopeKey)
+	var fields map[string]string
+	if st.rdb != nil {
+		var err error
+		fields, err = st.rdb.HGetAll(ctx, redisKey).Result()
+		if err != nil {
+			if strings.Contains(err.Error(), "WRONGTYPE") {
+				return st.loadLegacyString(ctx, scopeKey)
+			}
+			return nil, fmt.Errorf("privacy.SessionStore.Load: redis hgetall: %w", err)
 		}
-		return nil, fmt.Errorf("privacy.SessionStore.Load: redis hgetall: %w", err)
+	} else {
+		fields = st.localKV.HGetAll(redisKey)
 	}
 	if len(fields) == 0 {
 		return nil, nil
@@ -345,13 +370,51 @@ func (st *SessionStore) Load(ctx context.Context, scopeKey string) (*sessionSnap
 }
 
 func (st *SessionStore) Save(ctx context.Context, scopeKey string, snap *sessionSnapshot) error {
-	if st == nil || st.rdb == nil || st.keyring == nil || scopeKey == "" || snap == nil {
+	if st == nil || (st.rdb == nil && st.localKV == nil) || st.keyring == nil || scopeKey == "" || snap == nil {
 		return nil
 	}
 	redisKey := SessionRedisPrefix + scopeKey
 	ttl := st.ttl
 	if ttl <= 0 {
 		ttl = SessionRedisTTL
+	}
+
+	if st.rdb == nil {
+		ops := 0
+		if len(snap.Salt) > 0 {
+			encSalt, err := st.encryptPayload(snap.Salt)
+			if err != nil {
+				return fmt.Errorf("privacy.SessionStore.Save: encrypt salt: %w", err)
+			}
+			st.localKV.HSetNX(redisKey, "meta:salt", encSalt, ttl)
+			ops++
+		}
+		for orig, surr := range snap.OrigToSurr {
+			if orig == "" || surr == "" {
+				continue
+			}
+			encEntry, err := st.encryptPayload(hashMappingEntry{K: orig, V: surr})
+			if err != nil {
+				return fmt.Errorf("privacy.SessionStore.Save: encrypt mapping: %w", err)
+			}
+			st.localKV.HSetNX(redisKey, "m:"+crypto.SHA256Hex(orig), encEntry, ttl)
+			ops++
+		}
+		for dom, obfDom := range snap.DomainMap {
+			if dom == "" || obfDom == "" {
+				continue
+			}
+			encDom, err := st.encryptPayload(hashMappingEntry{K: dom, V: obfDom})
+			if err != nil {
+				return fmt.Errorf("privacy.SessionStore.Save: encrypt domain: %w", err)
+			}
+			st.localKV.HSetNX(redisKey, "d:"+crypto.SHA256Hex(dom), encDom, ttl)
+			ops++
+		}
+		if ops > 0 {
+			st.localKV.Expire(redisKey, ttl)
+		}
+		return nil
 	}
 
 	pipe := st.rdb.Pipeline()

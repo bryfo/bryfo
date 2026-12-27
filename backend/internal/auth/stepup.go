@@ -172,10 +172,11 @@ func (s *Service) VerifyStepUpForSession(ctx context.Context, userID uuid.UUID, 
 	if s.stepUpCredsFetcher != nil {
 		passHash, totpEnabled, totpEnc, err = s.stepUpCredsFetcher(ctx, userID)
 	} else {
-		if s.db == nil {
+		cdb := s.coreDB()
+		if cdb == nil {
 			return "", 0, fmt.Errorf("auth.VerifyStepUp: database unavailable")
 		}
-		err = s.db.QueryRow(ctx, `
+		err = cdb.QueryRow(ctx, `
 			SELECT email, COALESCE(password_hash, ''), totp_enabled, totp_secret_enc
 			FROM users
 			WHERE id = $1 AND is_active = TRUE
@@ -223,6 +224,8 @@ func (s *Service) VerifyStepUpForSession(ctx context.Context, userID uuid.UUID, 
 			}
 		} else if password == "" && s.isFreshOIDCSession(ctx, userID, sessionID) {
 			verified = true
+		} else if password == "" && passHash == "" && s.isLocalBootSession(ctx, userID, sessionID) {
+			verified = true
 		} else if password == "" && (passHash == "" || s.isOIDCSession(ctx, userID, sessionID)) {
 			stepErr = ErrStepUpReauthRequired
 		} else {
@@ -247,7 +250,10 @@ func (s *Service) VerifyStepUpForSession(ctx context.Context, userID uuid.UUID, 
 	}
 
 	s.rateDel(ctx, failKey)
+	return s.mintStepUpToken(ctx, userID, sessionID)
+}
 
+func (s *Service) mintStepUpToken(ctx context.Context, userID uuid.UUID, sessionID string) (string, int, error) {
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", 0, err
@@ -296,15 +302,27 @@ func (s *Service) loadStepUpSession(ctx context.Context, userID uuid.UUID, sessi
 	if ctxSess := SessionFromContext(ctx); ctxSess != nil && ctxSess.UserID == userID {
 		return ctxSess
 	}
-	if sessionID != "" && s.rdb != nil {
-		if raw, err := s.rdb.Get(ctx, sessionKey(sessionID)).Bytes(); err == nil {
-			var loaded SessionData
-			if json.Unmarshal(raw, &loaded) == nil && loaded.UserID == userID {
-				return &loaded
+	if sessionID != "" {
+		if s.rdb != nil {
+			if raw, err := s.rdb.Get(ctx, sessionKey(sessionID)).Bytes(); err == nil {
+				var loaded SessionData
+				if json.Unmarshal(raw, &loaded) == nil && loaded.UserID == userID {
+					return &loaded
+				}
 			}
+		} else if loaded := s.loadLocalSession(sessionID); loaded != nil && loaded.UserID == userID {
+			return loaded
 		}
 	}
 	return nil
+}
+
+func (s *Service) isLocalBootSession(ctx context.Context, userID uuid.UUID, sessionID string) bool {
+	if s == nil || s.cfg == nil || s.cfg.DeploymentMode != "local" {
+		return false
+	}
+	sess := s.loadStepUpSession(ctx, userID, sessionID)
+	return sess != nil && strings.EqualFold(sess.LoginMethod, "local_boot")
 }
 
 func (s *Service) isOIDCSession(ctx context.Context, userID uuid.UUID, sessionID string) bool {

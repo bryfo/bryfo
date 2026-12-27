@@ -170,6 +170,8 @@ func (s *Service) RevokeSessionWithReason(ctx context.Context, sid, reason strin
 				_ = s.rdb.SRem(ctx, userSessionsKey(sess.UserID), sid).Err()
 			}
 		}
+	} else if uid, ok := s.revokeLocalSession(sid); ok {
+		ownerID = uid
 	}
 	if s.db != nil && sidHash != "" {
 		if strings.TrimSpace(reason) == "" {
@@ -221,6 +223,10 @@ func (s *Service) RevokeAllUserSessionsWithReason(ctx context.Context, userID uu
 	}
 
 	if s.rdb == nil {
+		localRevoked := s.revokeAllLocalSessions(userID)
+		if localRevoked > dbRevoked {
+			return localRevoked, nil
+		}
 		return dbRevoked, nil
 	}
 	setKey := userSessionsKey(userID)
@@ -282,7 +288,11 @@ func (s *Service) RevokeOtherUserSessionsWithReason(ctx context.Context, userID 
 	}
 
 	if s.rdb == nil {
-		return 0, nil
+		revokedHashes, revoked := s.revokeOtherLocalSessions(userID, keepSID)
+		for _, sh := range revokedHashes {
+			_ = s.revokeStepUpBySessionHash(ctx, userID, sh)
+		}
+		return revoked, nil
 	}
 	setKey := userSessionsKey(userID)
 	sids, err := s.rdb.SMembers(ctx, setKey).Result()
@@ -350,9 +360,6 @@ func (s *Service) pruneExpiredRedisUserSessions(ctx context.Context, userID uuid
 // ListUserSessions 查询指定用户的活跃设备会话列表（对齐 7 天滑动窗口、惰性 SREM Redis 失效 sid，并自动标记当前会话 IsCurrent）。
 func (s *Service) ListUserSessions(ctx context.Context, userID uuid.UUID) ([]UserSession, error) {
 	s.pruneExpiredRedisUserSessions(ctx, userID)
-	if s.db == nil {
-		return nil, fmt.Errorf("auth.ListUserSessions: database unavailable")
-	}
 	currentHash := ""
 	if cur := SessionFromContext(ctx); cur != nil && cur.UserID == userID {
 		if cur.SessionIDHash != "" {
@@ -360,6 +367,12 @@ func (s *Service) ListUserSessions(ctx context.Context, userID uuid.UUID) ([]Use
 		} else {
 			currentHash = HashSessionID(cur.SessionID)
 		}
+	}
+	if s.db == nil {
+		if s.rdb == nil && s.coreDB() != nil {
+			return s.listLocalSessions(userID, currentHash), nil
+		}
+		return nil, fmt.Errorf("auth.ListUserSessions: database unavailable")
 	}
 
 	rows, err := s.db.Query(ctx, `

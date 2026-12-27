@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"bryfo/internal/billing"
+	"bryfo/internal/dbx"
 	"bryfo/internal/storage"
 
 	"github.com/google/uuid"
@@ -65,15 +66,24 @@ func RunMaintenanceGC(ctx context.Context, pool *pgxpool.Pool, blobs storage.Sto
 	return RunMaintenanceGCWithHook(ctx, pool, blobs, logger, nil)
 }
 
-// RunMaintenanceGCWithHook runs full maintenance GC and forwards onPlanChanged to billing maintenance.
+// RunMaintenanceGCWithHook runs full maintenance GC on PostgreSQL and forwards onPlanChanged to billing maintenance.
 func RunMaintenanceGCWithHook(ctx context.Context, pool *pgxpool.Pool, blobs storage.Store, logger *slog.Logger, onPlanChanged func(ctx context.Context, userID uuid.UUID, newPlanID string)) (*GCStats, error) {
-	stats := &GCStats{}
-	now := time.Now().UTC()
-
-	// 1. 清理超过 30 天的回收站/垃圾箱会话及关联 Blob
-	trashCutoff := now.Add(-defaultTrashSpamRetention)
+	var database dbx.DB
 	if pool != nil {
-		tRows, err := pool.Query(ctx, `
+		database = dbx.WrapPG(pool)
+	}
+	return RunMaintenanceGCWithDB(ctx, database, blobs, logger, onPlanChanged)
+}
+
+// RunMaintenanceGCWithDB executes maintenance garbage collection on either PostgreSQL or SQLite via dbx.DB.
+func RunMaintenanceGCWithDB(ctx context.Context, database dbx.DB, blobs storage.Store, logger *slog.Logger, onPlanChanged func(ctx context.Context, userID uuid.UUID, newPlanID string)) (*GCStats, error) {
+	stats := &GCStats{}
+	now := dbx.NowUTC()
+	trashCutoff := now.Add(-defaultTrashSpamRetention)
+
+	if database != nil {
+		// 1. 清理超过 30 天的回收站/垃圾箱会话及关联 Blob
+		tRows, err := database.Query(ctx, `
 			SELECT id FROM threads
 			WHERE primary_role IN ('trash', 'spam') AND updated_at < $1
 			LIMIT 500
@@ -91,8 +101,9 @@ func RunMaintenanceGCWithHook(ctx context.Context, pool *pgxpool.Pool, blobs sto
 		tRows.Close()
 
 		if len(expiredThreadIDs) > 0 {
-			blobKeys := collectBlobKeysForThreads(ctx, pool, expiredThreadIDs)
-			tag, err := pool.Exec(ctx, `DELETE FROM threads WHERE id = ANY($1)`, expiredThreadIDs)
+			blobKeys := collectBlobKeysForThreadsDB(ctx, database, expiredThreadIDs)
+			inExpr, inArgs := uuidInClause(database.Dialect(), "id", 1, expiredThreadIDs)
+			tag, err := database.Exec(ctx, `DELETE FROM threads WHERE `+inExpr, inArgs...)
 			if err != nil {
 				return stats, fmt.Errorf("gc.trash_spam: delete threads: %w", err)
 			}
@@ -102,38 +113,20 @@ func RunMaintenanceGCWithHook(ctx context.Context, pool *pgxpool.Pool, blobs sto
 
 		// 2. 清理超过 24h 且未被任何消息引用的 upload_blobs
 		uploadCutoff := now.Add(-defaultUploadBlobTTL)
-		uRows, err := pool.Query(ctx, `
-			DELETE FROM upload_blobs ub
-			WHERE ub.created_at < $1
-			  AND NOT EXISTS (
-				SELECT 1 FROM messages m
-				WHERE ub.id = ANY(m.attachment_ids)
-			  )
-			RETURNING ub.blob_key
-		`, uploadCutoff)
+		deletedUploads, uploadKeys, err := sweepUnreferencedUploadBlobsDB(ctx, database, uploadCutoff)
 		if err != nil {
 			return stats, fmt.Errorf("gc.upload_blobs: %w", err)
 		}
-		uploadKeys := make([]string, 0)
-		for uRows.Next() {
-			var k string
-			if uRows.Scan(&k) == nil {
-				stats.DeletedUploadBlobs++
-				if k != "" {
-					uploadKeys = append(uploadKeys, k)
-				}
-			}
-		}
-		uRows.Close()
+		stats.DeletedUploadBlobs = deletedUploads
 		stats.FreedBlobs += deleteBlobsBestEffort(blobs, uploadKeys, logger)
 
 		// 3. 标记已过期的 pending MCP 审批，并清理超过 30 天的历史过期/已处理审批
-		_, _ = pool.Exec(ctx, `
+		_, _ = database.Exec(ctx, `
 			UPDATE mcp_pending_actions
 			SET status = 'expired'
-			WHERE status = 'pending' AND expires_at < now()
-		`)
-		mcpTag, err := pool.Exec(ctx, `
+			WHERE status = 'pending' AND expires_at < $1
+		`, now)
+		mcpTag, err := database.Exec(ctx, `
 			DELETE FROM mcp_pending_actions
 			WHERE status IN ('expired', 'rejected', 'executed', 'failed')
 			  AND created_at < $1
@@ -145,118 +138,130 @@ func RunMaintenanceGCWithHook(ctx context.Context, pool *pgxpool.Pool, blobs sto
 
 		// 4. 清理已过期的 bimi_cache 及对应磁盘文件
 		bimiCutoff := now.Add(-24 * time.Hour)
-		bRows, err := pool.Query(ctx, `
-			DELETE FROM bimi_cache
+		bRows, err := database.Query(ctx, `
+			SELECT domain, COALESCE(blob_key, '') FROM bimi_cache
 			WHERE expires_at < $1
-			RETURNING COALESCE(blob_key, '')
 		`, bimiCutoff)
 		if err != nil {
 			return stats, fmt.Errorf("gc.bimi_cache: %w", err)
 		}
+		bimiDomains := make([]string, 0)
 		bimiKeys := make([]string, 0)
 		for bRows.Next() {
-			var k string
-			if bRows.Scan(&k) == nil {
-				stats.ExpiredBIMICache++
+			var dom, k string
+			if bRows.Scan(&dom, &k) == nil {
+				bimiDomains = append(bimiDomains, dom)
 				if k != "" {
 					bimiKeys = append(bimiKeys, k)
 				}
 			}
 		}
 		bRows.Close()
-		stats.FreedBlobs += deleteBlobsBestEffort(blobs, bimiKeys, logger)
+		if len(bimiDomains) > 0 {
+			inExpr, inArgs := stringInClause(database.Dialect(), "domain", 1, bimiDomains)
+			if tag, dErr := database.Exec(ctx, `DELETE FROM bimi_cache WHERE `+inExpr, inArgs...); dErr == nil {
+				stats.ExpiredBIMICache = int(tag.RowsAffected())
+			}
+			stats.FreedBlobs += deleteBlobsBestEffort(blobs, bimiKeys, logger)
+		}
 
 		// 4b. 清理过期的按需拉取临时缓存附件（7 天 TTL）并释放其底层缓存 Blob
-		if eRows, eErr := pool.Query(ctx, `
-			WITH expired AS (
-				SELECT id, blob_key FROM attachments
-				WHERE stored_remotely = TRUE AND cached_until IS NOT NULL AND cached_until < now() AND COALESCE(blob_key, '') <> ''
-				LIMIT 500
-			)
-			UPDATE attachments a
-			SET blob_key = '', blob_sha256 = NULL, cached_until = NULL
-			FROM expired e
-			WHERE a.id = e.id
-			RETURNING e.blob_key
-		`); eErr == nil {
+		if eRows, eErr := database.Query(ctx, `
+			SELECT id, blob_key FROM attachments
+			WHERE stored_remotely = TRUE AND cached_until IS NOT NULL AND cached_until < $1 AND COALESCE(blob_key, '') <> ''
+			LIMIT 500
+		`, now); eErr == nil {
+			expiredAttIDs := make([]uuid.UUID, 0)
 			ephemeralKeys := make([]string, 0)
 			for eRows.Next() {
+				var id uuid.UUID
 				var k string
-				if eRows.Scan(&k) == nil && k != "" {
-					stats.ExpiredEphemeralCache++
+				if eRows.Scan(&id, &k) == nil && k != "" {
+					expiredAttIDs = append(expiredAttIDs, id)
 					ephemeralKeys = append(ephemeralKeys, k)
 				}
 			}
 			eRows.Close()
-			stats.FreedBlobs += deleteBlobsBestEffort(blobs, ephemeralKeys, logger)
+			if len(expiredAttIDs) > 0 {
+				inExpr, inArgs := uuidInClause(database.Dialect(), "id", 1, expiredAttIDs)
+				if _, uErr := database.Exec(ctx, `
+					UPDATE attachments
+					SET blob_key = '', blob_sha256 = NULL, cached_until = NULL
+					WHERE `+inExpr, inArgs...); uErr == nil {
+					stats.ExpiredEphemeralCache = len(expiredAttIDs)
+					stats.FreedBlobs += deleteBlobsBestEffort(blobs, ephemeralKeys, logger)
+				}
+			}
 		}
 
 		// 4b-2. 清理过期的按需拉取原始邮件临时缓存（messages.raw_cached_until，7 天 TTL）并释放其底层缓存 Blob
-		if rRows, rErr := pool.Query(ctx, `
-			WITH expired_raw AS (
-				SELECT id, raw_blob_key FROM messages
-				WHERE COALESCE(raw_stored_remotely, FALSE) = TRUE
-				  AND raw_cached_until IS NOT NULL
-				  AND raw_cached_until < now()
-				  AND COALESCE(raw_blob_key, '') <> ''
-				LIMIT 500
-			)
-			UPDATE messages m
-			SET raw_blob_key = NULL, raw_blob_sha256 = NULL, raw_cached_until = NULL
-			FROM expired_raw er
-			WHERE m.id = er.id
-			RETURNING er.raw_blob_key
-		`); rErr == nil {
+		if rRows, rErr := database.Query(ctx, `
+			SELECT id, raw_blob_key FROM messages
+			WHERE COALESCE(raw_stored_remotely, FALSE) = TRUE
+			  AND raw_cached_until IS NOT NULL
+			  AND raw_cached_until < $1
+			  AND COALESCE(raw_blob_key, '') <> ''
+			LIMIT 500
+		`, now); rErr == nil {
+			expiredMsgIDs := make([]uuid.UUID, 0)
 			rawEphemeralKeys := make([]string, 0)
 			for rRows.Next() {
+				var id uuid.UUID
 				var k string
-				if rRows.Scan(&k) == nil && k != "" {
-					stats.ExpiredRawCache++
+				if rRows.Scan(&id, &k) == nil && k != "" {
+					expiredMsgIDs = append(expiredMsgIDs, id)
 					rawEphemeralKeys = append(rawEphemeralKeys, k)
 				}
 			}
 			rRows.Close()
-			stats.FreedBlobs += deleteBlobsBestEffort(blobs, rawEphemeralKeys, logger)
+			if len(expiredMsgIDs) > 0 {
+				inExpr, inArgs := uuidInClause(database.Dialect(), "id", 1, expiredMsgIDs)
+				if _, uErr := database.Exec(ctx, `
+					UPDATE messages
+					SET raw_blob_key = NULL, raw_blob_sha256 = NULL, raw_cached_until = NULL
+					WHERE `+inExpr, inArgs...); uErr == nil {
+					stats.ExpiredRawCache = len(expiredMsgIDs)
+					stats.FreedBlobs += deleteBlobsBestEffort(blobs, rawEphemeralKeys, logger)
+				}
+			}
 		}
 
-		// 4b-3. 清理超过 7 天已过期或已消费的邮箱验证码令牌（auth_verification_tokens）
-		if vTag, vErr := pool.Exec(ctx, `
-			DELETE FROM auth_verification_tokens
-			WHERE (consumed_at IS NOT NULL AND consumed_at < now() - interval '7 days')
-			   OR (expires_at < now() - interval '7 days')
-		`); vErr == nil {
-			stats.ExpiredVerificationTokens = int(vTag.RowsAffected())
-		} else if logger != nil {
-			logger.Warn("gc auth_verification_tokens failed", "err", vErr)
-		}
+		// 4b-3 & 4b-4: PostgreSQL multi-tenant auth tables (not present in SQLite local mode).
+		if !database.Dialect().IsSQLite() {
+			verifyCutoff := now.Add(-7 * 24 * time.Hour)
+			if vTag, vErr := database.Exec(ctx, `
+				DELETE FROM auth_verification_tokens
+				WHERE (consumed_at IS NOT NULL AND consumed_at < $1)
+				   OR (expires_at < $1)
+			`, verifyCutoff); vErr == nil {
+				stats.ExpiredVerificationTokens = int(vTag.RowsAffected())
+			} else if logger != nil {
+				logger.Warn("gc auth_verification_tokens failed", "err", vErr)
+			}
 
-		// 4b-4. 清理超过 90 天已吊销或已过期的历史登录会话取证行（user_sessions）
-		if sTag, sErr := pool.Exec(ctx, `
-			DELETE FROM user_sessions
-			WHERE (revoked_at IS NOT NULL AND revoked_at < now() - interval '90 days')
-			   OR (expires_at < now() - interval '90 days')
-		`); sErr == nil {
-			stats.ExpiredUserSessions = int(sTag.RowsAffected())
-		} else if logger != nil {
-			logger.Warn("gc user_sessions failed", "err", sErr)
+			sessCutoff := now.Add(-90 * 24 * time.Hour)
+			if sTag, sErr := database.Exec(ctx, `
+				DELETE FROM user_sessions
+				WHERE (revoked_at IS NOT NULL AND revoked_at < $1)
+				   OR (expires_at < $1)
+			`, sessCutoff); sErr == nil {
+				stats.ExpiredUserSessions = int(sTag.RowsAffected())
+			} else if logger != nil {
+				logger.Warn("gc user_sessions failed", "err", sErr)
+			}
 		}
 
 		// 4c. 校准每用户 storage_used_bytes（排除 stored_remotely 的远端大附件）
-		_, _ = pool.Exec(ctx, `
-			UPDATE users u
-			SET storage_used_bytes = COALESCE(calc.total_bytes, 0)
-			FROM (
-				SELECT u2.id,
-				       COALESCE((SELECT SUM(a.size_bytes) FROM attachments a WHERE a.user_id = u2.id AND COALESCE(a.stored_remotely, FALSE) = FALSE), 0)
-				     + COALESCE((SELECT SUM(m.raw_size_bytes) FROM messages m WHERE m.user_id = u2.id AND m.raw_blob_key IS NOT NULL AND m.raw_blob_key <> '' AND COALESCE(m.raw_stored_remotely, FALSE) = FALSE), 0)
-				     + COALESCE((SELECT SUM(ub.size_bytes) FROM upload_blobs ub WHERE ub.user_id = u2.id), 0) AS total_bytes
-				FROM users u2
-			) calc
-			WHERE u.id = calc.id
+		_, _ = database.Exec(ctx, `
+			UPDATE users
+			SET storage_used_bytes =
+				  COALESCE((SELECT SUM(a.size_bytes) FROM attachments a WHERE a.user_id = users.id AND COALESCE(a.stored_remotely, FALSE) = FALSE), 0)
+				+ COALESCE((SELECT SUM(m.raw_size_bytes) FROM messages m WHERE m.user_id = users.id AND m.raw_blob_key IS NOT NULL AND m.raw_blob_key <> '' AND COALESCE(m.raw_stored_remotely, FALSE) = FALSE), 0)
+				+ COALESCE((SELECT SUM(ub.size_bytes) FROM upload_blobs ub WHERE ub.user_id = users.id), 0)
 		`)
 
 		// 4d. 两阶段墓碑物理清理：清理归零超过 1 小时的 blob_objects（先删行并成功删除底层对象后再提交）
-		swept, sErr := SweepZeroedBlobs(ctx, pool, blobs, logger)
+		swept, sErr := SweepZeroedBlobsDB(ctx, database, blobs, logger)
 		if sErr != nil {
 			return stats, fmt.Errorf("gc.sweep_zeroed_blobs: %w", sErr)
 		}
@@ -264,7 +269,7 @@ func RunMaintenanceGCWithHook(ctx context.Context, pool *pgxpool.Pool, blobs sto
 		stats.FreedBlobs += swept
 
 		// 4e. 周期核验并修复 blob_objects.ref_count 与业务表的引用一致性
-		reconciled, rErr := ReconcileBlobRefCounts(ctx, pool, logger)
+		reconciled, rErr := ReconcileBlobRefCountsDB(ctx, database, logger)
 		if rErr != nil {
 			if logger != nil {
 				logger.Warn("gc reconcile blob ref_counts failed", "err", rErr)
@@ -275,8 +280,8 @@ func RunMaintenanceGCWithHook(ctx context.Context, pool *pgxpool.Pool, blobs sto
 	}
 
 	// 5. 清理孤儿磁盘 Blob（仅删除早于 24h 且数据库零引用的文件，以及早于 1h 的残余 .tmp-* 临时文件）
-	if walkable, ok := blobs.(storage.WalkableStore); ok && pool != nil {
-		referenced, err := loadReferencedBlobKeys(ctx, pool)
+	if walkable, ok := blobs.(storage.WalkableStore); ok && database != nil {
+		referenced, err := loadReferencedBlobKeysDB(ctx, database)
 		if err != nil {
 			return stats, fmt.Errorf("gc.orphans: load references: %w", err)
 		}
@@ -305,32 +310,109 @@ func RunMaintenanceGCWithHook(ctx context.Context, pool *pgxpool.Pool, blobs sto
 		)
 	}
 
-	if pool != nil {
-		if bStats, bErr := billing.RunBillingMaintenanceWithOptions(ctx, pool, logger, billing.MaintenanceOptions{
-			OnPlanChanged: onPlanChanged,
-		}); bErr != nil {
-			if logger != nil {
-				logger.Warn("billing maintenance failed", "err", bErr)
+	if database != nil && !database.Dialect().IsSQLite() {
+		if pool, ok := database.UnderlyingPG().(*pgxpool.Pool); ok && pool != nil {
+			if bStats, bErr := billing.RunBillingMaintenanceWithOptions(ctx, pool, logger, billing.MaintenanceOptions{
+				OnPlanChanged: onPlanChanged,
+			}); bErr != nil {
+				if logger != nil {
+					logger.Warn("billing maintenance failed", "err", bErr)
+				}
+			} else if logger != nil && (bStats.ExpiredOrders > 0 || bStats.DowngradedSubs > 0 || bStats.ZeroedCreditBuckets > 0 || bStats.ReconciledWallets > 0 || bStats.MonthlyBonusesGranted > 0) {
+				logger.Info("billing maintenance completed",
+					"expired_orders", bStats.ExpiredOrders,
+					"downgraded_subs", bStats.DowngradedSubs,
+					"zeroed_credit_buckets", bStats.ZeroedCreditBuckets,
+					"reconciled_wallets", bStats.ReconciledWallets,
+					"monthly_bonuses_granted", bStats.MonthlyBonusesGranted,
+				)
 			}
-		} else if logger != nil && (bStats.ExpiredOrders > 0 || bStats.DowngradedSubs > 0 || bStats.ZeroedCreditBuckets > 0 || bStats.ReconciledWallets > 0 || bStats.MonthlyBonusesGranted > 0) {
-			logger.Info("billing maintenance completed",
-				"expired_orders", bStats.ExpiredOrders,
-				"downgraded_subs", bStats.DowngradedSubs,
-				"zeroed_credit_buckets", bStats.ZeroedCreditBuckets,
-				"reconciled_wallets", bStats.ReconciledWallets,
-				"monthly_bonuses_granted", bStats.MonthlyBonusesGranted,
-			)
 		}
 	}
 
 	return stats, nil
 }
 
-// SweepZeroedBlobs 执行两阶段墓碑物理回收：
-// 按批锁定 ref_count <= 0 且 zeroed_at 超过 1 小时的记录，先在事务/保存点内删 blob_objects 行，
-// 成功删除底层物理对象后才保留该删除提交；若物理删除失败则回滚该保存点等待下次重试。
+func sweepUnreferencedUploadBlobsDB(ctx context.Context, database dbx.DB, uploadCutoff time.Time) (int, []string, error) {
+	rows, err := database.Query(ctx, `
+		SELECT id, blob_key FROM upload_blobs
+		WHERE created_at < $1
+	`, uploadCutoff)
+	if err != nil {
+		return 0, nil, err
+	}
+	type candidate struct {
+		id      uuid.UUID
+		blobKey string
+	}
+	candidates := make([]candidate, 0)
+	for rows.Next() {
+		var c candidate
+		if rows.Scan(&c.id, &c.blobKey) == nil {
+			candidates = append(candidates, c)
+		}
+	}
+	if rErr := rows.Err(); rErr != nil {
+		rows.Close()
+		return 0, nil, rErr
+	}
+	rows.Close()
+	if len(candidates) == 0 {
+		return 0, nil, nil
+	}
+
+	referenced := make(map[uuid.UUID]struct{})
+	refQuery := `SELECT attachment_ids FROM messages WHERE attachment_ids IS NOT NULL AND cardinality(attachment_ids) > 0`
+	if database.Dialect().IsSQLite() {
+		refQuery = `SELECT attachment_ids FROM messages WHERE attachment_ids IS NOT NULL AND attachment_ids <> '' AND attachment_ids <> '[]'`
+	}
+	if mRows, mErr := database.Query(ctx, refQuery); mErr == nil {
+		for mRows.Next() {
+			var ids []uuid.UUID
+			if mRows.Scan(&ids) == nil {
+				for _, id := range ids {
+					referenced[id] = struct{}{}
+				}
+			}
+		}
+		mRows.Close()
+	}
+
+	delIDs := make([]uuid.UUID, 0, len(candidates))
+	delKeys := make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		if _, used := referenced[c.id]; used {
+			continue
+		}
+		delIDs = append(delIDs, c.id)
+		if c.blobKey != "" {
+			delKeys = append(delKeys, c.blobKey)
+		}
+	}
+	if len(delIDs) == 0 {
+		return 0, nil, nil
+	}
+	inExpr, inArgs := uuidInClause(database.Dialect(), "id", 1, delIDs)
+	tag, err := database.Exec(ctx, `DELETE FROM upload_blobs WHERE `+inExpr, inArgs...)
+	if err != nil {
+		return 0, nil, err
+	}
+	return int(tag.RowsAffected()), delKeys, nil
+}
+
+// SweepZeroedBlobs 执行两阶段墓碑物理回收（PostgreSQL 兼容封装）。
 func SweepZeroedBlobs(ctx context.Context, pool *pgxpool.Pool, blobs storage.Store, logger *slog.Logger) (int, error) {
 	if pool == nil || blobs == nil {
+		return 0, nil
+	}
+	return SweepZeroedBlobsDB(ctx, dbx.WrapPG(pool), blobs, logger)
+}
+
+// SweepZeroedBlobsDB 执行双数据库两阶段墓碑物理回收：
+// 按批锁定 ref_count <= 0 且 zeroed_at 超过 1 小时的记录，先在事务/保存点内删 blob_objects 行，
+// 成功删除底层物理对象后才保留该删除提交；若物理删除失败则回滚该保存点等待下次重试。
+func SweepZeroedBlobsDB(ctx context.Context, database dbx.DB, blobs storage.Store, logger *slog.Logger) (int, error) {
+	if database == nil || blobs == nil {
 		return 0, nil
 	}
 	deletePhysical := func(backend, key string) error {
@@ -353,22 +435,22 @@ func SweepZeroedBlobs(ctx context.Context, pool *pgxpool.Pool, blobs storage.Sto
 
 	const maxBatches = 5
 	totalDeleted := 0
+	graceCutoff := dbx.NowUTC().Add(-time.Hour)
 	for batch := 0; batch < maxBatches; batch++ {
-		tx, err := pool.Begin(ctx)
+		tx, err := database.BeginWrite(ctx)
 		if err != nil {
 			return totalDeleted, err
 		}
 
-		rows, err := tx.Query(ctx, `
+		query := `
 			SELECT storage_key, COALESCE(storage_backend, '')
 			FROM blob_objects
 			WHERE ref_count <= 0
 			  AND zeroed_at IS NOT NULL
-			  AND zeroed_at < now() - interval '1 hour'
+			  AND zeroed_at < $1
 			ORDER BY zeroed_at ASC
-			FOR UPDATE SKIP LOCKED
-			LIMIT 200
-		`)
+			LIMIT 200` + tx.Dialect().ForUpdateSkipLocked()
+		rows, err := tx.Query(ctx, query, graceCutoff)
 		if err != nil {
 			_ = tx.Rollback(ctx)
 			return totalDeleted, err
@@ -431,48 +513,125 @@ func SweepZeroedBlobs(ctx context.Context, pool *pgxpool.Pool, blobs storage.Sto
 	return totalDeleted, nil
 }
 
-// ReconcileBlobRefCounts 核验并修正稳定期（创建与最近访问均超过 10 分钟）blob_objects 的引用计数。
+// ReconcileBlobRefCounts 核验并修正稳定期 blob_objects 的引用计数（PostgreSQL 兼容封装）。
 func ReconcileBlobRefCounts(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) (int, error) {
 	if pool == nil {
 		return 0, nil
 	}
-	tag, err := pool.Exec(ctx, `
-		WITH actual_refs AS (
-			SELECT key, COUNT(*)::int AS cnt
-			FROM (
-				SELECT raw_blob_key AS key FROM messages WHERE raw_blob_key IS NOT NULL AND raw_blob_key <> ''
-				UNION ALL
-				SELECT blob_key AS key FROM attachments WHERE blob_key <> ''
-				UNION ALL
-				SELECT blob_key AS key FROM upload_blobs WHERE blob_key <> ''
-				UNION ALL
-				SELECT blob_key AS key FROM bimi_cache WHERE blob_key IS NOT NULL AND blob_key <> ''
-			) all_refs
-			GROUP BY key
-		),
-		mismatches AS (
-			SELECT bo.sha256, COALESCE(ar.cnt, 0) AS actual_cnt
-			FROM blob_objects bo
-			LEFT JOIN actual_refs ar ON ar.key = bo.storage_key
-			WHERE bo.created_at < now() - interval '10 minutes'
-			  AND bo.last_accessed_at < now() - interval '10 minutes'
-			  AND (
-				bo.ref_count IS DISTINCT FROM COALESCE(ar.cnt, 0)
-				OR (COALESCE(ar.cnt, 0) > 0 AND bo.zeroed_at IS NOT NULL)
-				OR (COALESCE(ar.cnt, 0) <= 0 AND bo.zeroed_at IS NULL)
-			  )
-			LIMIT 1000
-		)
-		UPDATE blob_objects bo
-		SET ref_count = m.actual_cnt,
-		    zeroed_at = CASE WHEN m.actual_cnt <= 0 THEN COALESCE(bo.zeroed_at, now()) ELSE NULL END
-		FROM mismatches m
-		WHERE bo.sha256 = m.sha256
-	`)
+	return ReconcileBlobRefCountsDB(ctx, dbx.WrapPG(pool), logger)
+}
+
+// ReconcileBlobRefCountsDB 核验并修正稳定期（创建与最近访问均超过 10 分钟）blob_objects 的引用计数（双库标准 SQL）。
+func ReconcileBlobRefCountsDB(ctx context.Context, database dbx.DB, logger *slog.Logger) (int, error) {
+	if database == nil {
+		return 0, nil
+	}
+	now := dbx.NowUTC()
+	stableCutoff := now.Add(-10 * time.Minute)
+
+	actualRefs := make(map[string]int)
+	refQueries := []string{
+		`SELECT raw_blob_key FROM messages WHERE raw_blob_key IS NOT NULL AND raw_blob_key <> ''`,
+		`SELECT blob_key FROM attachments WHERE blob_key <> ''`,
+		`SELECT blob_key FROM upload_blobs WHERE blob_key <> ''`,
+		`SELECT blob_key FROM bimi_cache WHERE blob_key IS NOT NULL AND blob_key <> ''`,
+	}
+	for _, q := range refQueries {
+		rows, err := database.Query(ctx, q)
+		if err != nil {
+			return 0, err
+		}
+		for rows.Next() {
+			var k string
+			if rows.Scan(&k) == nil && k != "" {
+				actualRefs[k]++
+			}
+		}
+		if rErr := rows.Err(); rErr != nil {
+			rows.Close()
+			return 0, rErr
+		}
+		rows.Close()
+	}
+
+	type blobRow struct {
+		sha256     string
+		storageKey string
+		refCount   int
+		zeroedAt   *time.Time
+	}
+	rows, err := database.Query(ctx, `
+		SELECT sha256, storage_key, ref_count, zeroed_at
+		FROM blob_objects
+		WHERE created_at < $1 AND last_accessed_at < $1
+	`, stableCutoff)
 	if err != nil {
 		return 0, err
 	}
-	fixed := int(tag.RowsAffected())
+	mismatches := make([]struct {
+		sha256    string
+		actualCnt int
+		zeroedAt  *time.Time
+	}, 0)
+	for rows.Next() {
+		var r blobRow
+		if rows.Scan(&r.sha256, &r.storageKey, &r.refCount, &r.zeroedAt) != nil {
+			continue
+		}
+		actual := actualRefs[r.storageKey]
+		needsFix := r.refCount != actual || (actual > 0 && r.zeroedAt != nil) || (actual <= 0 && r.zeroedAt == nil)
+		if !needsFix {
+			continue
+		}
+		var nextZeroed *time.Time
+		if actual <= 0 {
+			if r.zeroedAt != nil {
+				nextZeroed = r.zeroedAt
+			} else {
+				z := now
+				nextZeroed = &z
+			}
+		}
+		mismatches = append(mismatches, struct {
+			sha256    string
+			actualCnt int
+			zeroedAt  *time.Time
+		}{sha256: r.sha256, actualCnt: actual, zeroedAt: nextZeroed})
+		if len(mismatches) >= 1000 {
+			break
+		}
+	}
+	if rErr := rows.Err(); rErr != nil {
+		rows.Close()
+		return 0, rErr
+	}
+	rows.Close()
+
+	if len(mismatches) == 0 {
+		return 0, nil
+	}
+
+	tx, err := database.BeginWrite(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	fixed := 0
+	for _, m := range mismatches {
+		tag, err := tx.Exec(ctx, `
+			UPDATE blob_objects
+			SET ref_count = $1, zeroed_at = $2
+			WHERE sha256 = $3
+		`, m.actualCnt, m.zeroedAt, m.sha256)
+		if err != nil {
+			return fixed, err
+		}
+		fixed += int(tag.RowsAffected())
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
 	if fixed > 0 && logger != nil {
 		logger.Info("gc reconciled blob ref_counts", "fixed", fixed)
 	}
@@ -512,12 +671,16 @@ func SweepOrphanBlobs(
 	return deleteBlobsBestEffort(store, orphans, logger), nil
 }
 
-func collectBlobKeysForThreads(ctx context.Context, pool *pgxpool.Pool, threadIDs []uuid.UUID) []string {
+func collectBlobKeysForThreadsDB(ctx context.Context, database dbx.DB, threadIDs []uuid.UUID) []string {
 	keys := make([]string, 0)
-	if rows, err := pool.Query(ctx, `
+	if len(threadIDs) == 0 {
+		return keys
+	}
+	inExpr, inArgs := uuidInClause(database.Dialect(), "thread_id", 1, threadIDs)
+	if rows, err := database.Query(ctx, `
 		SELECT raw_blob_key FROM messages
-		WHERE thread_id = ANY($1) AND raw_blob_key IS NOT NULL AND raw_blob_key != ''
-	`, threadIDs); err == nil {
+		WHERE `+inExpr+` AND raw_blob_key IS NOT NULL AND raw_blob_key <> ''
+	`, inArgs...); err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var k string
@@ -526,12 +689,13 @@ func collectBlobKeysForThreads(ctx context.Context, pool *pgxpool.Pool, threadID
 			}
 		}
 	}
-	if rows, err := pool.Query(ctx, `
+	inExprM, inArgsM := uuidInClause(database.Dialect(), "m.thread_id", 1, threadIDs)
+	if rows, err := database.Query(ctx, `
 		SELECT a.blob_key
 		FROM attachments a
 		JOIN messages m ON m.id = a.message_id
-		WHERE m.thread_id = ANY($1) AND a.blob_key != ''
-	`, threadIDs); err == nil {
+		WHERE `+inExprM+` AND a.blob_key <> ''
+	`, inArgsM...); err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var k string
@@ -543,17 +707,17 @@ func collectBlobKeysForThreads(ctx context.Context, pool *pgxpool.Pool, threadID
 	return keys
 }
 
-func loadReferencedBlobKeys(ctx context.Context, pool *pgxpool.Pool) (map[string]struct{}, error) {
+func loadReferencedBlobKeysDB(ctx context.Context, database dbx.DB) (map[string]struct{}, error) {
 	ref := make(map[string]struct{})
 	queries := []string{
-		`SELECT raw_blob_key FROM messages WHERE raw_blob_key IS NOT NULL AND raw_blob_key != ''`,
-		`SELECT blob_key FROM attachments WHERE blob_key != ''`,
-		`SELECT blob_key FROM upload_blobs WHERE blob_key != ''`,
-		`SELECT blob_key FROM bimi_cache WHERE blob_key IS NOT NULL AND blob_key != ''`,
-		`SELECT storage_key FROM blob_objects WHERE storage_key != ''`,
+		`SELECT raw_blob_key FROM messages WHERE raw_blob_key IS NOT NULL AND raw_blob_key <> ''`,
+		`SELECT blob_key FROM attachments WHERE blob_key <> ''`,
+		`SELECT blob_key FROM upload_blobs WHERE blob_key <> ''`,
+		`SELECT blob_key FROM bimi_cache WHERE blob_key IS NOT NULL AND blob_key <> ''`,
+		`SELECT storage_key FROM blob_objects WHERE storage_key <> ''`,
 	}
 	for _, q := range queries {
-		rows, err := pool.Query(ctx, q)
+		rows, err := database.Query(ctx, q)
 		if err != nil {
 			return nil, err
 		}
@@ -600,4 +764,22 @@ func deleteBlobsBestEffort(blobs storage.Store, keys []string, logger *slog.Logg
 		deleted++
 	}
 	return deleted
+}
+
+func uuidInClause(dialect dbx.Dialect, col string, startIdx int, ids []uuid.UUID) (string, []any) {
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	expr, _ := dialect.InClause(col, startIdx, len(ids))
+	return expr, args
+}
+
+func stringInClause(dialect dbx.Dialect, col string, startIdx int, vals []string) (string, []any) {
+	args := make([]any, len(vals))
+	for i, v := range vals {
+		args[i] = v
+	}
+	expr, _ := dialect.InClause(col, startIdx, len(vals))
+	return expr, args
 }

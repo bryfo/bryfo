@@ -24,6 +24,7 @@ import (
 	"bryfo/internal/config"
 	"bryfo/internal/crypto"
 	"bryfo/internal/db"
+	"bryfo/internal/dbx"
 	"bryfo/internal/extras"
 	"bryfo/internal/mail"
 	"bryfo/internal/mailserver"
@@ -73,7 +74,7 @@ func main() {
 		slog.Error("load config failed", "err", err)
 		os.Exit(1)
 	}
-	privacy.SetAllowPrivateNER(cfg.DeploymentMode == "self_hosted")
+	privacy.SetAllowPrivateNER(cfg.DeploymentMode == "self_hosted" || cfg.DeploymentMode == "local")
 
 	logLevelVar := &slog.LevelVar{}
 	applyLogLevel(logLevelVar, cfg.LogLevel)
@@ -94,6 +95,14 @@ func main() {
 	if err != nil {
 		logger.Error("init keyring failed", "err", err)
 		os.Exit(1)
+	}
+
+	if cfg.IsLocal() {
+		if err := runLocalMode(ctx, stop, cfg, keyring, logLevelVar, logger); err != nil {
+			logger.Error("local mode failed", "err", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	pool, err := db.ConnectWithMaxConns(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
@@ -771,15 +780,15 @@ func runMigrateCLI(args []string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	pool, err := db.ConnectWithMaxConns(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
+	database, err := dbx.Open(ctx, cfg.DatabaseURL, dbx.OpenOptions{MaxConns: cfg.DBMaxConns})
 	if err != nil {
-		slog.Error("migrate: connect postgres failed", "err", err)
+		slog.Error("migrate: connect database failed", "err", err)
 		return 1
 	}
-	defer pool.Close()
+	defer func() { _ = database.Close() }()
 
 	if *statusOnly {
-		items, err := db.GetMigrationStatus(ctx, pool)
+		items, err := db.GetMigrationStatusDB(ctx, database)
 		if err != nil {
 			slog.Error("migrate: status failed", "err", err)
 			return 1
@@ -789,7 +798,7 @@ func runMigrateCLI(args []string) int {
 		return 0
 	}
 	if *dryRun {
-		pending, err := db.MigrateDryRun(ctx, pool)
+		pending, err := db.MigrateDryRunDB(ctx, database)
 		if err != nil {
 			slog.Error("migrate: dry-run failed", "err", err)
 			return 1
@@ -798,7 +807,7 @@ func runMigrateCLI(args []string) int {
 		fmt.Println(string(out))
 		return 0
 	}
-	if err := db.Migrate(ctx, pool, slog.Default()); err != nil {
+	if err := db.MigrateDB(ctx, database, slog.Default()); err != nil {
 		slog.Error("migrate: apply failed", "err", err)
 		return 1
 	}

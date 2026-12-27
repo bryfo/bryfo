@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"mime"
@@ -22,6 +24,7 @@ import (
 	"bryfo/internal/ai/catalog"
 	"bryfo/internal/auth"
 	"bryfo/internal/billing"
+	"bryfo/internal/dbx"
 	"bryfo/internal/extras"
 	"bryfo/internal/i18n"
 	"bryfo/internal/mail"
@@ -52,7 +55,7 @@ type Server struct {
 	aiSvc          *ai.Service
 	toolSvc        *tools.Service
 	settingsSt     *settings.Store
-	queueCli       *queue.Client
+	queueCli       queue.Dispatcher
 	sseHub         *sse.Hub
 	opsSvc         *ops.Service
 	billingSvc     *billing.Service
@@ -60,6 +63,7 @@ type Server struct {
 	dedupStore     *storage.DedupStore
 	blobs          storage.Store
 	dbPool         *pgxpool.Pool
+	dbxDB          dbx.DB
 	rdb            *redis.Client
 	isShuttingDown func() bool
 	webDistDir     string
@@ -100,7 +104,7 @@ func NewRouter(
 	aiSvc *ai.Service,
 	toolSvc *tools.Service,
 	settingsSt *settings.Store,
-	queueCli *queue.Client,
+	queueCli queue.Dispatcher,
 	sseHub *sse.Hub,
 	webDistDir string,
 	logger *slog.Logger,
@@ -215,6 +219,9 @@ func NewRouter(
 			r.Get("/auth/oidc/start", s.handleOIDCStart)
 			r.Get("/auth/oidc/callback", s.handleOIDCCallback)
 			r.Post("/auth/oidc/totp", s.handleOIDCTOTP)
+			r.Post("/auth/desktop/exchange", s.handleDesktopOIDCExchange)
+			r.Post("/auth/local/bootstrap", s.handleLocalBootstrap)
+			s.registerPublicPasskeyRoutes(r)
 		})
 
 		// 邮箱 XOAUTH2 回调（通过一次性 Redis state 绑定 user_id）
@@ -379,10 +386,20 @@ func NewRouter(
 // Auth / OIDC / TOTP
 // ============================================================
 
+// ServerVersion is reported by GET /api/v1/auth/providers for desktop client discovery (overridable via -ldflags).
+var ServerVersion = "0.2.0"
+
+type DesktopCapabilities struct {
+	OAuthExchange    bool `json:"oauth_exchange"`
+	MailOAuthDesktop bool `json:"mail_oauth_desktop"`
+	LocalBootstrap   bool `json:"local_bootstrap,omitempty"`
+}
+
 func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 	pol := s.loadSitePolicy(r)
 	var info auth.AuthProvidersInfo
 	turnstileSiteKey := ""
+	localBootstrap := false
 	if s.authSvc != nil {
 		oidcCfg := s.authSvc.EffectiveOIDCConfig(r.Context())
 		info = auth.AuthProvidersInfo{
@@ -390,23 +407,45 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 			OIDCProviderName: oidcCfg.ProviderName,
 		}
 		turnstileSiteKey = strings.TrimSpace(s.authSvc.EffectiveTurnstileConfig(r.Context()).SiteKey)
+		if cfg := s.authSvc.Config(); cfg != nil && cfg.IsLocal() && cfg.LocalBootToken != "" {
+			localBootstrap = true
+		}
+	}
+	siteName := "Bryfo"
+	switch pol.DeploymentMode {
+	case "cloud":
+		siteName = "Bryfo Cloud"
+	case "local":
+		siteName = "Bryfo Local"
 	}
 	writeJSON(w, http.StatusOK, struct {
 		auth.AuthProvidersInfo
-		DeploymentMode              string `json:"deployment_mode"`
-		BillingEnabled              bool   `json:"billing_enabled"`
-		OpenRegistration            bool   `json:"open_registration"`
-		RequireEmailVerify          bool   `json:"require_email_verify"`
-		TurnstileSiteKey            string `json:"turnstile_site_key,omitempty"`
-		SystemSMTPConfigured        bool   `json:"system_smtp_configured"`
-		EmergencyReadOnly           bool   `json:"emergency_read_only"`
-		OutboundSMTPPaused          bool   `json:"outbound_smtp_paused"`
-		MCPDisabled                 bool   `json:"mcp_disabled"`
-		AIDisabled                  bool   `json:"ai_disabled"`
-		InviteAndOIDCRegisterPaused bool   `json:"invite_and_oidc_register_paused"`
-		MaintenanceBanner           string `json:"maintenance_banner"`
+		PasskeysEnabled             bool                `json:"passkeys_enabled"`
+		SiteName                    string              `json:"site_name"`
+		ServerVersion               string              `json:"server_version"`
+		DesktopCapabilities         DesktopCapabilities `json:"desktop_capabilities"`
+		DeploymentMode              string              `json:"deployment_mode"`
+		BillingEnabled              bool                `json:"billing_enabled"`
+		OpenRegistration            bool                `json:"open_registration"`
+		RequireEmailVerify          bool                `json:"require_email_verify"`
+		TurnstileSiteKey            string              `json:"turnstile_site_key,omitempty"`
+		SystemSMTPConfigured        bool                `json:"system_smtp_configured"`
+		EmergencyReadOnly           bool                `json:"emergency_read_only"`
+		OutboundSMTPPaused          bool                `json:"outbound_smtp_paused"`
+		MCPDisabled                 bool                `json:"mcp_disabled"`
+		AIDisabled                  bool                `json:"ai_disabled"`
+		InviteAndOIDCRegisterPaused bool                `json:"invite_and_oidc_register_paused"`
+		MaintenanceBanner           string              `json:"maintenance_banner"`
 	}{
-		AuthProvidersInfo:           info,
+		AuthProvidersInfo: info,
+		PasskeysEnabled:   true,
+		SiteName:          siteName,
+		ServerVersion:     ServerVersion,
+		DesktopCapabilities: DesktopCapabilities{
+			OAuthExchange:    true,
+			MailOAuthDesktop: true,
+			LocalBootstrap:   localBootstrap,
+		},
 		DeploymentMode:              pol.DeploymentMode,
 		BillingEnabled:              pol.BillingEnabled,
 		OpenRegistration:            pol.OpenRegistration,
@@ -473,6 +512,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
+	if s.authSvc != nil && s.authSvc.Config() != nil && s.authSvc.Config().IsLocal() {
+		writeAPIError(w, http.StatusForbidden, "LOCAL_SINGLE_USER", "registration is disabled in local single-user mode", nil)
+		return
+	}
 	pol := s.loadSitePolicy(r)
 	if pol.InviteAndOIDCRegisterPaused {
 		writeAPIError(w, http.StatusServiceUnavailable, "REGISTRATION_PAUSED", "new account registration is temporarily paused by administrator", nil)
@@ -571,9 +614,60 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"user": user})
 }
 
+// writeDesktopOAuthHandoffHTML renders a CSP-compliant (zero inline script) completion page
+// that triggers the `bryfo://` custom protocol deep-link back to the desktop application.
+func writeDesktopOAuthHandoffHTML(w http.ResponseWriter, deepLink, heading, message string) {
+	escapedLink := html.EscapeString(deepLink)
+	escapedHeading := html.EscapeString(heading)
+	escapedMessage := html.EscapeString(message)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+	w.WriteHeader(http.StatusOK)
+	_, _ = fmt.Fprintf(w, `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="refresh" content="0;url=%s">
+<title>%s — Bryfo</title>
+<style>
+body{font-family:system-ui,-apple-system,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;padding:24px;background:#09090b;color:#f4f4f5}
+@media (prefers-color-scheme:light){body{background:#fafafa;color:#18181b}}
+.card{max-width:420px;width:100%%;padding:28px;border-radius:16px;border:1px solid rgba(128,128,128,.25);text-align:center}
+h1{font-size:18px;margin:0 0 10px}
+p{font-size:14px;opacity:.8;margin:0 0 20px;line-height:1.5}
+a.btn{display:inline-block;padding:10px 18px;border-radius:10px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600;font-size:14px}
+</style>
+</head>
+<body>
+<div class="card">
+<h1>%s</h1>
+<p>%s</p>
+<a class="btn" href="%s">Open Bryfo Desktop</a>
+</div>
+</body>
+</html>`, escapedLink, escapedHeading, escapedHeading, escapedMessage, escapedLink)
+}
+
 func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	if err := s.authSvc.CheckOIDCRateLimit(r.Context(), s.clientIP(r)); err != nil {
 		writeAPIError(w, http.StatusTooManyRequests, "RATE_LIMITED", err.Error(), nil)
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("client")), "desktop") {
+		challenge := strings.TrimSpace(r.URL.Query().Get("code_challenge"))
+		redirectURL, bindingToken, err := s.authSvc.StartOIDCDesktopSession(r.Context(), challenge)
+		if err != nil {
+			if errors.Is(err, auth.ErrDesktopPKCEInvalid) {
+				writeAPIError(w, http.StatusBadRequest, "INVALID_PKCE", err.Error(), nil)
+				return
+			}
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.authSvc.SetOIDCStateCookie(w, bindingToken)
+		http.Redirect(w, r, redirectURL, http.StatusFound)
 		return
 	}
 	redirectURL, bindingToken, err := s.authSvc.StartOIDCSession(r.Context())
@@ -638,6 +732,18 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if res.DesktopMode {
+		q := url.Values{}
+		q.Set("ticket", res.DesktopTicket)
+		deepLink := "bryfo://oidc-callback?" + q.Encode()
+		if res.User != nil {
+			uid := res.User.ID
+			s.recordAuditWithActor(r, &uid, res.User.Email, "auth.login.oidc_desktop_ticket", "session", "", "success", map[string]any{"method": "oidc_desktop"})
+		}
+		writeDesktopOAuthHandoffHTML(w, deepLink, "Sign-in approved", "Returning you to Bryfo Desktop. You can close this browser tab once the app opens.")
+		return
+	}
+
 	if res.TOTPRequired {
 		var actorID *uuid.UUID
 		actorEmail := ""
@@ -662,6 +768,72 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		s.authSvc.SetSessionCookie(w, res.Session.SessionID)
 	}
 	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+func (s *Server) handleDesktopOIDCExchange(w http.ResponseWriter, r *http.Request) {
+	ip := s.clientIP(r)
+	if err := s.authSvc.CheckOIDCRateLimit(r.Context(), ip); err != nil {
+		writeAPIError(w, http.StatusTooManyRequests, "RATE_LIMITED", err.Error(), nil)
+		return
+	}
+	var body struct {
+		Ticket       string `json:"ticket"`
+		CodeVerifier string `json:"code_verifier"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeDecodeErr(w, err)
+		return
+	}
+	curSID := ""
+	if c, cErr := r.Cookie(auth.SessionCookieName); cErr == nil {
+		curSID = strings.TrimSpace(c.Value)
+	}
+	res, err := s.authSvc.ExchangeDesktopOIDCTicket(r.Context(), body.Ticket, body.CodeVerifier, curSID, ip, r.UserAgent())
+	if err != nil {
+		s.recordAuditWithActor(r, nil, "", "auth.login", "session", "", "failure", map[string]any{
+			"method": "oidc_desktop",
+			"reason": err.Error(),
+		})
+		switch {
+		case errors.Is(err, auth.ErrIPBlocked):
+			writeAPIError(w, http.StatusForbidden, "IP_BLOCKED", err.Error(), nil)
+		case errors.Is(err, auth.ErrUserDisabled):
+			writeAPIError(w, http.StatusForbidden, "USER_DISABLED", err.Error(), nil)
+		case errors.Is(err, auth.ErrDesktopPKCEInvalid):
+			writeAPIError(w, http.StatusBadRequest, "INVALID_PKCE", err.Error(), nil)
+		case errors.Is(err, auth.ErrDesktopTicketInvalid):
+			writeAPIError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", err.Error(), nil)
+		default:
+			writeAPIError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", err.Error(), nil)
+		}
+		return
+	}
+	if res.TOTPRequired {
+		var actorID *uuid.UUID
+		actorEmail := ""
+		if res.User != nil {
+			uid := res.User.ID
+			actorID = &uid
+			actorEmail = res.User.Email
+		}
+		s.recordAuditWithActor(r, actorID, actorEmail, "auth.login.oidc_ok_await_totp", "session", "", "success", map[string]any{"method": "oidc_desktop"})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"totp_required":   true,
+			"challenge_token": res.ChallengeToken,
+		})
+		return
+	}
+	if res.User != nil {
+		if s.billingSvc != nil {
+			_ = s.billingSvc.EnsureUserBilling(r.Context(), res.User.ID)
+		}
+		uid := res.User.ID
+		s.recordAuditWithActor(r, &uid, res.User.Email, "auth.login", "session", "", "success", map[string]any{"method": "oidc_desktop"})
+	}
+	if res.Session != nil {
+		s.authSvc.SetSessionCookie(w, res.Session.SessionID)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": res.User})
 }
 
 func (s *Server) handleOIDCTOTP(w http.ResponseWriter, r *http.Request) {
@@ -719,6 +891,49 @@ func (s *Server) handleOIDCTOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.authSvc.SetSessionCookie(w, sess.SessionID)
 	writeJSON(w, http.StatusOK, map[string]any{"user": user})
+}
+
+// handleLocalBootstrap mints a standard HttpOnly bryfo_session cookie for the Electron desktop
+// sidecar in DEPLOYMENT_MODE=local after verifying both loopback peer IP and constant-time BRYFO_LOCAL_BOOT_TOKEN.
+func (s *Server) handleLocalBootstrap(w http.ResponseWriter, r *http.Request) {
+	if s.authSvc == nil || s.authSvc.Config() == nil || !s.authSvc.Config().IsLocal() {
+		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "endpoint not found", nil)
+		return
+	}
+	expected := strings.TrimSpace(s.authSvc.Config().LocalBootToken)
+	if expected == "" {
+		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "endpoint not found", nil)
+		return
+	}
+	peer, ok := extractPeerAddr(r.RemoteAddr)
+	if !ok || !peer.IsLoopback() {
+		writeAPIError(w, http.StatusForbidden, "FORBIDDEN", "local bootstrap requires loopback peer", nil)
+		return
+	}
+	provided := strings.TrimSpace(r.Header.Get("X-Bryfo-Local-Boot"))
+	if provided == "" && r.Body != nil {
+		var body struct {
+			BootToken string `json:"boot_token"`
+		}
+		if err := decodeJSON(r, &body); err == nil {
+			provided = strings.TrimSpace(body.BootToken)
+		}
+	}
+	if len(provided) != len(expected) || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
+		writeAPIError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "invalid local boot token", nil)
+		return
+	}
+
+	sess, user, err := s.authSvc.BootstrapLocalSession(r.Context(), peer.String(), r.UserAgent())
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Error("local bootstrap session failed", "err", err)
+		}
+		writeErr(w, http.StatusInternalServerError, "local bootstrap failed")
+		return
+	}
+	s.authSvc.SetSessionCookie(w, sess.SessionID)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": user})
 }
 
 func (s *Server) handleTOTPSetup(w http.ResponseWriter, r *http.Request) {
@@ -1219,12 +1434,17 @@ func (s *Server) handleMailOAuthProviders(w http.ResponseWriter, _ *http.Request
 func (s *Server) handleMailOAuthStart(w http.ResponseWriter, r *http.Request) {
 	sess := auth.SessionFromContext(r.Context())
 	provider := chi.URLParam(r, "provider")
-	url, err := s.mailSvc.StartMailOAuth(r.Context(), sess.UserID, provider)
+	isDesktop := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("client")), "desktop")
+	authURL, err := s.mailSvc.StartMailOAuthWithOptions(r.Context(), sess.UserID, provider, isDesktop)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	http.Redirect(w, r, url, http.StatusFound)
+	if isDesktop {
+		writeJSON(w, http.StatusOK, map[string]any{"auth_url": authURL})
+		return
+	}
+	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
 func (s *Server) handleMailOAuthCallback(w http.ResponseWriter, r *http.Request) {
@@ -1233,10 +1453,22 @@ func (s *Server) handleMailOAuthCallback(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	provider := chi.URLParam(r, "provider")
-	acc, err := s.mailSvc.CompleteMailOAuth(r.Context(), provider, r.URL.Query().Get("state"), r.URL.Query().Get("code"))
+	acc, isDesktop, err := s.mailSvc.CompleteMailOAuthWithMeta(r.Context(), provider, r.URL.Query().Get("state"), r.URL.Query().Get("code"))
 	if err != nil {
 		if errors.Is(err, mail.ErrEmergencyReadOnly) {
 			writeAPIError(w, http.StatusServiceUnavailable, "EMERGENCY_READ_ONLY", err.Error(), nil)
+			return
+		}
+		if isDesktop {
+			q := url.Values{}
+			q.Set("provider", provider)
+			q.Set("status", "error")
+			if errors.Is(err, mail.ErrManagedAccountConflict) {
+				q.Set("error", "MANAGED_ACCOUNT_CONFLICT")
+			} else {
+				q.Set("error", err.Error())
+			}
+			writeDesktopOAuthHandoffHTML(w, "bryfo://oauth-done?"+q.Encode(), "Account connection failed", "Returning you to Bryfo Desktop to view the error details.")
 			return
 		}
 		if errors.Is(err, mail.ErrManagedAccountConflict) {
@@ -1254,6 +1486,13 @@ func (s *Server) handleMailOAuthCallback(w http.ResponseWriter, r *http.Request)
 			"provider":  provider,
 			"auth_type": "oauth2",
 		})
+	}
+	if isDesktop {
+		q := url.Values{}
+		q.Set("provider", provider)
+		q.Set("status", "ok")
+		writeDesktopOAuthHandoffHTML(w, "bryfo://oauth-done?"+q.Encode(), "Mailbox connected", "Your mailbox is connected. Returning you to Bryfo Desktop.")
+		return
 	}
 	http.Redirect(w, r, "/?oauth_connected="+url.QueryEscape(provider), http.StatusFound)
 }

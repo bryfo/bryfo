@@ -15,6 +15,8 @@ import (
 
 	"bryfo/internal/config"
 	"bryfo/internal/crypto"
+	"bryfo/internal/dbx"
+	"bryfo/internal/localbus"
 	"bryfo/internal/netguard"
 	"bryfo/internal/settings"
 	"bryfo/internal/sse"
@@ -67,8 +69,10 @@ var (
 	ErrTOTPPendingNotFound      = errors.New("no pending totp setup found or setup expired")
 	ErrOIDCEmailNotVerified     = errors.New("oidc provider did not verify this email address")
 	ErrOIDCAutoRegisterDisabled = errors.New("automatic oidc registration is disabled; please request an invite from an administrator")
-	ErrOIDCLinkRequiresLogin    = errors.New("existing password account requires signing in locally before linking oidc")
-	ErrOIDCTOTPChallengeInvalid = fmt.Errorf("%w: invalid or expired oidc totp challenge", ErrInvalidCredentials)
+	ErrOIDCLinkRequiresLogin     = errors.New("existing password account requires signing in locally before linking oidc")
+	ErrOIDCTOTPChallengeInvalid  = fmt.Errorf("%w: invalid or expired oidc totp challenge", ErrInvalidCredentials)
+	ErrDesktopTicketInvalid      = fmt.Errorf("%w: invalid or expired desktop auth ticket", ErrInvalidCredentials)
+	ErrDesktopPKCEInvalid        = errors.New("invalid PKCE code challenge or verifier")
 	ErrEmergencyReadOnly        = errors.New("site is currently in emergency read-only mode")
 	ErrAPITokenNotFound         = errors.New("api token not found")
 	ErrSessionNotFound          = errors.New("user session not found")
@@ -92,6 +96,7 @@ type User struct {
 	TOTPEnabled     bool            `json:"totp_enabled"`
 	HasPassword     bool            `json:"has_password"`
 	HasOIDC         bool            `json:"has_oidc"`
+	HasPasskeys     bool            `json:"has_passkeys"`
 	IsActive        bool            `json:"is_active"`
 	ScreenerEnabled bool            `json:"screener_enabled"`
 	Settings        json.RawMessage `json:"settings"`
@@ -212,6 +217,7 @@ func HashSessionID(sid string) string {
 
 type Service struct {
 	db            *pgxpool.Pool
+	dbxDB         dbx.DB
 	rdb           *redis.Client
 	keyring       *crypto.KeyRing
 	cfg           *config.Config
@@ -219,6 +225,10 @@ type Service struct {
 	sseHub        *sse.Hub
 	cookieSecure  bool
 	logger        *slog.Logger
+
+	localSessMu   sync.RWMutex
+	localSessions map[string]*localSessionEntry
+	passkeyKV     *localbus.KV
 
 	// 测试钩子与运行时扩展回调
 	userStateFetcher     func(ctx context.Context, userID uuid.UUID) (*cachedUserState, error)
@@ -237,9 +247,10 @@ type Service struct {
 	userActTouchMu  sync.Mutex
 	memUserActTouch map[uuid.UUID]time.Time
 
-	memRateMu   sync.Mutex
-	memRate     map[string]memRateBucket
-	memOIDCTOTP map[string]memOIDCTOTPEntry
+	memRateMu         sync.Mutex
+	memRate           map[string]memRateBucket
+	memOIDCTOTP       map[string]memOIDCTOTPEntry
+	memDesktopTickets map[string]memDesktopTicketEntry
 
 	alertMu       sync.RWMutex
 	alertObserver func(ctx context.Context, evt AuditEvent)
@@ -259,18 +270,30 @@ type memOIDCTOTPEntry struct {
 	expiresAt time.Time
 }
 
+type memDesktopTicketEntry struct {
+	payload   desktopOIDCTicket
+	expiresAt time.Time
+}
+
 func NewService(db *pgxpool.Pool, rdb *redis.Client, keyring *crypto.KeyRing, cfg *config.Config, logger *slog.Logger) *Service {
 	cookieSecure := false
 	if cfg != nil {
 		cookieSecure = cfg.CookieSecure
 	}
+	var wrapped dbx.DB
+	if db != nil {
+		wrapped = dbx.WrapPG(db)
+	}
 	return &Service{
 		db:              db,
+		dbxDB:           wrapped,
 		rdb:             rdb,
 		keyring:         keyring,
 		cfg:             cfg,
 		cookieSecure:    cookieSecure,
 		logger:          logger,
+		localSessions:   make(map[string]*localSessionEntry),
+		passkeyKV:       localbus.NewKV(),
 		memBlocklist:    make(map[uuid.UUID]BlocklistEntry),
 		memSessTouch:    make(map[string]sessTouchEntry),
 		memUserActTouch: make(map[uuid.UUID]time.Time),
@@ -295,7 +318,7 @@ func (s *Service) SetSSEHub(hub *sse.Hub) {
 	s.sseHub = hub
 	if hub != nil {
 		hub.SetUserActiveChecker(func(ctx context.Context, userID uuid.UUID) bool {
-			if s.db == nil && s.userStateFetcher == nil {
+			if s.coreDB() == nil && s.userStateFetcher == nil {
 				return true
 			}
 			st, err := s.getUserState(ctx, userID)
@@ -335,8 +358,8 @@ func (s *Service) effectiveSettingsStore() *settings.Store {
 	if s.settingsStore != nil {
 		return s.settingsStore
 	}
-	if s.db != nil {
-		return settings.NewStore(s.db, s.keyring, s.cfg)
+	if cdb := s.coreDB(); cdb != nil {
+		return settings.NewStoreWithDB(cdb, s.keyring, s.cfg)
 	}
 	return nil
 }
@@ -399,8 +422,12 @@ func (s *Service) EnsureBootstrapAdmin(ctx context.Context, email, password, dis
 	if email == "" || password == "" {
 		return nil
 	}
+	cdb := s.coreDB()
+	if cdb == nil {
+		return fmt.Errorf("auth.EnsureBootstrapAdmin: database unavailable")
+	}
 	var count int
-	if err := s.db.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+	if err := cdb.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
 		return fmt.Errorf("auth.EnsureBootstrapAdmin: count users: %w", err)
 	}
 	if count > 0 {
@@ -413,10 +440,11 @@ func (s *Service) EnsureBootstrapAdmin(ctx context.Context, email, password, dis
 	if err != nil {
 		return fmt.Errorf("auth.EnsureBootstrapAdmin: hash password: %w", err)
 	}
-	_, err = s.db.Exec(ctx, `
-		INSERT INTO users (email, display_name, password_hash, role, email_verified_at)
-		VALUES ($1, $2, $3, 'admin', now())
-	`, strings.ToLower(strings.TrimSpace(email)), displayName, hash)
+	now := dbx.NowUTC()
+	_, err = cdb.Exec(ctx, `
+		INSERT INTO users (id, email, display_name, password_hash, role, email_verified_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, 'admin', $5, $5, $5)
+	`, uuid.New(), strings.ToLower(strings.TrimSpace(email)), displayName, hash, now)
 	if err != nil {
 		return fmt.Errorf("auth.EnsureBootstrapAdmin: insert admin %q: %w", email, err)
 	}
@@ -455,15 +483,19 @@ func (s *Service) Login(ctx context.Context, email, password, totpCode, clientIP
 		return nil, nil, err
 	}
 
+	cdb := s.coreDB()
+	if cdb == nil {
+		return nil, nil, fmt.Errorf("auth.Login: database unavailable")
+	}
 	var u User
 	var passHash *string
 	var totpEnc []byte
-	err := s.db.QueryRow(ctx, `
+	err := cdb.QueryRow(ctx, `
 		SELECT id, email, display_name, role, totp_enabled, totp_secret_enc, is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, password_hash, created_at
 		FROM users
 		WHERE email = $1
 	`, email).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &totpEnc, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &passHash, &u.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		s.bumpLoginFail(ctx, clientIP, email)
 		return nil, nil, ErrInvalidCredentials
 	}
@@ -600,20 +632,42 @@ func (s *Service) RegisterWithInvite(ctx context.Context, email, displayName, pa
 }
 
 func (s *Service) GetUserByID(ctx context.Context, userID uuid.UUID) (*User, error) {
+	cdb := s.coreDB()
+	if cdb == nil {
+		return nil, fmt.Errorf("auth.GetUserByID(%s): database unavailable", userID)
+	}
 	var u User
-	err := s.db.QueryRow(ctx, `
-		SELECT id, email, display_name, role, totp_enabled,
-		       (COALESCE(password_hash, '') <> ''),
-		       EXISTS(SELECT 1 FROM user_identities WHERE user_id = users.id),
-		       is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
-		FROM users
-		WHERE id = $1
-	`, userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.HasOIDC, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	var err error
+	if cdb.Dialect().IsSQLite() {
+		var passHash *string
+		err = cdb.QueryRow(ctx, `
+			SELECT id, email, display_name, role, totp_enabled, password_hash,
+			       is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
+			FROM users
+			WHERE id = $1
+		`, userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &passHash, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt)
+		if err == nil {
+			u.HasPassword = passHash != nil && strings.TrimSpace(*passHash) != ""
+			u.HasOIDC = false
+		}
+	} else {
+		err = cdb.QueryRow(ctx, `
+			SELECT id, email, display_name, role, totp_enabled,
+			       (COALESCE(password_hash, '') <> ''),
+			       EXISTS(SELECT 1 FROM user_identities WHERE user_id = users.id),
+			       is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
+			FROM users
+			WHERE id = $1
+		`, userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.HasOIDC, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt)
+	}
+	if dbx.IsNoRows(err) {
 		return nil, ErrUserNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("auth.GetUserByID(%s): %w", userID, err)
+	}
+	if cnt, pErr := s.CountPasskeys(ctx, userID); pErr == nil && cnt > 0 {
+		u.HasPasskeys = true
 	}
 	return &u, nil
 }
@@ -634,7 +688,8 @@ func NormalizeDisplayName(raw string) (string, error) {
 
 // UpdateDisplayName updates a user's self-service display name and invalidates cached session state.
 func (s *Service) UpdateDisplayName(ctx context.Context, userID uuid.UUID, rawDisplayName string) (*User, error) {
-	if s.db == nil {
+	cdb := s.coreDB()
+	if cdb == nil {
 		return nil, fmt.Errorf("auth.UpdateDisplayName: database unavailable")
 	}
 	if userID == uuid.Nil {
@@ -644,31 +699,27 @@ func (s *Service) UpdateDisplayName(ctx context.Context, userID uuid.UUID, rawDi
 	if err != nil {
 		return nil, err
 	}
-	var u User
-	qerr := s.db.QueryRow(ctx, `
+	tag, qerr := cdb.Exec(ctx, `
 		UPDATE users
-		SET display_name = $1, updated_at = now()
-		WHERE id = $2
-		RETURNING id, email, display_name, role, totp_enabled,
-		          (COALESCE(password_hash, '') <> ''),
-		          EXISTS(SELECT 1 FROM user_identities WHERE user_id = users.id),
-		          is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
-	`, cleaned, userID).Scan(&u.ID, &u.Email, &u.DisplayName, &u.Role, &u.TOTPEnabled, &u.HasPassword, &u.HasOIDC, &u.IsActive, &u.ScreenerEnabled, &u.Settings, &u.ToSVersion, &u.ToSAcceptedAt, &u.CreatedAt)
-	if errors.Is(qerr, pgx.ErrNoRows) {
-		return nil, ErrUserNotFound
-	}
+		SET display_name = $1, updated_at = $2
+		WHERE id = $3
+	`, cleaned, dbx.NowUTC(), userID)
 	if qerr != nil {
 		return nil, fmt.Errorf("auth.UpdateDisplayName(%s): %w", userID, qerr)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, ErrUserNotFound
 	}
 	if s.rdb != nil {
 		_ = s.rdb.Del(ctx, userStateKey(userID)).Err()
 	}
-	return &u, nil
+	return s.GetUserByID(ctx, userID)
 }
 
 // AcceptToS 记录用户对指定版本服务条款与隐私政策的同意时间（GDPR 合规审计）。
 func (s *Service) AcceptToS(ctx context.Context, userID uuid.UUID, version string) error {
-	if s.db == nil {
+	cdb := s.coreDB()
+	if cdb == nil {
 		return fmt.Errorf("auth.AcceptToS: database unavailable")
 	}
 	version = strings.TrimSpace(version)
@@ -678,11 +729,12 @@ func (s *Service) AcceptToS(ctx context.Context, userID uuid.UUID, version strin
 	if userID == uuid.Nil {
 		return ErrUserNotFound
 	}
-	tag, err := s.db.Exec(ctx, `
+	now := dbx.NowUTC()
+	tag, err := cdb.Exec(ctx, `
 		UPDATE users
-		SET tos_version = $1, tos_accepted_at = now(), updated_at = now()
-		WHERE id = $2
-	`, version, userID)
+		SET tos_version = $1, tos_accepted_at = $2, updated_at = $2
+		WHERE id = $3
+	`, version, now, userID)
 	if err != nil {
 		return fmt.Errorf("auth.AcceptToS: %w", err)
 	}
@@ -1401,6 +1453,10 @@ func (s *Service) createSessionWithMeta(ctx context.Context, u *User, ip, ua, lo
 	if err != nil {
 		return nil, fmt.Errorf("auth.createSession: marshal: %w", err)
 	}
+	slidingExpires := now.Add(SessionTTL)
+	if slidingExpires.After(absExpires) {
+		slidingExpires = absExpires
+	}
 	if s.rdb != nil {
 		pipe := s.rdb.Pipeline()
 		pipe.Set(ctx, sessionKey(sid), payload, SessionTTL)
@@ -1409,10 +1465,8 @@ func (s *Service) createSessionWithMeta(ctx context.Context, u *User, ip, ua, lo
 		if _, err := pipe.Exec(ctx); err != nil {
 			return nil, fmt.Errorf("auth.createSession: redis set: %w", err)
 		}
-	}
-	slidingExpires := now.Add(SessionTTL)
-	if slidingExpires.After(absExpires) {
-		slidingExpires = absExpires
+	} else {
+		s.storeLocalSession(sess, ip, ua, now, slidingExpires)
 	}
 	s.persistUserSessionRow(ctx, sidHash, u.ID, ip, ua, method, now, slidingExpires)
 	return sess, nil
@@ -1425,19 +1479,27 @@ func (s *Service) ValidateSession(ctx context.Context, sid string) (*SessionData
 
 // AuthenticateSession 校验 Session 有效性并节流同步更新 user_sessions 的 last_used_ip 与 last_active_at。
 func (s *Service) AuthenticateSession(ctx context.Context, sid, ip, userAgent string) (*SessionData, error) {
-	if sid == "" || s.rdb == nil {
+	if sid == "" {
 		return nil, nil
-	}
-	raw, err := s.rdb.Get(ctx, sessionKey(sid)).Bytes()
-	if errors.Is(err, redis.Nil) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("auth.ValidateSession: redis get: %w", err)
 	}
 	var sess SessionData
-	if err := json.Unmarshal(raw, &sess); err != nil {
-		return nil, fmt.Errorf("auth.ValidateSession: unmarshal: %w", err)
+	if s.rdb != nil {
+		raw, err := s.rdb.Get(ctx, sessionKey(sid)).Bytes()
+		if errors.Is(err, redis.Nil) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("auth.ValidateSession: redis get: %w", err)
+		}
+		if err := json.Unmarshal(raw, &sess); err != nil {
+			return nil, fmt.Errorf("auth.ValidateSession: unmarshal: %w", err)
+		}
+	} else {
+		loaded := s.loadLocalSession(sid)
+		if loaded == nil {
+			return nil, nil
+		}
+		sess = *loaded
 	}
 	if sess.SessionIDHash == "" {
 		sess.SessionIDHash = HashSessionID(sid)
@@ -1476,8 +1538,12 @@ func (s *Service) AuthenticateSession(ctx context.Context, sid, ip, userAgent st
 		}
 	}
 	if nextTTL > 0 {
-		_ = s.rdb.Expire(ctx, sessionKey(sid), nextTTL).Err()
-		_ = s.rdb.Expire(ctx, userSessionsKey(sess.UserID), SessionAbsoluteMaxAge).Err()
+		if s.rdb != nil {
+			_ = s.rdb.Expire(ctx, sessionKey(sid), nextTTL).Err()
+			_ = s.rdb.Expire(ctx, userSessionsKey(sess.UserID), SessionAbsoluteMaxAge).Err()
+		} else {
+			s.touchLocalSession(sid, ip, userAgent, nextTTL)
+		}
 	}
 
 	s.touchSessionForensicsThrottled(ctx, sess.SessionIDHash, sess.UserID, ip, userAgent)
@@ -1503,14 +1569,14 @@ func (s *Service) getUserState(ctx context.Context, userID uuid.UUID) (*cachedUs
 	var err error
 	if s.userStateFetcher != nil {
 		st, err = s.userStateFetcher(ctx, userID)
-	} else if s.db != nil {
+	} else if cdb := s.coreDB(); cdb != nil {
 		var row cachedUserState
-		qerr := s.db.QueryRow(ctx, `
+		qerr := cdb.QueryRow(ctx, `
 			SELECT is_active, role, email, display_name
 			FROM users
 			WHERE id = $1
 		`, userID).Scan(&row.IsActive, &row.Role, &row.Email, &row.DisplayName)
-		if errors.Is(qerr, pgx.ErrNoRows) {
+		if dbx.IsNoRows(qerr) {
 			return nil, nil
 		}
 		if qerr != nil {

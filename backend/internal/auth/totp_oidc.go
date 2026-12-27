@@ -3,7 +3,9 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"bryfo/internal/crypto"
+	"bryfo/internal/dbx"
 	"bryfo/internal/netguard"
 	"bryfo/internal/settings"
 
@@ -28,6 +31,7 @@ const (
 	totpPendingTTL        = 10 * time.Minute
 	totpUsedTTL           = 120 * time.Second // 覆盖 Skew: 1 的 90s 有效窗口并留余量防重放
 	totpRecoveryCodeCount = 10
+	desktopOIDCTicketTTL  = 60 * time.Second
 )
 
 type TOTPSetupResponse struct {
@@ -106,12 +110,21 @@ type OIDCCompleteOptions struct {
 	RequireStateCookie bool
 }
 
-// OIDCCompleteResult 表示 OIDC 回调处理结果：未启用 TOTP 时直接返回 Session，启用 TOTP 时返回一次性 ChallengeToken 要求二次验证。
+// OIDCCompleteResult 表示 OIDC 回调处理结果：未启用 TOTP 时直接返回 Session，启用 TOTP 时返回一次性 ChallengeToken 要求二次验证；
+// 当桌面模式发起 OIDC 时，返回 60s 一次性 DesktopTicket 由桌面端在隔离 WebView 内以 PKCE 换取 Session Cookie。
 type OIDCCompleteResult struct {
 	Session        *SessionData `json:"session,omitempty"`
 	User           *User        `json:"user,omitempty"`
 	TOTPRequired   bool         `json:"totp_required"`
 	ChallengeToken string       `json:"challenge_token,omitempty"`
+	DesktopMode    bool         `json:"desktop_mode,omitempty"`
+	DesktopTicket  string       `json:"desktop_ticket,omitempty"`
+}
+
+type desktopOIDCTicket struct {
+	UserID        uuid.UUID `json:"user_id"`
+	CodeChallenge string    `json:"code_challenge"`
+	TOTPRequired  bool      `json:"totp_required"`
 }
 
 // decideOIDCResolution 决定 OIDC 回调用户的绑定/建号策略（强校验 email_verified 与 OIDCAutoRegister）。
@@ -704,9 +717,11 @@ func (s *Service) ProvidersInfo() AuthProvidersInfo {
 }
 
 type oidcState struct {
-	Verifier    string `json:"verifier"`
-	Nonce       string `json:"nonce,omitempty"`
-	BindingHash string `json:"binding_hash,omitempty"`
+	Verifier             string `json:"verifier"`
+	Nonce                string `json:"nonce,omitempty"`
+	BindingHash          string `json:"binding_hash,omitempty"`
+	DesktopMode          bool   `json:"desktop_mode,omitempty"`
+	DesktopCodeChallenge string `json:"desktop_code_challenge,omitempty"`
 }
 
 func (s *Service) withOIDCSafeHTTPClient(ctx context.Context) context.Context {
@@ -751,17 +766,50 @@ func (s *Service) oidcConfig(ctx context.Context) (*oidc.Provider, *oauth2.Confi
 	return p, oc, err
 }
 
+// isValidPKCEParam validates RFC 7636 unreserved base64url characters (length 43..128).
+func isValidPKCEParam(v string) bool {
+	if len(v) < 43 || len(v) > 128 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func computePKCES256(verifier string) string {
+	sum := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func desktopOIDCTicketKey(ticket string) string {
+	return "oidc:desktop_ticket:" + crypto.SHA256Hex(strings.TrimSpace(ticket))
+}
+
+// StartOIDCDesktopSession 发起桌面端系统浏览器 OIDC 登录：仍绑定系统浏览器防 CSRF Cookie，并额外绑定桌面端 PKCE S256 challenge。
+func (s *Service) StartOIDCDesktopSession(ctx context.Context, codeChallenge string) (string, string, error) {
+	codeChallenge = strings.TrimSpace(codeChallenge)
+	if !isValidPKCEParam(codeChallenge) {
+		return "", "", ErrDesktopPKCEInvalid
+	}
+	return s.startOIDCInternal(ctx, true, true, codeChallenge)
+}
+
 func (s *Service) StartOIDC(ctx context.Context) (string, error) {
-	urlStr, _, err := s.startOIDCInternal(ctx, false)
+	urlStr, _, err := s.startOIDCInternal(ctx, false, false, "")
 	return urlStr, err
 }
 
 // StartOIDCSession 发起浏览器 OIDC 登录并返回重定向地址与绑定当前浏览器的随机 Cookie 载荷（防御 Login CSRF 与 ID Token 重放）。
 func (s *Service) StartOIDCSession(ctx context.Context) (string, string, error) {
-	return s.startOIDCInternal(ctx, true)
+	return s.startOIDCInternal(ctx, true, false, "")
 }
 
-func (s *Service) startOIDCInternal(ctx context.Context, withBrowserBinding bool) (string, string, error) {
+func (s *Service) startOIDCInternal(ctx context.Context, withBrowserBinding, desktopMode bool, desktopChallenge string) (string, string, error) {
 	_, oc, _, err := s.discoverOIDC(ctx)
 	if err != nil {
 		return "", "", err
@@ -784,14 +832,147 @@ func (s *Service) startOIDCInternal(ctx context.Context, withBrowserBinding bool
 	}
 	verifier := oauth2.GenerateVerifier()
 	raw, _ := json.Marshal(oidcState{
-		Verifier:    verifier,
-		Nonce:       nonce,
-		BindingHash: bindingHash,
+		Verifier:             verifier,
+		Nonce:                nonce,
+		BindingHash:          bindingHash,
+		DesktopMode:          desktopMode,
+		DesktopCodeChallenge: desktopChallenge,
 	})
 	if err := s.rdb.Set(ctx, "oidc:state:"+state, raw, 10*time.Minute).Err(); err != nil {
 		return "", "", fmt.Errorf("auth.StartOIDC: store state: %w", err)
 	}
 	return oc.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce)), bindingToken, nil
+}
+
+func (s *Service) issueDesktopOIDCTicket(ctx context.Context, rec desktopOIDCTicket) (string, error) {
+	ticket, err := crypto.RandomToken(32)
+	if err != nil {
+		return "", fmt.Errorf("auth.issueDesktopOIDCTicket: generate ticket: %w", err)
+	}
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return "", fmt.Errorf("auth.issueDesktopOIDCTicket: marshal: %w", err)
+	}
+	if s.rdb != nil {
+		if err := s.rdb.Set(ctx, desktopOIDCTicketKey(ticket), raw, desktopOIDCTicketTTL).Err(); err == nil {
+			return ticket, nil
+		}
+	}
+	now := time.Now()
+	s.memRateMu.Lock()
+	if s.memDesktopTickets == nil {
+		s.memDesktopTickets = make(map[string]memDesktopTicketEntry)
+	}
+	for k, e := range s.memDesktopTickets {
+		if now.After(e.expiresAt) {
+			delete(s.memDesktopTickets, k)
+		}
+	}
+	if len(s.memDesktopTickets) >= maxMemRateEntries {
+		s.memRateMu.Unlock()
+		return "", fmt.Errorf("auth.issueDesktopOIDCTicket: memory store saturated")
+	}
+	s.memDesktopTickets[crypto.SHA256Hex(ticket)] = memDesktopTicketEntry{
+		payload:   rec,
+		expiresAt: now.Add(desktopOIDCTicketTTL),
+	}
+	s.memRateMu.Unlock()
+	return ticket, nil
+}
+
+func (s *Service) consumeDesktopOIDCTicket(ctx context.Context, ticket string) (*desktopOIDCTicket, error) {
+	ticket = strings.TrimSpace(ticket)
+	if ticket == "" {
+		return nil, ErrDesktopTicketInvalid
+	}
+	if s.rdb != nil {
+		raw, err := s.rdb.GetDel(ctx, desktopOIDCTicketKey(ticket)).Bytes()
+		if err == nil {
+			var rec desktopOIDCTicket
+			if jErr := json.Unmarshal(raw, &rec); jErr != nil || rec.UserID == uuid.Nil {
+				return nil, ErrDesktopTicketInvalid
+			}
+			return &rec, nil
+		}
+		if !errors.Is(err, redis.Nil) {
+			return nil, ErrDesktopTicketInvalid
+		}
+	}
+	hashKey := crypto.SHA256Hex(ticket)
+	now := time.Now()
+	s.memRateMu.Lock()
+	defer s.memRateMu.Unlock()
+	entry, ok := s.memDesktopTickets[hashKey]
+	if !ok {
+		return nil, ErrDesktopTicketInvalid
+	}
+	delete(s.memDesktopTickets, hashKey)
+	if now.After(entry.expiresAt) || entry.payload.UserID == uuid.Nil {
+		return nil, ErrDesktopTicketInvalid
+	}
+	rec := entry.payload
+	return &rec, nil
+}
+
+// ExchangeDesktopOIDCTicket 消费 60 秒一次性桌面 OIDC 票据并校验 PKCE S256 verifier，通过后在桌面隔离 WebView 中签发正常会话或 TOTP 挑战。
+func (s *Service) ExchangeDesktopOIDCTicket(ctx context.Context, ticket, codeVerifier, currentSID, ip, ua string) (*OIDCCompleteResult, error) {
+	ip = strings.TrimSpace(ip)
+	if ip == "" {
+		ip = ClientIPFromContext(ctx)
+	}
+	ua = strings.TrimSpace(ua)
+	if ua == "" {
+		ua = UserAgentFromContext(ctx)
+	}
+	if ip != "" {
+		if err := s.CheckIPBlocked(ctx, ip); err != nil {
+			return nil, err
+		}
+	}
+	codeVerifier = strings.TrimSpace(codeVerifier)
+	if !isValidPKCEParam(codeVerifier) {
+		return nil, ErrDesktopPKCEInvalid
+	}
+	rec, err := s.consumeDesktopOIDCTicket(ctx, ticket)
+	if err != nil {
+		return nil, err
+	}
+	gotChallenge := computePKCES256(codeVerifier)
+	if subtle.ConstantTimeCompare([]byte(gotChallenge), []byte(rec.CodeChallenge)) != 1 {
+		return nil, ErrDesktopPKCEInvalid
+	}
+	u, err := s.GetUserByID(ctx, rec.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if !u.IsActive {
+		return nil, ErrUserDisabled
+	}
+	if rec.TOTPRequired || u.TOTPEnabled {
+		challengeTok, err := s.issueOIDCTOTPChallenge(ctx, u.ID, currentSID)
+		if err != nil {
+			return nil, err
+		}
+		return &OIDCCompleteResult{
+			User:           u,
+			TOTPRequired:   true,
+			ChallengeToken: challengeTok,
+			DesktopMode:    true,
+		}, nil
+	}
+	if curSID := strings.TrimSpace(currentSID); curSID != "" {
+		_ = s.RevokeSessionWithReason(ctx, curSID, "oidc_session_rotated")
+	}
+	s.checkAdminNewIPLoginBeforeSession(ctx, u, ip, "oidc")
+	sess, err := s.createSessionWithMeta(ctx, u, ip, ua, "oidc")
+	if err != nil {
+		return nil, err
+	}
+	return &OIDCCompleteResult{
+		Session:     sess,
+		User:        u,
+		DesktopMode: true,
+	}, nil
 }
 
 func oidcTOTPChallengeKey(token string) string {
@@ -1129,6 +1310,23 @@ func (s *Service) CompleteOIDCWithOptions(ctx context.Context, code, state, ip, 
 		return nil, ErrUserDisabled
 	}
 
+	if st.DesktopMode {
+		ticket, err := s.issueDesktopOIDCTicket(ctx, desktopOIDCTicket{
+			UserID:        u.ID,
+			CodeChallenge: st.DesktopCodeChallenge,
+			TOTPRequired:  u.TOTPEnabled,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &OIDCCompleteResult{
+			User:          u,
+			TOTPRequired:  u.TOTPEnabled,
+			DesktopMode:   true,
+			DesktopTicket: ticket,
+		}, nil
+	}
+
 	if u.TOTPEnabled {
 		challengeTok, err := s.issueOIDCTOTPChallenge(ctx, u.ID, opts.CurrentSessionSID)
 		if err != nil {
@@ -1412,13 +1610,18 @@ func (s *Service) CreateAPITokenWithMeta(ctx context.Context, userID uuid.UUID, 
 				deduped = append(deduped, accID)
 			}
 		}
-		if s.db != nil {
+		if cdb := s.coreDB(); cdb != nil {
+			inExpr, _ := cdb.Dialect().InClause("id", 2, len(deduped))
+			args := make([]any, 0, 1+len(deduped))
+			args = append(args, userID)
+			for _, id := range deduped {
+				args = append(args, id)
+			}
 			var ownedCount int
-			if err := s.db.QueryRow(ctx, `
+			if err := cdb.QueryRow(ctx, `
 				SELECT COUNT(DISTINCT id)
 				FROM mail_accounts
-				WHERE user_id = $1 AND id = ANY($2)
-			`, userID, deduped).Scan(&ownedCount); err != nil {
+				WHERE user_id = $1 AND `+inExpr, args...).Scan(&ownedCount); err != nil {
 				return "", nil, fmt.Errorf("auth.CreateAPIToken: verify allowed accounts: %w", err)
 			}
 			if ownedCount != len(deduped) {
@@ -1428,13 +1631,19 @@ func (s *Service) CreateAPITokenWithMeta(ctx context.Context, userID uuid.UUID, 
 		allowedParam = deduped
 	}
 	createdIP = strings.TrimSpace(createdIP)
+	cdb := s.coreDB()
+	if cdb == nil {
+		return "", nil, fmt.Errorf("auth.CreateAPIToken: database unavailable")
+	}
 
+	tokenID := uuid.New()
+	now := dbx.NowUTC()
 	var out APIToken
-	err = s.db.QueryRow(ctx, `
-		INSERT INTO api_tokens (user_id, name, token_prefix, token_hash, scope, allowed_account_ids, apply_privacy_filter, created_ip, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+	err = cdb.QueryRow(ctx, `
+		INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, scope, allowed_account_ids, apply_privacy_filter, created_ip, expires_at, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		RETURNING id, name, token_prefix, scope, allowed_account_ids, apply_privacy_filter, created_ip, last_used_ip, last_used_ua, last_used_at, expires_at, revoked_at, created_at
-	`, userID, name, prefix, hash, scope, allowedParam, applyPrivacyFilter, createdIP, expiresAt).Scan(
+	`, tokenID, userID, name, prefix, hash, scope, allowedParam, applyPrivacyFilter, createdIP, expiresAt, now).Scan(
 		&out.ID, &out.Name, &out.TokenPrefix, &out.Scope, &out.AllowedAccountIDs, &out.ApplyPrivacyFilter,
 		&out.CreatedIP, &out.LastUsedIP, &out.LastUsedUA, &out.LastUsedAt, &out.ExpiresAt, &out.RevokedAt, &out.CreatedAt,
 	)
@@ -1445,10 +1654,11 @@ func (s *Service) CreateAPITokenWithMeta(ctx context.Context, userID uuid.UUID, 
 }
 
 func (s *Service) ListAPITokens(ctx context.Context, userID uuid.UUID) ([]APIToken, error) {
-	if s == nil || s.db == nil {
+	cdb := s.coreDB()
+	if s == nil || cdb == nil {
 		return []APIToken{}, nil
 	}
-	rows, err := s.db.Query(ctx, `
+	rows, err := cdb.Query(ctx, `
 		SELECT id, name, token_prefix, scope, allowed_account_ids, apply_privacy_filter, created_ip, last_used_ip, last_used_ua, last_used_at, expires_at, revoked_at, created_at
 		FROM api_tokens
 		WHERE user_id = $1
@@ -1513,28 +1723,34 @@ func (s *Service) AdminRevokeUserAPIToken(ctx context.Context, targetUserID, tok
 
 // RevokeAllUserAPITokens 批量吊销指定用户全部未吊销的 MCP API Token 并拒绝关联的待审批操作（改密/重置密码/禁用账号联动调用）。
 func (s *Service) RevokeAllUserAPITokens(ctx context.Context, userID uuid.UUID) (int, error) {
-	if s == nil || s.db == nil || userID == uuid.Nil {
+	cdb := s.coreDB()
+	if s == nil || cdb == nil || userID == uuid.Nil {
 		return 0, nil
 	}
-	tag, err := s.db.Exec(ctx, `
+	now := dbx.NowUTC()
+	tag, err := cdb.Exec(ctx, `
 		UPDATE api_tokens
-		SET revoked_at = now()
-		WHERE user_id = $1 AND revoked_at IS NULL
-	`, userID)
+		SET revoked_at = $1
+		WHERE user_id = $2 AND revoked_at IS NULL
+	`, now, userID)
 	if err != nil {
 		return 0, fmt.Errorf("auth.RevokeAllUserAPITokens: %w", err)
 	}
-	_, _ = s.db.Exec(ctx, `
+	_, _ = cdb.Exec(ctx, `
 		UPDATE mcp_pending_actions
-		SET status = 'rejected', result_text = 'rejected: credentials changed or user disabled', decided_at = now()
-		WHERE user_id = $1 AND status = 'pending'
-	`, userID)
+		SET status = 'rejected', result_text = 'rejected: credentials changed or user disabled', decided_at = $1
+		WHERE user_id = $2 AND status = 'pending'
+	`, now, userID)
 	return int(tag.RowsAffected()), nil
 }
 
 // UpdateAPITokenPrivacyFilter 动态更新指定 API Token 的 MCP 只读隐私脱敏开关。
 func (s *Service) UpdateAPITokenPrivacyFilter(ctx context.Context, userID, tokenID uuid.UUID, applyPrivacyFilter bool) error {
-	tag, err := s.db.Exec(ctx, `UPDATE api_tokens SET apply_privacy_filter = $1 WHERE id = $2 AND user_id = $3`, applyPrivacyFilter, tokenID, userID)
+	cdb := s.coreDB()
+	if cdb == nil {
+		return fmt.Errorf("auth.UpdateAPITokenPrivacyFilter: database unavailable")
+	}
+	tag, err := cdb.Exec(ctx, `UPDATE api_tokens SET apply_privacy_filter = $1 WHERE id = $2 AND user_id = $3`, applyPrivacyFilter, tokenID, userID)
 	if err != nil {
 		return err
 	}
@@ -1545,13 +1761,18 @@ func (s *Service) UpdateAPITokenPrivacyFilter(ctx context.Context, userID, token
 }
 
 func (s *Service) RevokeAPIToken(ctx context.Context, userID, tokenID uuid.UUID) error {
-	_, err := s.db.Exec(ctx, `UPDATE api_tokens SET revoked_at = now() WHERE id = $1 AND user_id = $2`, tokenID, userID)
+	cdb := s.coreDB()
+	if cdb == nil {
+		return fmt.Errorf("auth.RevokeAPIToken: database unavailable")
+	}
+	now := dbx.NowUTC()
+	_, err := cdb.Exec(ctx, `UPDATE api_tokens SET revoked_at = $1 WHERE id = $2 AND user_id = $3`, now, tokenID, userID)
 	if err == nil {
-		_, _ = s.db.Exec(ctx, `
+		_, _ = cdb.Exec(ctx, `
 			UPDATE mcp_pending_actions
-			SET status = 'rejected', result_text = 'rejected: api token revoked', decided_at = now()
-			WHERE token_id = $1 AND user_id = $2 AND status = 'pending'
-		`, tokenID, userID)
+			SET status = 'rejected', result_text = 'rejected: api token revoked', decided_at = $1
+			WHERE token_id = $2 AND user_id = $3 AND status = 'pending'
+		`, now, tokenID, userID)
 	}
 	return err
 }
@@ -1570,17 +1791,21 @@ func (s *Service) AuthenticateAPITokenWithMeta(ctx context.Context, bearer, clie
 	if bearer == "" {
 		return nil, ErrInvalidCredentials
 	}
+	cdb := s.coreDB()
+	if cdb == nil {
+		return nil, fmt.Errorf("auth.AuthenticateAPIToken: database unavailable")
+	}
 	hash := crypto.SHA256Hex(bearer)
 	var id TokenIdentity
 	var expiresAt, revokedAt *time.Time
 	var userActive bool
-	err := s.db.QueryRow(ctx, `
+	err := cdb.QueryRow(ctx, `
 		SELECT t.id, t.user_id, t.scope, t.allowed_account_ids, t.apply_privacy_filter, t.expires_at, t.revoked_at, u.is_active
 		FROM api_tokens t
 		JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = $1
 	`, hash).Scan(&id.TokenID, &id.UserID, &id.Scope, &id.AllowedAccountIDs, &id.ApplyPrivacyFilter, &expiresAt, &revokedAt, &userActive)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, ErrInvalidCredentials
 	}
 	if err != nil {
@@ -1600,12 +1825,12 @@ func (s *Service) AuthenticateAPITokenWithMeta(ctx context.Context, bearer, clie
 	if len(ua) > 512 {
 		ua = ua[:512]
 	}
-	_, _ = s.db.Exec(ctx, `
+	_, _ = cdb.Exec(ctx, `
 		UPDATE api_tokens
-		SET last_used_at = now(),
+		SET last_used_at = $1,
 		    last_used_ip = CASE WHEN $2 <> '' THEN $2 ELSE last_used_ip END,
 		    last_used_ua = CASE WHEN $3 <> '' THEN $3 ELSE last_used_ua END
-		WHERE id = $1
-	`, id.TokenID, strings.TrimSpace(clientIP), ua)
+		WHERE id = $4
+	`, dbx.NowUTC(), strings.TrimSpace(clientIP), ua, id.TokenID)
 	return &id, nil
 }

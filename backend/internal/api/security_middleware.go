@@ -179,7 +179,7 @@ func JSONBodyLimitMiddleware(maxBytes int64) func(http.Handler) http.Handler {
 			if r.Body != nil && isMutatingMethod(r.Method) {
 				ct := strings.ToLower(r.Header.Get("Content-Type"))
 				// 附件与导入接口使用 multipart/form-data，拥有独立的流式体积上限
-				if !strings.HasPrefix(ct, "multipart/form-data") && r.URL.Path != "/api/v1/attachments" && r.URL.Path != "/api/v1/account/import" {
+				if !strings.HasPrefix(ct, "multipart/form-data") && r.URL.Path != "/api/v1/attachments" && r.URL.Path != "/api/v1/account/import" && r.URL.Path != "/api/v1/account/restore" {
 					r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 				}
 			}
@@ -852,7 +852,8 @@ func (s *Server) publicWriteKillSwitchMiddleware(next http.Handler) http.Handler
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isMutatingMethod(r.Method) {
 			p := r.URL.Path
-			if p != "/api/v1/auth/login" && p != "/api/v1/auth/logout" && p != "/api/v1/auth/oidc/totp" {
+			if p != "/api/v1/auth/login" && p != "/api/v1/auth/logout" && p != "/api/v1/auth/oidc/totp" && p != "/api/v1/auth/desktop/exchange" && p != "/api/v1/auth/local/bootstrap" &&
+				p != "/api/v1/auth/passkeys/login/begin" && p != "/api/v1/auth/passkeys/login/finish" {
 				pol := s.loadSitePolicy(r)
 				if pol.EmergencyReadOnly && !s.isRequestFromAdmin(r) {
 					writeAPIError(w, http.StatusServiceUnavailable, "EMERGENCY_READ_ONLY", "site is currently in emergency read-only mode", nil)
@@ -900,7 +901,7 @@ func (s *Server) authenticatedKillSwitchMiddleware(next http.Handler) http.Handl
 			return
 		}
 		if pol.EmergencyReadOnly && isMutatingMethod(r.Method) {
-			if p != "/api/v1/auth/step-up" && p != "/api/v1/admin" && !strings.HasPrefix(p, "/api/v1/admin/") {
+			if p != "/api/v1/auth/step-up" && p != "/api/v1/auth/passkeys/step-up/begin" && p != "/api/v1/auth/passkeys/step-up/finish" && p != "/api/v1/admin" && !strings.HasPrefix(p, "/api/v1/admin/") {
 				sess := auth.SessionFromContext(r.Context())
 				if sess == nil || sess.Role != "admin" {
 					writeAPIError(w, http.StatusServiceUnavailable, "EMERGENCY_READ_ONLY", "site is currently in emergency read-only mode", nil)
@@ -931,6 +932,10 @@ func (s *Server) publicAuthRateLimitMiddleware(next http.Handler) http.Handler {
 				}
 			case "/api/v1/auth/oidc/totp":
 				if !enforceRateLimit(w, r, rdb, "pub_oidc_totp", 15, time.Minute) {
+					return
+				}
+			case "/api/v1/auth/desktop/exchange":
+				if !enforceRateLimit(w, r, rdb, "pub_desktop_exchange", 15, time.Minute) {
 					return
 				}
 			}
@@ -977,8 +982,12 @@ func (s *Server) routeRateLimitMiddleware(next http.Handler) http.Handler {
 				if !enforceRateLimit(w, r, rdb, "account_import", 5, 10*time.Minute) {
 					return
 				}
-			case r.Method == http.MethodGet && p == "/api/v1/account/export":
-				if !enforceRateLimit(w, r, rdb, "account_export", 3, 10*time.Minute) {
+			case (r.Method == http.MethodGet || r.Method == http.MethodPost) && p == "/api/v1/account/export":
+				if !enforceRateLimit(w, r, rdb, "account_export", 5, 10*time.Minute) {
+					return
+				}
+			case r.Method == http.MethodPost && p == "/api/v1/account/restore":
+				if !enforceRateLimit(w, r, rdb, "account_restore", 5, 10*time.Minute) {
 					return
 				}
 			case r.Method == http.MethodPost && isExpensiveAIRoute(p):

@@ -17,6 +17,7 @@ func (s *Server) registerSecurityRoutes(r chi.Router) {
 	r.With(s.requireStepUp).Post("/auth/totp/recovery-codes", s.handleRegenerateRecoveryCodes)
 	r.Get("/security/sessions", s.handleListMySessions)
 	r.Delete("/security/sessions/{hash}", s.handleRevokeMySession)
+	s.registerAuthenticatedPasskeyRoutes(r)
 }
 
 func (s *Server) registerSecurityAdminRoutes(r chi.Router) {
@@ -96,7 +97,12 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 	s.recordAudit(r, "auth.profile.update", "user", sess.UserID.String(), "success", map[string]any{
 		"display_name": user.DisplayName,
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"user": user})
+	rpID, _, _ := s.authSvc.ResolveWebAuthnRP()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user":            user,
+		"rp_id":           rpID,
+		"passkey_user_id": auth.EncodePasskeyUserID(user.ID),
+	})
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {

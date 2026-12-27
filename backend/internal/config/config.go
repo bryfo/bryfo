@@ -16,8 +16,9 @@ import (
 
 type Config struct {
 	AppMode                   string
-	DeploymentMode            string // "self_hosted" (default) | "cloud"
+	DeploymentMode            string // "self_hosted" (default) | "cloud" | "local"
 	BillingEnabled            bool
+	LocalBootToken            string // Optional loopback-only desktop sidecar bootstrap token (DEPLOYMENT_MODE=local)
 	ListenAddr                string
 	WebDistDir                string
 	AppPublicURL              string
@@ -65,6 +66,10 @@ type Config struct {
 	OIDCIssuerURL    string
 	OIDCClientID     string
 	OIDCClientSecret string
+
+	// WebAuthn / Passkeys RP 配置（留空时自动从 APP_PUBLIC_URL 推导）
+	WebAuthnRPID      string
+	WebAuthnRPOrigins []string
 
 	// Cloud 开放注册、事务邮件 SMTP 与 Cloudflare Turnstile（可选）
 	SystemSMTPHost     string
@@ -124,13 +129,30 @@ func (c *Config) IsCloud() bool {
 	return c != nil && c.DeploymentMode == "cloud"
 }
 
+func (c *Config) IsLocal() bool {
+	return c != nil && c.DeploymentMode == "local"
+}
+
 func (c *Config) IsBillingEnabled() bool {
-	return c != nil && (c.DeploymentMode == "cloud" || c.BillingEnabled)
+	if c == nil || c.DeploymentMode == "local" {
+		return false
+	}
+	return c.DeploymentMode == "cloud" || c.BillingEnabled
+}
+
+func (c *Config) IsSQLite() bool {
+	if c == nil {
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(c.DatabaseURL))
+	return strings.HasPrefix(lower, "sqlite://") || strings.HasPrefix(lower, "sqlite3://") || strings.HasPrefix(lower, "sqlite:") || strings.HasPrefix(lower, "file:") || lower == ":memory:"
 }
 
 func Load() (*Config, error) {
-	loadDotEnv(".env")
-	loadDotEnv("../deploy/.env")
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("DEPLOYMENT_MODE")), "local") {
+		loadDotEnv(".env")
+		loadDotEnv("../deploy/.env")
+	}
 
 	deployMode := strings.ToLower(envOr("DEPLOYMENT_MODE", "self_hosted"))
 	defaultAllowPrivate := deployMode != "cloud"
@@ -142,6 +164,9 @@ func Load() (*Config, error) {
 	databaseURL, err := resolveDatabaseURL()
 	if err != nil {
 		return nil, err
+	}
+	if databaseURL == "" && deployMode == "local" {
+		databaseURL = "sqlite://./data/bryfo.db"
 	}
 
 	dbMaxConns, err := parseInt32Env("DB_MAX_CONNS", os.Getenv("DB_MAX_CONNS"), 16, 1)
@@ -165,23 +190,32 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
-	listenAddr, err := resolveListenAddr()
+	listenAddr, err := resolveListenAddrForMode(deployMode)
 	if err != nil {
 		return nil, err
 	}
-	appPublicURL := strings.TrimRight(envOr("APP_PUBLIC_URL", "http://localhost:8080"), "/")
+	defaultPublicURL := "http://localhost:8080"
+	if deployMode == "local" {
+		defaultPublicURL = deriveLocalPublicURL(listenAddr)
+	}
+	appPublicURL := strings.TrimRight(envOr("APP_PUBLIC_URL", defaultPublicURL), "/")
 	defaultCookieSecure := strings.HasPrefix(strings.ToLower(strings.TrimSpace(appPublicURL)), "https://")
+	defaultRedisAddr := "127.0.0.1:6379"
+	if deployMode == "local" {
+		defaultRedisAddr = ""
+	}
 	cfg := &Config{
 		AppMode:                   envOr("APP_MODE", "all"),
 		DeploymentMode:            deployMode,
 		BillingEnabled:            parseBoolDefault(os.Getenv("BILLING_ENABLED"), deployMode == "cloud"),
+		LocalBootToken:            strings.TrimSpace(os.Getenv("BRYFO_LOCAL_BOOT_TOKEN")),
 		ListenAddr:                listenAddr,
 		WebDistDir:                strings.TrimSpace(os.Getenv("WEB_DIST_DIR")),
 		AppPublicURL:              appPublicURL,
 		DatabaseURL:               databaseURL,
 		DBMaxConns:                dbMaxConns,
 		AutoMigrate:               autoMigrate,
-		RedisAddr:                 envOr("REDIS_ADDR", "127.0.0.1:6379"),
+		RedisAddr:                 envOr("REDIS_ADDR", defaultRedisAddr),
 		RedisPassword:             os.Getenv("REDIS_PASSWORD"),
 		BlobDir:                   envOr("BLOB_DIR", "./data/blobs"),
 		SessionSecret:             os.Getenv("SESSION_SECRET"),
@@ -217,6 +251,9 @@ func Load() (*Config, error) {
 		OIDCIssuerURL:    strings.TrimRight(strings.TrimSpace(os.Getenv("OIDC_ISSUER_URL")), "/"),
 		OIDCClientID:     strings.TrimSpace(os.Getenv("OIDC_CLIENT_ID")),
 		OIDCClientSecret: strings.TrimSpace(os.Getenv("OIDC_CLIENT_SECRET")),
+
+		WebAuthnRPID:      strings.TrimSpace(os.Getenv("WEBAUTHN_RP_ID")),
+		WebAuthnRPOrigins: parseCSV(os.Getenv("WEBAUTHN_RP_ORIGINS")),
 
 		SystemSMTPHost:     strings.TrimSpace(os.Getenv("SYSTEM_SMTP_HOST")),
 		SystemSMTPPort:     parseIntDefault(os.Getenv("SYSTEM_SMTP_PORT"), 587),
@@ -269,6 +306,9 @@ func Load() (*Config, error) {
 		cfg.MailAllowPrivateServers = false
 		cfg.AIAllowPrivateEndpoints = false
 	}
+	if cfg.DeploymentMode == "local" {
+		cfg.BillingEnabled = false
+	}
 
 	if dbStr := os.Getenv("REDIS_DB"); dbStr != "" {
 		dbNum, err := strconv.Atoi(dbStr)
@@ -284,9 +324,15 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("config: invalid APP_MODE %q (expected all|api|worker)", cfg.AppMode)
 	}
 	switch cfg.DeploymentMode {
-	case "self_hosted", "cloud":
+	case "self_hosted", "cloud", "local":
 	default:
-		return nil, fmt.Errorf("config: invalid DEPLOYMENT_MODE %q (expected self_hosted|cloud)", cfg.DeploymentMode)
+		return nil, fmt.Errorf("config: invalid DEPLOYMENT_MODE %q (expected self_hosted|cloud|local)", cfg.DeploymentMode)
+	}
+	if cfg.DeploymentMode == "cloud" && cfg.IsSQLite() {
+		return nil, fmt.Errorf("config: DEPLOYMENT_MODE=cloud requires PostgreSQL (SQLite is not supported in cloud mode)")
+	}
+	if cfg.DeploymentMode == "local" && !cfg.IsSQLite() {
+		return nil, fmt.Errorf("config: DEPLOYMENT_MODE=local requires a sqlite:// DATABASE_URL")
 	}
 	switch cfg.StorageBackend {
 	case "local", "s3":
@@ -329,16 +375,27 @@ func Load() (*Config, error) {
 }
 
 func resolveListenAddr() (string, error) {
+	return resolveListenAddrForMode("self_hosted")
+}
+
+func resolveListenAddrForMode(deployMode string) (string, error) {
 	if raw := strings.TrimSpace(os.Getenv("LISTEN_ADDR")); raw != "" {
 		return raw, nil
 	}
 	host := strings.TrimSpace(os.Getenv("BRYFO_LISTEN_HOST"))
 	port := strings.TrimSpace(os.Getenv("BRYFO_HTTP_PORT"))
 	if host == "" && port == "" {
+		if deployMode == "local" {
+			return "127.0.0.1:18470", nil
+		}
 		return ":8080", nil
 	}
 	if port == "" {
-		port = "8080"
+		if deployMode == "local" {
+			port = "18470"
+		} else {
+			port = "8080"
+		}
 	}
 	portNum, err := strconv.Atoi(port)
 	if err != nil || portNum < 1 || portNum > 65535 {
@@ -346,9 +403,23 @@ func resolveListenAddr() (string, error) {
 	}
 	port = strconv.Itoa(portNum)
 	if host == "" {
+		if deployMode == "local" {
+			return net.JoinHostPort("127.0.0.1", port), nil
+		}
 		return ":" + port, nil
 	}
 	return net.JoinHostPort(host, port), nil
+}
+
+func deriveLocalPublicURL(listenAddr string) string {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(listenAddr))
+	if err != nil {
+		return "http://127.0.0.1:18470"
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
 }
 
 func resolveDatabaseURL() (string, error) {
