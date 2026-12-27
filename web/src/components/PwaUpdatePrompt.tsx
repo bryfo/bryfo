@@ -9,6 +9,7 @@ import {
   webBuildMonitor,
 } from '@/lib/pwa/webBuild';
 import { loadRegisterSW } from '@/lib/pwa/swRegister';
+import { isDesktopApp } from '@/lib/desktop/bridge';
 import { cn } from '@/lib/utils';
 
 const VERSION_POLL_INTERVAL_MS = 60_000;
@@ -74,6 +75,7 @@ export function PwaUpdatePrompt({ onReload }: PwaUpdatePromptProps) {
       typeof window === 'undefined' ||
       typeof navigator === 'undefined' ||
       !('serviceWorker' in navigator) ||
+      isDesktopApp() ||
       !import.meta.env.PROD
     ) {
       return;

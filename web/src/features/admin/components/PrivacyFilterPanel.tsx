@@ -1,4 +1,5 @@
 import { type ChangeEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { isPlainEnterSubmit } from '@/lib/ime';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -123,7 +124,7 @@ function renderHighlightedText(text: string, hits: PrivacyHit[]): ReactNode {
     return <span className="whitespace-pre-wrap break-words">{text}</span>;
   }
   const runes = Array.from(text);
-  const sorted = [...hits].sort((a, b) => a.start - b.start);
+  const sorted = hits.toSorted((a, b) => a.start - b.start);
   const parts: ReactNode[] = [];
   let cursor = 0;
 
@@ -885,7 +886,7 @@ export function PrivacyFilterPanel({ onError }: PrivacyFilterPanelProps) {
             value={allowInput}
             onChange={(e) => setAllowInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (isPlainEnterSubmit(e)) {
                 e.preventDefault();
                 handleAddAllowlist();
               }

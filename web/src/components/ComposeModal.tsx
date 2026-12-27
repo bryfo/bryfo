@@ -41,6 +41,7 @@ import { getErrorSeverity, type ErrorSeverity } from '@/lib/api/errorFeedback';
 import { mailUxApi } from '@/lib/api/mailUx';
 import type { Draft, MailAccount, Template, UploadedBlob } from '@/lib/api/types';
 import { plainTextToHtml, sanitizeDraftBodyHtml, sanitizeQuotedMailHtml } from '@/lib/mailPrivacy';
+import { SafeQuotedHtmlPreview } from '@/lib/safeHtml';
 import { cn, formatBytes } from '@/lib/utils';
 import { commercialApi } from '@/shared/api/commercial';
 import { AddressChipInput, mergeAddressLists } from './AddressChipInput';
@@ -1629,9 +1630,9 @@ export function ComposeModal({
                         </div>
                       </div>
                       <CollapsibleMotion isOpen={quoteExpanded}>
-                        <div
+                        <SafeQuotedHtmlPreview
+                          html={quotedHtml}
                           className="mt-2 max-h-56 overflow-y-auto border-t border-border/70 pt-2 text-xs leading-relaxed text-muted [&_a]:text-accent [&_blockquote]:m-0 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3"
-                          dangerouslySetInnerHTML={{ __html: quotedHtml }}
                         />
                       </CollapsibleMotion>
                     </div>

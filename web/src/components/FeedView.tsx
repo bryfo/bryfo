@@ -288,6 +288,7 @@ function FeedSandboxedBody({
 
 interface FeedIssueCardProps {
   item: FeedItem;
+  deferRender?: boolean;
   showAccountBadge: boolean;
   resolvedTheme: 'light' | 'dark';
   imagesAllowed: boolean;
@@ -303,6 +304,7 @@ interface FeedIssueCardProps {
 
 function FeedIssueCard({
   item,
+  deferRender = false,
   showAccountBadge,
   resolvedTheme,
   imagesAllowed,
@@ -340,7 +342,12 @@ function FeedIssueCard({
   const isUnread = !item?.is_read;
 
   return (
-    <div className="overflow-hidden rounded-2xl bg-surface p-4 ring-1 ring-inset ring-border/60 sm:p-5">
+    <div
+      className={cn(
+        'overflow-hidden rounded-2xl bg-surface p-4 ring-1 ring-inset ring-border/60 sm:p-5',
+        deferRender && 'bryfo-deferred-card',
+      )}
+    >
       <article aria-label={item?.subject || t('mail:ai.noSubject')} className="space-y-3.5">
         <header className="space-y-3 border-b border-border/45 pb-3.5">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -782,12 +789,13 @@ export function FeedView({
             </div>
           ) : (
             <>
-              {items.map((item) => {
+              {items.map((item, idx) => {
                 const cardKey = item.message_id || item.thread_id;
                 return (
                   <FeedIssueCard
                     key={cardKey}
                     item={item}
+                    deferRender={idx >= 2}
                     showAccountBadge={activeScope === 'all'}
                     resolvedTheme={resolvedTheme}
                     imagesAllowed={allowedImageKeys.has(cardKey)}

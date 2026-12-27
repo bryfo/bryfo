@@ -225,7 +225,8 @@ export class WebBuildMonitor {
     const task = fetchFn('/version.json', {
       cache: 'no-store',
       credentials: 'same-origin',
-    })
+      priority: 'low',
+    } as RequestInit)
       .then(async (res) => {
         this.observeHeaders(res.headers);
         if (!res.ok) return;

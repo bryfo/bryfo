@@ -117,6 +117,28 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+    if (meta) {
+      meta.content = theme === 'light' || theme === 'dark' ? theme : 'light dark';
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'heroui-theme') {
+        const next = e.newValue === 'light' || e.newValue === 'dark' ? e.newValue : 'system';
+        setTheme(next);
+      } else if (e.key === SKIN_STORAGE_KEY && isValidSkin(e.newValue)) {
+        setSkinState(e.newValue);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [setTheme]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
     document.documentElement.setAttribute('data-skin', skin);
     try {
       localStorage.setItem(SKIN_STORAGE_KEY, skin);

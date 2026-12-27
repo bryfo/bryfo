@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isPlainEnterSubmit } from '@/lib/ime';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -101,7 +102,10 @@ export function LabelsSettingsPanel({ labels, onError, onChanged }: LabelsSettin
           value={newLabelName}
           onChange={(e) => setNewLabelName(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') void handleCreateLabel();
+            if (isPlainEnterSubmit(e)) {
+              e.preventDefault();
+              void handleCreateLabel();
+            }
           }}
           placeholder={t('settings:labels.inputPlaceholder')}
         />
@@ -744,8 +748,8 @@ export function DraftsSettingsPanel({ onOpenDraft, onCloseModal, onChanged }: Dr
           <FileText className="size-4" />
           {t('settings:drafts.localDraftsTitle', { count: draftsQuery.data?.drafts.length ?? 0 })}
         </div>
-        {[...((draftsQuery.data?.drafts ?? []) as DraftWithSendStatus[])]
-          .sort((a, b) => {
+        {((draftsQuery.data?.drafts ?? []) as DraftWithSendStatus[])
+          .toSorted((a, b) => {
             const af = a.send_status === 'failed' ? 0 : 1;
             const bf = b.send_status === 'failed' ? 0 : 1;
             return af - bf;

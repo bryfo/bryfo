@@ -11,6 +11,10 @@
     root.classList.remove('light', 'dark');
     root.classList.add(resolved);
     root.setAttribute('data-theme', resolved);
+    var colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+    if (colorSchemeMeta) {
+      colorSchemeMeta.content = stored === 'light' || stored === 'dark' ? stored : 'light dark';
+    }
     var skinMigrated = localStorage.getItem('bryfo-skin-v2') === '1';
     var rawSkin = localStorage.getItem('bryfo-skin');
     if (!skinMigrated) {

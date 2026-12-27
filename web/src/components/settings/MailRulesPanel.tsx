@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isPlainEnterSubmit } from '@/lib/ime';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -781,7 +782,7 @@ export function MailRulesPanel({ labels, onError, onChanged }: MailRulesPanelPro
                 value={newSender}
                 onChange={(e) => setNewSender(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
+                  if (isPlainEnterSubmit(e)) {
                     e.preventDefault();
                     void handleAddTrustedSender();
                   }

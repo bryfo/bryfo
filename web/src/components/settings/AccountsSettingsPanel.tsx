@@ -1,4 +1,5 @@
 import { type ChangeEvent, useEffect, useRef, useState } from 'react';
+import { isPlainEnterSubmit } from '@/lib/ime';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -903,7 +904,7 @@ export function AccountsSettingsPanel({
                           value={newAliasInput}
                           onChange={(e) => setNewAliasInput(e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
+                            if (isPlainEnterSubmit(e)) {
                               e.preventDefault();
                               handleAddSendAsAlias();
                             }

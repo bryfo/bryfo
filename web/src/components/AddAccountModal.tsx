@@ -18,6 +18,7 @@ import {
   toast,
 } from '@heroui/react';
 import { api, ApiError } from '@/lib/api/client';
+import { getDesktopBridge } from '@/lib/desktop/bridge';
 import type { MailOAuthProviderInfo, ProviderPreset } from '@/lib/api/types';
 import { cn } from '@/lib/utils';
 import {
@@ -391,14 +392,47 @@ export function AddAccountModal({
                 <Surface variant="secondary" className="rounded-2xl p-3 space-y-2">
                   <div className="text-xs font-medium text-muted">{t('mail:addAccount.oauthTitle')}</div>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {enabledOAuth.map((p) => (
-                      <a key={p.id} href={`/api/v1/accounts/oauth/${p.id}/start`} className="block">
-                        <Button fullWidth size="sm" variant="secondary">
-                          <ArrowUpRightFromSquare className="size-3.5" />
-                          {t('mail:addAccount.connectProvider', { name: p.name })}
-                        </Button>
-                      </a>
-                    ))}
+                    {enabledOAuth.map((p) => {
+                      const desktop = getDesktopBridge();
+                      if (desktop) {
+                        return (
+                          <Button
+                            key={p.id}
+                            fullWidth
+                            size="sm"
+                            variant="secondary"
+                            onPress={() => {
+                              setError(null);
+                              void api
+                                .startDesktopMailOAuth(p.id)
+                                .then(({ auth_url }) =>
+                                  desktop.startDesktopOAuth({
+                                    kind: 'mail',
+                                    provider: p.id,
+                                    authUrl: auth_url,
+                                  }),
+                                )
+                                .catch((err) => {
+                                  setError(
+                                    err instanceof Error ? err.message : t('mail:addAccount.connectFailed'),
+                                  );
+                                });
+                            }}
+                          >
+                            <ArrowUpRightFromSquare className="size-3.5" />
+                            {t('mail:addAccount.connectProvider', { name: p.name })}
+                          </Button>
+                        );
+                      }
+                      return (
+                        <a key={p.id} href={`/api/v1/accounts/oauth/${p.id}/start`} className="block">
+                          <Button fullWidth size="sm" variant="secondary">
+                            <ArrowUpRightFromSquare className="size-3.5" />
+                            {t('mail:addAccount.connectProvider', { name: p.name })}
+                          </Button>
+                        </a>
+                      );
+                    })}
                   </div>
                 </Surface>
               )}

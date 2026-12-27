@@ -8,10 +8,26 @@
   --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+:root {
+  color-scheme: light dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
 @layer base {
   :root {
     --tooltip-delay: 250ms;
     --tooltip-close-delay: 120ms;
+  }
+
+  html {
+    scroll-padding-bottom: calc(4rem + env(safe-area-inset-bottom, 0px));
   }
 
   html,
@@ -22,6 +38,25 @@
     background-color: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans);
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+}
+
+.bryfo-deferred-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 280px;
+}
+
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    min-block-size: 44px;
   }
 }
 
@@ -582,10 +617,12 @@ html[data-skin="contrast"].dark .bryfo-nav-active-pill {
   animation: bryfo-text-shimmer 1.8s linear infinite;
 }
 
-/* AI 对话滚动上下羽化渐变遮罩 */
-.bryfo-chat-scroll-mask {
-  mask-image: linear-gradient(to bottom, transparent 0, black 14px, black calc(100% - 14px), transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, black 14px, black calc(100% - 14px), transparent 100%);
+/* AI 对话滚动上下羽化渐变遮罩：规避 Chromium/Electron GPU 合成器 mask-image 黑块 Bug，保持透明无遮罩 */
+.bryfo-chat-scroll-mask,
+.scroll-shadow.scroll-shadow--fade {
+  animation: none !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
