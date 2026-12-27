@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -23,22 +22,17 @@ import (
 	"bryfo/internal/ai"
 	"bryfo/internal/ai/catalog"
 	"bryfo/internal/auth"
-	"bryfo/internal/billing"
 	"bryfo/internal/dbx"
 	"bryfo/internal/extras"
 	"bryfo/internal/i18n"
 	"bryfo/internal/mail"
-	"bryfo/internal/mailserver"
 	mcpserver "bryfo/internal/mcp"
-	"bryfo/internal/ops"
 	"bryfo/internal/queue"
 	"bryfo/internal/settings"
 	"bryfo/internal/sse"
 	"bryfo/internal/storage"
 	"bryfo/internal/tools"
 
-	sentry "github.com/getsentry/sentry-go"
-	sentryhttp "github.com/getsentry/sentry-go/http"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
@@ -57,9 +51,9 @@ type Server struct {
 	settingsSt     *settings.Store
 	queueCli       queue.Dispatcher
 	sseHub         *sse.Hub
-	opsSvc         *ops.Service
-	billingSvc     *billing.Service
-	mailserverSvc  *mailserver.Service
+	opsSvc         opsServicePtr
+	billingSvc     billingServicePtr
+	mailserverSvc  mailserverServicePtr
 	dedupStore     *storage.DedupStore
 	blobs          storage.Store
 	dbPool         *pgxpool.Pool
@@ -142,11 +136,7 @@ func NewRouter(
 			opt(s)
 		}
 	}
-	if s.mailSvc != nil && s.billingSvc != nil {
-		s.mailSvc.SetOnEmailSent(func(ctx context.Context, userID uuid.UUID) {
-			_ = s.billingSvc.RecordEmailSent(ctx, userID)
-		})
-	}
+	s.wireBillingMailHooks()
 
 	var trustedProxies []string
 	appPublicURL := ""
@@ -166,20 +156,7 @@ func NewRouter(
 	r.Use(s.accessLogAndIDORMiddleware(logger))
 	r.Use(LocaleMiddleware)
 	r.Use(middleware.Recoverer)
-	sentryMiddleware := sentryhttp.New(sentryhttp.Options{Repanic: true}).Handle
-	r.Use(func(next http.Handler) http.Handler {
-		withSentry := sentryMiddleware(next)
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if sentry.CurrentHub().Client() != nil {
-				withSentry.ServeHTTP(w, req)
-				return
-			}
-			next.ServeHTTP(w, req)
-		})
-	})
-	if s.opsSvc != nil {
-		r.Use(s.opsSvc.HTTPMiddleware)
-	}
+	s.useEnterpriseMiddlewares(r)
 	r.Use(CSRFMiddleware(appPublicURL))
 	r.Use(JSONBodyLimitMiddleware(MaxJSONBodyBytes))
 
@@ -195,13 +172,7 @@ func NewRouter(
 	s.registerOpsRoutes(r)
 
 	// Streamable HTTP MCP 服务端点（Bearer Token 鉴权 + 套餐权限门禁 + 紧急熔断守卫）
-	var mcpGuard mcpserver.MCPAccessChecker
-	if s.billingSvc != nil {
-		mcpGuard = s.billingSvc
-		if toolSvc != nil {
-			toolSvc.SetMCPAccessChecker(s.billingSvc.CheckMCPAllowed)
-		}
-	}
+	mcpGuard := s.mcpAccessChecker()
 	mcpHandler := s.mcpEndpointGuardMiddleware(mcpserver.NewHTTPHandlerWithGuard(authSvc, toolSvc, mcpGuard, logger))
 	r.Handle("/mcp", mcpHandler)
 	r.Handle("/mcp/*", mcpHandler)
@@ -247,14 +218,7 @@ func NewRouter(
 		// 需登录接口
 		r.Group(func(r chi.Router) {
 			// Ensure Cache-Control: no-store is present on mailserver paths even if auth/rate-limit rejects early.
-			r.Use(func(next http.Handler) http.Handler {
-				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-					if strings.HasPrefix(req.URL.Path, "/api/v1/mailserver") || strings.HasPrefix(req.URL.Path, "/api/v1/admin/mailserver") {
-						w.Header().Set("Cache-Control", "no-store")
-					}
-					next.ServeHTTP(w, req)
-				})
-			})
+			r.Use(s.mailserverNoStoreHeaderMiddleware)
 			r.Use(s.authSvc.RequireAuth)
 			r.Use(s.activityTrackingMiddleware)
 			r.Use(s.authenticatedKillSwitchMiddleware)
@@ -609,9 +573,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = s.authSvc.AcceptToS(r.Context(), user.ID, ver)
 	}
-	if s.billingSvc != nil {
-		_ = s.billingSvc.EnsureUserBilling(r.Context(), user.ID)
-	}
+	s.ensureUserBilling(r.Context(), user.ID)
 	uid := user.ID
 	s.recordAuditWithActor(r, &uid, user.Email, "auth.register", "user", user.ID.String(), "success", map[string]any{"open_registration": pol.OpenRegistration})
 	s.authSvc.SetSessionCookie(w, sess.SessionID)
@@ -792,9 +754,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if res.User != nil {
-		if s.billingSvc != nil {
-			_ = s.billingSvc.EnsureUserBilling(r.Context(), res.User.ID)
-		}
+		s.ensureUserBilling(r.Context(), res.User.ID)
 		uid := res.User.ID
 		s.recordAuditWithActor(r, &uid, res.User.Email, "auth.login", "session", "", "success", map[string]any{"method": "oidc"})
 	}
@@ -860,9 +820,7 @@ func (s *Server) handleDesktopOIDCExchange(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if res.User != nil {
-		if s.billingSvc != nil {
-			_ = s.billingSvc.EnsureUserBilling(r.Context(), res.User.ID)
-		}
+		s.ensureUserBilling(r.Context(), res.User.ID)
 		uid := res.User.ID
 		s.recordAuditWithActor(r, &uid, res.User.Email, "auth.login", "session", "", "success", map[string]any{"method": "oidc_desktop"})
 	}
@@ -921,9 +879,7 @@ func (s *Server) handleOIDCTOTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if user != nil {
-		if s.billingSvc != nil {
-			_ = s.billingSvc.EnsureUserBilling(r.Context(), user.ID)
-		}
+		s.ensureUserBilling(r.Context(), user.ID)
 		uid := user.ID
 		s.recordAuditWithActor(r, &uid, user.Email, "auth.login", "session", "", "success", map[string]any{"method": "oidc_totp"})
 	}

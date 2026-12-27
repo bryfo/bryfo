@@ -3,6 +3,7 @@ package dbx
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -12,6 +13,15 @@ import (
 // ErrNoRows is the unified sentinel returned when QueryRow finds no matching row on any dialect.
 var ErrNoRows = errors.New("dbx: no rows in result set")
 
+// ErrUniqueViolation is wrapped onto unique/primary-key constraint errors across PG and SQLite drivers.
+var ErrUniqueViolation = errors.New("dbx: unique constraint violation")
+
+// ErrForeignKeyViolation is wrapped onto foreign key constraint errors across PG and SQLite drivers.
+var ErrForeignKeyViolation = errors.New("dbx: foreign key constraint violation")
+
+// ErrRetryableLock is wrapped onto transient lock/busy/serialization errors across PG and SQLite drivers.
+var ErrRetryableLock = errors.New("dbx: retryable lock error")
+
 func normalizeErr(err error) error {
 	if err == nil {
 		return nil
@@ -19,7 +29,19 @@ func normalizeErr(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 		return ErrNoRows
 	}
-	return err
+	if errors.Is(err, ErrUniqueViolation) || errors.Is(err, ErrForeignKeyViolation) || errors.Is(err, ErrRetryableLock) {
+		return err
+	}
+	switch {
+	case IsUniqueViolation(err):
+		return fmt.Errorf("%w: %w", ErrUniqueViolation, err)
+	case IsForeignKeyViolation(err):
+		return fmt.Errorf("%w: %w", ErrForeignKeyViolation, err)
+	case IsRetryableLock(err):
+		return fmt.Errorf("%w: %w", ErrRetryableLock, err)
+	default:
+		return err
+	}
 }
 
 // IsNoRows reports whether err represents a missing row (dbx.ErrNoRows, pgx.ErrNoRows, or sql.ErrNoRows).
@@ -36,6 +58,9 @@ func IsUniqueViolation(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, ErrUniqueViolation) {
+		return true
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		return pgErr.Code == "23505"
@@ -48,6 +73,7 @@ func IsUniqueViolation(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "unique constraint failed") ||
+		strings.Contains(msg, "primary key constraint failed") ||
 		strings.Contains(msg, "duplicate key value violates unique constraint")
 }
 
@@ -55,6 +81,9 @@ func IsUniqueViolation(err error) bool {
 func IsForeignKeyViolation(err error) bool {
 	if err == nil {
 		return false
+	}
+	if errors.Is(err, ErrForeignKeyViolation) {
+		return true
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
@@ -74,6 +103,9 @@ func IsForeignKeyViolation(err error) bool {
 func IsRetryableLock(err error) bool {
 	if err == nil {
 		return false
+	}
+	if errors.Is(err, ErrRetryableLock) {
+		return true
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {

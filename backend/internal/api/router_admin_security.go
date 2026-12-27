@@ -1,3 +1,5 @@
+//go:build !mobile
+
 package api
 
 import (
@@ -53,40 +55,6 @@ func (s *Server) registerAdminBlueTeamRoutes(r chi.Router) {
 	// 审计动作枚举与 JSONL 流式取证导出
 	r.Get("/audit-logs/actions", s.handleAdminListAuditActions)
 	r.With(s.withAdminStepUp).Get("/audit-logs/export", s.handleAdminExportAuditLogs)
-}
-
-// ============================================================
-// 用户端在线设备管理 (/api/v1/security/sessions)
-// ============================================================
-
-func (s *Server) handleListMySessions(w http.ResponseWriter, r *http.Request) {
-	sess := auth.SessionFromContext(r.Context())
-	sessions, err := s.authSvc.ListUserSessions(r.Context(), sess.UserID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
-}
-
-func (s *Server) handleRevokeMySession(w http.ResponseWriter, r *http.Request) {
-	sess := auth.SessionFromContext(r.Context())
-	hash := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "hash")))
-	if hash == "" {
-		writeErr(w, http.StatusBadRequest, "session hash is required")
-		return
-	}
-	if err := s.authSvc.RevokeUserSessionByHash(r.Context(), sess.UserID, hash); err != nil {
-		s.recordAudit(r, "auth.session.revoke", "session", hash, "failure", map[string]any{"reason": err.Error()})
-		if errors.Is(err, auth.ErrSessionNotFound) {
-			writeErr(w, http.StatusNotFound, err.Error())
-			return
-		}
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	s.recordAudit(r, "auth.session.revoke", "session", hash, "success", nil)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // ============================================================
@@ -845,92 +813,4 @@ func (s *Server) handleAdminExportAuditLogs(w http.ResponseWriter, r *http.Reque
 		"sha256":   sumHex,
 		"filename": filename,
 	})
-}
-
-func parseAuditLogFilter(r *http.Request) (auth.AuditLogFilter, string) {
-	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	offset, _ := strconv.Atoi(q.Get("offset"))
-
-	action := strings.TrimSpace(q.Get("action"))
-	if strings.EqualFold(action, "all") {
-		action = ""
-	}
-	status := strings.TrimSpace(q.Get("status"))
-	if strings.EqualFold(status, "all") {
-		status = ""
-	}
-	ipAddr := strings.TrimSpace(q.Get("ip_address"))
-	if ipAddr == "" {
-		ipAddr = strings.TrimSpace(q.Get("ip"))
-	}
-	searchQ := strings.TrimSpace(q.Get("q"))
-	if searchQ == "" {
-		searchQ = strings.TrimSpace(q.Get("query"))
-	}
-
-	filter := auth.AuditLogFilter{
-		Action:        action,
-		Status:        status,
-		IPAddress:     ipAddr,
-		Query:         searchQ,
-		SessionIDHash: strings.ToLower(strings.TrimSpace(q.Get("session_id_hash"))),
-		Limit:         limit,
-		Offset:        offset,
-	}
-
-	if rawActor := strings.TrimSpace(q.Get("actor_user_id")); rawActor != "" {
-		uid, err := uuid.Parse(rawActor)
-		if err != nil {
-			return filter, "invalid actor_user_id"
-		}
-		filter.ActorUserID = &uid
-	}
-	if rawTokenID := strings.TrimSpace(q.Get("token_id")); rawTokenID != "" {
-		tid, err := uuid.Parse(rawTokenID)
-		if err != nil {
-			return filter, "invalid token_id"
-		}
-		filter.TokenID = &tid
-	}
-	if rawFrom := strings.TrimSpace(q.Get("from")); rawFrom != "" {
-		ts, ok := parseFlexibleAuditTime(rawFrom, false)
-		if !ok {
-			return filter, "invalid from timestamp"
-		}
-		filter.From = &ts
-	}
-	if rawTo := strings.TrimSpace(q.Get("to")); rawTo != "" {
-		ts, ok := parseFlexibleAuditTime(rawTo, true)
-		if !ok {
-			return filter, "invalid to timestamp"
-		}
-		filter.To = &ts
-	}
-	return filter, ""
-}
-
-func parseFlexibleAuditTime(raw string, endOfDay bool) (time.Time, bool) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return time.Time{}, false
-	}
-	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05", "2006-01-02T15:04"} {
-		if t, err := time.Parse(layout, raw); err == nil {
-			return t.UTC(), true
-		}
-	}
-	if d, err := time.Parse("2006-01-02", raw); err == nil {
-		if endOfDay {
-			return d.UTC().Add(24*time.Hour - time.Nanosecond), true
-		}
-		return d.UTC(), true
-	}
-	if unixVal, err := strconv.ParseInt(raw, 10, 64); err == nil && unixVal > 0 {
-		if unixVal > 1_000_000_000_000 {
-			return time.UnixMilli(unixVal).UTC(), true
-		}
-		return time.Unix(unixVal, 0).UTC(), true
-	}
-	return time.Time{}, false
 }

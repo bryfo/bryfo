@@ -3,6 +3,7 @@ package dbx
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,15 +72,15 @@ func TestSQLiteTypesRoundTripAndErrors(t *testing.T) {
 	}
 
 	// Unique constraint normalization.
-	if _, err := db.Exec(ctx, `INSERT INTO parents (id, email) VALUES ($1, $2)`, uuid.New(), "user@example.com"); !IsUniqueViolation(err) {
-		t.Fatalf("expected IsUniqueViolation, got %v", err)
+	if _, err := db.Exec(ctx, `INSERT INTO parents (id, email) VALUES ($1, $2)`, uuid.New(), "user@example.com"); !IsUniqueViolation(err) || !errors.Is(err, ErrUniqueViolation) {
+		t.Fatalf("expected IsUniqueViolation/ErrUniqueViolation, got %v", err)
 	}
 
 	// Foreign key enforcement (PRAGMA foreign_keys = ON).
 	if _, err := db.Exec(ctx, `
 		INSERT INTO items (id, parent_id, created_at) VALUES ($1, $2, $3)
-	`, uuid.New(), uuid.New(), NowUTC()); !IsForeignKeyViolation(err) {
-		t.Fatalf("expected IsForeignKeyViolation, got %v", err)
+	`, uuid.New(), uuid.New(), NowUTC()); !IsForeignKeyViolation(err) || !errors.Is(err, ErrForeignKeyViolation) {
+		t.Fatalf("expected IsForeignKeyViolation/ErrForeignKeyViolation, got %v", err)
 	}
 
 	// Full smart arg/scan roundtrip including RETURNING.
@@ -243,5 +244,24 @@ func TestSQLiteURIPathEncodingWithSpecialChars(t *testing.T) {
 	}
 	if _, err := os.Stat(dbFile); err != nil {
 		t.Fatalf("expected DB file created at exact path %q: %v", dbFile, err)
+	}
+}
+
+func TestNormalizeSQLiteDriverErrorMessages(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want error
+		fn   func(error) bool
+	}{
+		{"UNIQUE constraint failed: users.email", ErrUniqueViolation, IsUniqueViolation},
+		{"FOREIGN KEY constraint failed", ErrForeignKeyViolation, IsForeignKeyViolation},
+		{"database is locked", ErrRetryableLock, IsRetryableLock},
+		{"database table is locked", ErrRetryableLock, IsRetryableLock},
+	}
+	for _, tc := range cases {
+		got := normalizeErr(errors.New(tc.raw))
+		if !errors.Is(got, tc.want) || !tc.fn(got) {
+			t.Fatalf("normalizeErr(%q) = %v, want %v", tc.raw, got, tc.want)
+		}
 	}
 }

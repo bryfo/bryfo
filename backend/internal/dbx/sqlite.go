@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	_ "modernc.org/sqlite"
 )
 
 var sqliteMemSeq atomic.Uint64
@@ -26,8 +24,9 @@ type sqliteDB struct {
 	isMemory bool
 }
 
-// OpenSQLite opens a zero-CGO SQLite database via modernc.org/sqlite with WAL mode,
-// foreign keys enabled, busy_timeout, and a serialized single-writer + concurrent-reader pool.
+// OpenSQLite opens an SQLite database (modernc.org/sqlite on desktop/server,
+// mattn/go-sqlite3 via CGO on Android/iOS) with WAL mode, foreign keys enabled,
+// busy_timeout, and a serialized single-writer + concurrent-reader pool.
 func OpenSQLite(ctx context.Context, rawDSN string) (DB, error) {
 	dsn, isMemory, filePath, err := normalizeSQLiteDSN(rawDSN)
 	if err != nil {
@@ -41,7 +40,7 @@ func OpenSQLite(ctx context.Context, rawDSN string) (DB, error) {
 		}
 	}
 
-	writer, err := sql.Open("sqlite", dsn)
+	writer, err := sql.Open(sqliteDriverName, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("dbx.OpenSQLite: open writer: %w", err)
 	}
@@ -60,7 +59,7 @@ func OpenSQLite(ctx context.Context, rawDSN string) (DB, error) {
 		return &sqliteDB{writer: writer, reader: writer, isMemory: true}, nil
 	}
 
-	reader, err := sql.Open("sqlite", dsn)
+	reader, err := sql.Open(sqliteDriverName, dsn)
 	if err != nil {
 		_ = writer.Close()
 		return nil, fmt.Errorf("dbx.OpenSQLite: open reader: %w", err)
@@ -87,28 +86,11 @@ func normalizeSQLiteDSN(raw string) (dsn string, isMemory bool, filePath string,
 	lower := strings.ToLower(trimmed)
 	if lower == ":memory:" || lower == "sqlite://:memory:" || lower == "sqlite3://:memory:" || lower == "sqlite::memory:" {
 		id := sqliteMemSeq.Add(1)
-		memDSN := fmt.Sprintf(
-			"file:bryfo_mem_%d?mode=memory&cache=shared&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)",
-			id,
-		)
-		return memDSN, true, "", nil
+		return buildSQLiteMemoryDSN(id), true, "", nil
 	}
 
 	if strings.HasPrefix(lower, "file:") {
-		sep := "?"
-		if strings.Contains(trimmed, "?") {
-			sep = "&"
-		}
-		out := trimmed
-		if !strings.Contains(lower, "foreign_keys") {
-			out += sep + "_pragma=foreign_keys(1)"
-			sep = "&"
-		}
-		if !strings.Contains(lower, "busy_timeout") {
-			out += sep + "_pragma=busy_timeout(5000)"
-			sep = "&"
-		}
-		return out, strings.Contains(lower, "mode=memory"), "", nil
+		return applySQLiteFileURIOptions(trimmed, lower), strings.Contains(lower, "mode=memory"), "", nil
 	}
 
 	if strings.HasPrefix(lower, "sqlite://") {
@@ -131,25 +113,7 @@ func normalizeSQLiteDSN(raw string) (dsn string, isMemory bool, filePath string,
 		return "", false, "", fmt.Errorf("dbx.OpenSQLite: missing file path in %q", raw)
 	}
 
-	q := url.Values{}
-	if extraQuery != "" {
-		if parsed, pErr := url.ParseQuery(extraQuery); pErr == nil {
-			q = parsed
-		}
-	}
-	pragmas := []string{
-		"foreign_keys(1)",
-		"busy_timeout(5000)",
-		"journal_mode(WAL)",
-		"synchronous(NORMAL)",
-		"temp_store(MEMORY)",
-		"cache_size(-32000)",
-	}
-	for _, p := range pragmas {
-		q.Add("_pragma", p)
-	}
-	encodedPath := encodeSQLiteURIPath(filepath.ToSlash(filePath))
-	return "file:" + encodedPath + "?" + q.Encode(), false, filePath, nil
+	return buildSQLiteFileDSN(filePath, extraQuery), false, filePath, nil
 }
 
 // encodeSQLiteURIPath percent-encodes characters that carry special meaning in SQLite file: URIs

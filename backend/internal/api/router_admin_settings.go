@@ -1,3 +1,5 @@
+//go:build !mobile
+
 package api
 
 import (
@@ -37,70 +39,6 @@ func (s *Server) allowAdminPrivateEndpoints() bool {
 		return s.authSvc.Config().AIAllowPrivateEndpoints || s.authSvc.Config().MailAllowPrivateServers
 	}
 	return true
-}
-
-func (s *Server) oidcSeed() settings.OIDCSeed {
-	if s == nil || s.authSvc == nil || s.authSvc.Config() == nil {
-		return settings.OIDCSeed{}
-	}
-	cfg := s.authSvc.Config()
-	return settings.OIDCSeed{
-		Enabled:      cfg.OIDCEnabled,
-		AutoRegister: cfg.OIDCAutoRegister,
-		ProviderName: cfg.OIDCProviderName,
-		IssuerURL:    cfg.OIDCIssuerURL,
-		ClientID:     cfg.OIDCClientID,
-		ClientSecret: cfg.OIDCClientSecret,
-	}
-}
-
-func (s *Server) mailOAuthSeed() settings.MailOAuthSeed {
-	if s == nil || s.authSvc == nil || s.authSvc.Config() == nil {
-		return settings.MailOAuthSeed{}
-	}
-	cfg := s.authSvc.Config()
-	return settings.MailOAuthSeed{
-		GoogleClientID:        cfg.GoogleOAuthClientID,
-		GoogleClientSecret:    cfg.GoogleOAuthClientSecret,
-		MicrosoftClientID:     cfg.MicrosoftOAuthClientID,
-		MicrosoftClientSecret: cfg.MicrosoftOAuthClientSecret,
-	}
-}
-
-func (s *Server) objectStorageSeed() settings.ObjectStorageSeed {
-	if s == nil || s.authSvc == nil || s.authSvc.Config() == nil {
-		return settings.ObjectStorageSeed{Backend: "local", S3Region: "auto"}
-	}
-	cfg := s.authSvc.Config()
-	return settings.ObjectStorageSeed{
-		Backend:                cfg.StorageBackend,
-		S3Endpoint:             cfg.S3Endpoint,
-		S3Bucket:               cfg.S3Bucket,
-		S3Region:               cfg.S3Region,
-		S3AccessKeyID:          cfg.S3AccessKeyID,
-		S3SecretAccessKey:      cfg.S3SecretAccessKey,
-		S3ForcePathStyle:       cfg.S3ForcePathStyle,
-		S3PresignDownload:      cfg.S3PresignDownload,
-		OnDemandThresholdBytes: cfg.StorageOnDemandThresholdBytes,
-	}
-}
-
-func (s *Server) observabilitySeed() settings.ObservabilitySeed {
-	if s == nil || s.authSvc == nil || s.authSvc.Config() == nil {
-		return settings.ObservabilitySeed{
-			LogLevel:                       "info",
-			IDLEActiveWindowMinutes:        30,
-			IDLEOfflinePollIntervalMinutes: 15,
-		}
-	}
-	cfg := s.authSvc.Config()
-	return settings.ObservabilitySeed{
-		LogLevel:                       cfg.LogLevel,
-		SentryDSN:                      cfg.SentryDSN,
-		MetricsToken:                   cfg.MetricsToken,
-		IDLEActiveWindowMinutes:        cfg.IDLEActiveWindowMinutes,
-		IDLEOfflinePollIntervalMinutes: cfg.IDLEOfflinePollIntervalMinutes,
-	}
 }
 
 func writeSettingsSaveError(w http.ResponseWriter, err error) {

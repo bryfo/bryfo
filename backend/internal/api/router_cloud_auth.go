@@ -1,3 +1,5 @@
+//go:build !mobile
+
 package api
 
 import (
@@ -6,20 +8,7 @@ import (
 	"strings"
 
 	"bryfo/internal/auth"
-	"bryfo/internal/privacy"
 )
-
-func (s *Server) activityTrackingMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if sess := auth.SessionFromContext(r.Context()); sess != nil {
-			setRequestActorSession(r.Context(), sess)
-			if s.authSvc != nil {
-				s.authSvc.TouchUserActivity(r.Context(), sess.UserID)
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
-}
 
 func (s *Server) registerPublicCloudAuthRoutes(r interface {
 	Post(pattern string, h http.HandlerFunc)
@@ -141,88 +130,4 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAuditWithActor(r, nil, strings.TrimSpace(body.Email), "auth.password_reset", "user", "", "success", nil)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-func (s *Server) handleGetMyPrivacyConfig(w http.ResponseWriter, r *http.Request) {
-	sess := auth.SessionFromContext(r.Context())
-	overlay, err := s.aiSvc.GetUserPrivacyOverlay(r.Context(), sess.UserID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	billingEnabled := false
-	allowPersonalPrivacy := true
-	if s.billingSvc != nil {
-		billingEnabled = s.billingSvc.IsEnabled()
-		if billingEnabled {
-			if err := s.billingSvc.CheckPersonalPrivacyAllowed(r.Context(), sess.UserID); err != nil {
-				allowPersonalPrivacy = false
-			}
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"config":                 overlay,
-		"allow_personal_privacy": allowPersonalPrivacy,
-		"billing_enabled":        billingEnabled,
-	})
-}
-
-func (s *Server) handleSaveMyPrivacyConfig(w http.ResponseWriter, r *http.Request) {
-	sess := auth.SessionFromContext(r.Context())
-	if s.billingSvc != nil {
-		if err := s.billingSvc.CheckPersonalPrivacyAllowed(r.Context(), sess.UserID); err != nil {
-			if !writeBillingDomainError(w, err) {
-				writeErr(w, http.StatusInternalServerError, err.Error())
-			}
-			return
-		}
-	}
-	var body privacy.UserPrivacyOverlay
-	if err := decodeJSON(r, &body); err != nil {
-		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid json", nil)
-		return
-	}
-	saved, err := s.aiSvc.SaveUserPrivacyOverlay(r.Context(), sess.UserID, body)
-	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error(), nil)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"config": saved})
-}
-
-func (s *Server) handleTestMyPrivacyFilter(w http.ResponseWriter, r *http.Request) {
-	sess := auth.SessionFromContext(r.Context())
-	if s.billingSvc != nil {
-		if err := s.billingSvc.CheckPersonalPrivacyAllowed(r.Context(), sess.UserID); err != nil {
-			if !writeBillingDomainError(w, err) {
-				writeErr(w, http.StatusInternalServerError, err.Error())
-			}
-			return
-		}
-	}
-	var body struct {
-		Text         string                      `json:"text"`
-		Overlay      *privacy.UserPrivacyOverlay `json:"overlay"`
-		HighRiskOnly bool                        `json:"high_risk_only"`
-	}
-	if err := decodeJSON(r, &body); err != nil {
-		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid json", nil)
-		return
-	}
-	baseline, err := s.settingsSt.GetPrivacyConfig(r.Context())
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	overlay := body.Overlay
-	if overlay == nil {
-		overlay, _ = s.aiSvc.GetUserPrivacyOverlay(r.Context(), sess.UserID)
-	}
-	merged := privacy.MergeWithUserOverlay(baseline, overlay)
-	res, err := privacy.TryIt(r.Context(), merged, body.Text, body.HighRiskOnly)
-	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error(), nil)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
 }

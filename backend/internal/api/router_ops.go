@@ -1,3 +1,5 @@
+//go:build !mobile
+
 package api
 
 import (
@@ -8,46 +10,15 @@ import (
 	"net/http"
 	"strings"
 
-	"bryfo/internal/dbx"
 	"bryfo/internal/ops"
-	"bryfo/internal/storage"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/redis/go-redis/v9"
 )
-
-// RouterOption 允许以向后兼容的方式向 NewRouter 注入可选服务依赖。
-type RouterOption func(*Server)
 
 // WithOpsService 启用 HTTP 指标采集中间件、/metrics 与管理台系统状态接口。
 func WithOpsService(opsSvc *ops.Service) RouterOption {
 	return func(s *Server) {
 		s.opsSvc = opsSvc
-	}
-}
-
-// WithBlobStore 注入通用对象存储句柄（供自助注销时回收附件/原文引用）。
-func WithBlobStore(b storage.Store) RouterOption {
-	return func(s *Server) {
-		s.blobs = b
-	}
-}
-
-// WithReadinessDependencies 注入 /readyz 就绪检查所需的 Postgres、Valkey 与停机状态回调。
-func WithReadinessDependencies(pool *pgxpool.Pool, rdb *redis.Client, isShuttingDown func() bool) RouterOption {
-	return func(s *Server) {
-		s.dbPool = pool
-		s.rdb = rdb
-		s.isShuttingDown = isShuttingDown
-	}
-}
-
-// WithDBReadiness 注入 /readyz 就绪检查所需的双库 dbx.DB（SQLite 本地模式零 Redis 使用）与停机状态回调。
-func WithDBReadiness(database dbx.DB, isShuttingDown func() bool) RouterOption {
-	return func(s *Server) {
-		s.dbxDB = database
-		s.isShuttingDown = isShuttingDown
 	}
 }
 
