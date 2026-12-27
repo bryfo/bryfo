@@ -204,6 +204,25 @@ server {
 
 > **Tip**: Consider restricting `/metrics` at your reverse proxy or authenticating scrapes with a high-entropy `METRICS_TOKEN` Bearer header.
 
+### Android 14+ Passkeys (`/.well-known/assetlinks.json`)
+
+To enable native WebAuthn Passkeys in the Bryfo Android app (`dev.bryfo.mobile`, `minSdk 26`) against your `cloud` or `self_hosted` origin, serve a static Digital Asset Links file at `https://mail.example.com/.well-known/assetlinks.json` (`Content-Type: application/json`; note Bryfo already exempts existing `/.well-known/*` files from hidden-path `404` blocks):
+
+```json
+[
+  {
+    "relation": ["delegate_permission/common.get_login_creds"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "dev.bryfo.mobile",
+      "sha256_cert_fingerprints": ["AA:BB:CC:..."]
+    }
+  }
+]
+```
+
+Replace `AA:BB:CC:...` with the SHA-256 certificate fingerprint of the signing keystore configured for `.github/workflows/android-release.yml` (`ANDROID_KEYSTORE_BASE64`).
+
 ---
 
 ## 7. Observability: Prometheus, Alerts & Grafana

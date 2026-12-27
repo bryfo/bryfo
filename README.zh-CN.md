@@ -69,6 +69,7 @@
 | :--- | :--- |
 | **全协议多邮箱统一收件** | 支持标准 `IMAP/SMTP`（内置 Gmail、Outlook、飞书、腾讯企业邮、QQ、iCloud、Fastmail 预设）、Google / Microsoft `XOAUTH2`，以及内置 **Stalwart v1.2.1** JMAP 托管自建邮局控制面（`/admin/mailserver`）。支持 RFC 2177 `IDLE` 实时推送、有界流式同步（`fetchCmd.Next()`）、发送撤回（`0–30s`）、定时发送、无人回复跟进提醒（`等回复`）、陌生发件人准入门禁（`Screener`）、沉浸式订阅杂志阅读流（`The Feed`）、订阅体检与 RFC 8058 批量退订、规则引擎、邮件模板、线程私密备注、稍后处理（Snooze）与 iCal 日历回复（`METHOD:REPLY`）。 |
 | **多工作区桌面客户端（`desktop/`）** | 基于 Electron 隔离 `WebContentsView` 统一承载 **Bryfo 云端**、**自托管实例**（支持 PKCE OAuth 回跳与 TLS 证书指纹固定）与内置零 Redis **本地 SQLite** 工作区；支持 **网页端 → 本地端一键加密迁移**（Argon2id + AES-256-GCM 凭据库），通过 GitHub Releases（`desktop-release.yml`）分发跨平台安装包。 |
+| **原生 Android 客户端（`mobile/android/`）** | Kotlin 原生壳（`dev.bryfo.mobile`，`minSdk 26`）统一支持 **Bryfo 云端**、**自托管**与内嵌 `mobilecore.aar` 离线 **本地 SQLite** 工作区；集成 `WorkManager` 后台同步、验证码一键复制通知、网页端 → 本地端一键迁移、Android 14+ Passkeys（Digital Asset Links）与自动发布工作流（`android-release.yml`）。 |
 | **敏感信息不外发的 AI 辅助** | 发往云端大模型前，先经纯 Go 双向 PII 脱敏引擎（自动识别邮箱、手机号、GB 11643-1999 身份证号、Luhn 银行卡号、上下文验证码 `OTP`、API 密钥/JWT/PEM/数据库串、`IP`）及个人自定义 `UserPrivacyOverlay` 规则替换为占位符；映射表经 AES-256-GCM 加密暂存于 Valkey，流式响应经 `StreamUnmasker` 无缝还原。支持脱敏学习已发邮件个人写作风格、可选的收信自动预拟回复草稿（`is_ai_predraft`，仅存草稿、绝不自动发出）、每日早晚及即时 `AI 简报`（支持一键归档非待办邮件）、一句话自然语言生成过滤规则、平台模型池与 **0 点数消耗的用户自带 Key（BYOK）**。 |
 | **混合检索与原生 MCP (`/mcp`)** | 融合 `pg_trgm` 词法检索与 `pgvector` HNSW 向量检索（`vector` / `halfvec`），经 RRF（`k=60`）重排（`local` 模式下使用 SQLite FTS5），同时覆盖邮件正文与 `<= 2 MiB` 本地常见附件内容（`.txt`、`.csv`、`.html`、`.docx`、`.xlsx`、`.pptx`、`.pdf`）。内置 Streamable HTTP MCP 服务（`bryfo-mail` v0.2.0），提供 12 个邮件工具、4 级权限作用域（`read_only`、`draft_only`、`confirm_write` 人工审批、`full`）、`<untrusted_email_content>` 提示词注入隔离与 Token 级隐私过滤。 |
 | **纵深安全基线** | 套接字级 `netguard` 防 SSRF 与防 DNS 重绑定拨号器（用户 BYOK 强制锁定纯公网 `ForcePublicOnly`）、Argon2id 密码哈希、支持无停机 `bryfo rotate-keys` 轮换的多版本 AES-256-GCM `KeyRing`、**WebAuthn 通行密钥（Passkeys）**（无密登录、Step-Up 验证、Signal API `404` 同步清理与克隆检测）、防重放 TOTP 2FA、OIDC SSO、会话绑定 `X-Bryfo-Step-Up` 二次验证、`SandboxMediaCSP` 附件沙盒 + PDF.js `<canvas>` 隔离预览，以及 GDPR / 迁移包 `.zip` 导出与级联擦除。 |
@@ -153,10 +154,13 @@ make lint              # 运行 go vet ./... 与前端 tsc -b 类型检查
 make lint-desktop      # 运行 Electron 桌面端 TypeScript 类型检查
 make test              # 运行 Go 单元测试与 Vitest 前端测试
 make test-desktop      # 运行 Electron 桌面端 Vitest 测试
+make test-android      # 运行 mobilecore (sqlite_fts5,mobile) Go 测试与 Android Kotlin 单测
 make test-race         # 开启 -race 竞态检测运行 Go 测试
 make e2e               # 运行 Playwright 端到端 UI/UX 与安全测试套件
 make build             # 构建前端静态资源与 Go 单文件二进制 (bin/bryfo)
 make build-desktop     # 构建 Go 本地侧车与 Electron 桌面端产物
+make build-android-aar # 构建 mobilecore.aar 并同步 web/dist 至 mobile/android 资源目录
+make build-android-apk # 构建 Android APK（配置签名密钥时输出 release，否则输出 debug）
 ```
 
 ---

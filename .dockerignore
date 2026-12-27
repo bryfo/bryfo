@@ -15,6 +15,7 @@ Makefile
 docs
 deploy
 desktop
+mobile
 scripts
 web/node_modules
 web/dist

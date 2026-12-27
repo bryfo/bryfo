@@ -8,6 +8,14 @@ desktop/out/
 desktop/dist/
 desktop/release/
 desktop/resources/
+mobile/android/.gradle/
+mobile/android/**/build/
+mobile/android/local.properties
+mobile/android/app/libs/*.aar
+mobile/android/app/libs/*.jar
+mobile/android/app/src/main/assets/web-dist/
+*.keystore
+*.jks
 *.tsbuildinfo
 
 # Go build & test artifacts

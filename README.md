@@ -69,6 +69,7 @@ The entire application ships under the **MIT License** and supports three runtim
 | :--- | :--- |
 | **Unified Multi-Account Mail** | Standard `IMAP/SMTP` (built-in presets for Gmail, Outlook, Lark, QQ, iCloud, Fastmail) + Google & Microsoft `XOAUTH2` + optional **Stalwart v1.2.1** JMAP managed mailserver control plane (`/admin/mailserver`). Includes RFC 2177 `IDLE` push, bounded streaming ingest (`fetchCmd.Next()`), undo send (`0–30s`), scheduled send, no-reply follow-up reminders (`Awaiting Reply`), optional first-time sender `Screener`, distraction-free newsletter magazine stream (`The Feed`), bulk RFC 8058 unsubscribe & cleanup, filter rules, templates, private thread notes, snoozing, and iCal RSVP (`METHOD:REPLY`). |
 | **Multi-Workspace Desktop Client (`desktop/`)** | Electron client uniting **Bryfo Cloud**, **Self-Hosted** instances (with PKCE OAuth handoff & per-host TLS cert pinning), and the embedded zero-Redis **Local SQLite** engine in isolated `WebContentsView` sessions. Includes **one-click Web → Local encrypted migration** (Argon2id + AES-256-GCM credential vault) and cross-platform installers published via GitHub Releases (`desktop-release.yml`). |
+| **Native Android Client (`mobile/android/`)** | Kotlin shell (`dev.bryfo.mobile`, `minSdk 26`) supporting **Bryfo Cloud**, **Self-Hosted**, and offline **Local SQLite** via embedded `mobilecore.aar`. Includes `WorkManager` background sync, one-click OTP copy notifications, one-click Web → Local migration, Android 14+ Passkeys (Digital Asset Links), and signed/debug APK & AAB releases (`android-release.yml`). |
 | **AI Without Raw PII Exposure** | Outbound prompts pass through a pure-Go bidirectional PII redaction engine (`EMAIL`, `PHONE`, GB 11643-1999 `ID_CARD`, Luhn `BANK_CARD`, context-gated `OTP`, `SECRET` tokens/JWT/PEM/DB URIs, `IP`) plus custom `UserPrivacyOverlay` rules. Placeholders are stored in AES-256-GCM encrypted Valkey session maps and restored live via `StreamUnmasker`. Includes PII-redacted personal writing style learning from `Sent` mail, opt-in draft-only auto pre-drafted replies (`is_ai_predraft`, never auto-sent), twice-daily & on-demand `AI Briefs` with one-click low-priority batch archive, plain-English rule generation, site-managed models, and **0-credit user BYOK**. |
 | **Hybrid Search & Native MCP (`/mcp`)** | Fuses `pg_trgm` lexical search with `pgvector` HNSW cosine similarity (`vector` / `halfvec`) via Reciprocal Rank Fusion (`k=60`) — or SQLite FTS5 in `local` mode — indexing message bodies and bounded local attachments (`<= 2 MiB` `.txt`, `.csv`, `.html`, `.docx`, `.xlsx`, `.pptx`, `.pdf`). Built-in Streamable HTTP MCP server (`bryfo-mail` v0.2.0) exposes 12 tools across 4 scopes (`read_only`, `draft_only`, `confirm_write` human approval, `full`) with `<untrusted_email_content>` prompt-injection isolation. |
 | **Defense-in-Depth Security** | Socket-level `netguard` SSRF & anti-DNS-rebinding dialer (unconditional `ForcePublicOnly` on user BYOK), Argon2id password hashing, multi-key AES-256-GCM `KeyRing` with zero-downtime `bryfo rotate-keys`, **WebAuthn Passkeys** (passwordless sign-in, Step-Up, Signal API `404` cleanup & clone detection), TOTP 2FA with replay guard, OIDC SSO, session-bound `X-Bryfo-Step-Up` elevation, `SandboxMediaCSP` + PDF.js Web Worker `<canvas>` previews, and GDPR / migration `.zip` export & cascade erasure. |
@@ -151,10 +152,13 @@ make lint              # go vet ./... + frontend tsc -b
 make lint-desktop      # Electron desktop main & renderer TypeScript check
 make test              # Go unit suite + Vitest frontend suite
 make test-desktop      # Electron desktop Vitest suite
+make test-android      # mobilecore (sqlite_fts5,mobile) Go tests + Android Kotlin unit tests
 make test-race         # Go test suite with -race enabled
 make e2e               # Playwright end-to-end UI/UX & security smoke suite
 make build             # Production web assets + Go binary at bin/bryfo
 make build-desktop     # Build Go local sidecar + Electron desktop bundle
+make build-android-aar # Build mobilecore.aar + sync web/dist into mobile/android assets
+make build-android-apk # Build Android APKs (signed release if keystore configured, else debug)
 ```
 
 ---

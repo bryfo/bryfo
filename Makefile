@@ -11,7 +11,7 @@ DEV_DATABASE_URL ?= postgres://bryfo:bryfo-dev-password@127.0.0.1:5432/bryfo?ssl
 DEV_REDIS_ADDR ?= 127.0.0.1:6379
 DEV_ENC_KEYS ?= 1:ZGV2LWxvY2FsLW9ubHktMzItYnl0ZS1hZXMta2V5LTE=
 
-.PHONY: help dev-infra dev-infra-down dev-backend dev-frontend dev-desktop test test-race test-desktop build build-desktop lint lint-desktop migrate-status migrate-dry-run e2e e2e-install backup restore clean
+.PHONY: help dev-infra dev-infra-down dev-backend dev-frontend dev-desktop test test-race test-desktop test-android build build-desktop build-android-aar build-android-apk lint lint-desktop migrate-status migrate-dry-run e2e e2e-install backup restore clean
 
 help: ## Show available developer targets
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -49,6 +49,10 @@ test: ## Run Go unit tests and frontend Vitest suite
 test-desktop: ## Run Electron desktop Vitest suite
 	cd desktop && $(PNPM) test
 
+test-android: ## Run mobilecore mobile-tag Go tests and Android Kotlin unit tests
+	cd backend && GOFLAGS="$(GOFLAGS)" $(GO) test -tags "sqlite_fts5 mobile" -count=1 ./pkg/mobilecore/...
+	cd mobile/android && ./gradlew testDebugUnitTest --no-daemon
+
 test-race: ## Run Go test suite with the race detector
 	cd backend && GOFLAGS="$(GOFLAGS)" $(GO) test -race -count=1 ./...
 
@@ -59,6 +63,17 @@ build: ## Build frontend assets and Go binary to bin/bryfo
 
 build-desktop: ## Build desktop Go sidecar and Electron desktop bundle
 	cd desktop && $(PNPM) build:sidecar && $(PNPM) build
+
+build-android-aar: ## Build mobilecore.aar and sync web/dist into mobile/android assets
+	bash mobile/android/scripts/build-aar.sh
+
+build-android-apk: ## Build Android APKs (debug by default; signed release when ANDROID_KEYSTORE_PATH is set)
+	cd mobile/android && \
+		if [ -n "$${ANDROID_KEYSTORE_PATH:-}" ]; then \
+			./gradlew assembleRelease -PbryfoAbiSplit=true --no-daemon; \
+		else \
+			./gradlew assembleDebug -PbryfoAbiSplit=true --no-daemon; \
+		fi
 
 migrate-status: ## Show database migration status and checksum verification
 	cd backend && \
