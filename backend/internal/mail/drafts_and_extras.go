@@ -12,11 +12,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"bryfo/internal/dbx"
 	"bryfo/internal/storage"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 type UploadedBlob struct {
@@ -198,10 +198,10 @@ func (s *Service) UploadAttachment(ctx context.Context, userID uuid.UUID, filena
 
 	var out UploadedBlob
 	err = s.db.QueryRow(ctx, `
-		INSERT INTO upload_blobs (user_id, filename, content_type, size_bytes, blob_key)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO upload_blobs (id, user_id, filename, content_type, size_bytes, blob_key, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id, filename, content_type, size_bytes
-	`, userID, filename, contentType, int64(len(data)), blobKey).Scan(
+	`, uuid.New(), userID, filename, contentType, int64(len(data)), blobKey, dbx.NowUTC()).Scan(
 		&out.ID, &out.Filename, &out.ContentType, &out.SizeBytes,
 	)
 	if err != nil {
@@ -216,12 +216,13 @@ func (s *Service) checkOutgoingAttachmentSize(ctx context.Context, userID uuid.U
 	if s.db == nil || len(ids) == 0 {
 		return nil
 	}
+	inClause, idArgs, _ := inUUIDClause(s.db.Dialect(), "id", 2, ids)
 	var totalBytes int64
 	if err := s.db.QueryRow(ctx, `
 		SELECT COALESCE(SUM(size_bytes), 0)
 		FROM upload_blobs
-		WHERE user_id = $1 AND id = ANY($2)
-	`, userID, ids).Scan(&totalBytes); err != nil {
+		WHERE user_id = $1 AND `+inClause+`
+	`, append([]any{userID}, idArgs...)...).Scan(&totalBytes); err != nil {
 		return fmt.Errorf("mail.checkOutgoingAttachmentSize: %w", err)
 	}
 	if totalBytes > maxTotalOutgoingAttachmentBytes {
@@ -250,11 +251,12 @@ func (s *Service) buildOutgoingSearchText(
 	var attTexts []string
 
 	if s.db != nil && len(uploadIDs) > 0 {
+		inClause, idArgs, _ := inUUIDClause(s.db.Dialect(), "id", 2, uploadIDs)
 		rows, err := s.db.Query(ctx, `
 			SELECT filename, content_type, size_bytes, blob_key
 			FROM upload_blobs
-			WHERE user_id = $1 AND id = ANY($2)
-		`, userID, uploadIDs)
+			WHERE user_id = $1 AND `+inClause+`
+		`, append([]any{userID}, idArgs...)...)
 		if err == nil {
 			for rows.Next() {
 				var fname, ctype, bkey string
@@ -300,11 +302,12 @@ func (s *Service) loadOutgoingAttachments(ctx context.Context, userID uuid.UUID,
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	inClause, idArgs, _ := inUUIDClause(s.db.Dialect(), "id", 2, ids)
 	rows, err := s.db.Query(ctx, `
 		SELECT filename, content_type, blob_key, size_bytes
 		FROM upload_blobs
-		WHERE user_id = $1 AND id = ANY($2)
-	`, userID, ids)
+		WHERE user_id = $1 AND `+inClause+`
+	`, append([]any{userID}, idArgs...)...)
 	if err != nil {
 		return nil, fmt.Errorf("mail.loadOutgoingAttachments: %w", err)
 	}
@@ -350,15 +353,15 @@ func (s *Service) ensureLocalFolder(ctx context.Context, userID, accountID uuid.
 	if err == nil {
 		return id, nil
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	if !dbx.IsNoRows(err) {
 		return uuid.Nil, err
 	}
 	err = s.db.QueryRow(ctx, `
-		INSERT INTO folders (user_id, account_id, remote_path, display_name, role)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO folders (id, user_id, account_id, remote_path, display_name, role)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (account_id, remote_path) DO UPDATE SET role = EXCLUDED.role
 		RETURNING id
-	`, userID, accountID, defaultPath, displayName, role).Scan(&id)
+	`, uuid.New(), userID, accountID, defaultPath, displayName, role).Scan(&id)
 	return id, err
 }
 
@@ -393,23 +396,27 @@ func normalizeOutgoingRefs(inReplyTo string, references []string) (string, []str
 
 // lookupExistingReplyThreadTx finds an existing tenant-owned thread for an outgoing reply
 // using In-Reply-To / References message IDs (or derived msg: thread_key).
-func lookupExistingReplyThreadTx(ctx context.Context, tx pgx.Tx, userID, accountID uuid.UUID, inReplyTo string, references []string) (uuid.UUID, error) {
+func lookupExistingReplyThreadTx(ctx context.Context, tx dbx.Tx, userID, accountID uuid.UUID, inReplyTo string, references []string) (uuid.UUID, error) {
 	normReply, normRefs := normalizeOutgoingRefs(inReplyTo, references)
 	candidates := CollectCandidateRefIDs("", normReply, normRefs)
 	if len(candidates) == 0 {
 		return uuid.Nil, nil
 	}
+	inClause, refArgs, _ := inStringClause(tx.Dialect(), "rfc_message_id", 3, candidates)
+	qArgs := make([]any, 0, 2+len(refArgs))
+	qArgs = append(qArgs, userID, accountID)
+	qArgs = append(qArgs, refArgs...)
 	var threadID uuid.UUID
 	err := tx.QueryRow(ctx, `
 		SELECT thread_id FROM messages
-		WHERE user_id = $1 AND account_id = $2 AND rfc_message_id = ANY($3)
+		WHERE user_id = $1 AND account_id = $2 AND `+inClause+`
 		ORDER BY sent_at DESC
 		LIMIT 1
-	`, userID, accountID, candidates).Scan(&threadID)
+	`, qArgs...).Scan(&threadID)
 	if err == nil && threadID != uuid.Nil {
 		return threadID, nil
 	}
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err != nil && !dbx.IsNoRows(err) {
 		return uuid.Nil, err
 	}
 	derivedKey := DeriveThreadKey("", normReply, normRefs, "")
@@ -422,7 +429,7 @@ func lookupExistingReplyThreadTx(ctx context.Context, tx pgx.Tx, userID, account
 		if err == nil && threadID != uuid.Nil {
 			return threadID, nil
 		}
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil && !dbx.IsNoRows(err) {
 			return uuid.Nil, err
 		}
 	}
@@ -433,7 +440,7 @@ func lookupExistingReplyThreadTx(ctx context.Context, tx pgx.Tx, userID, account
 // match an existing message on the same account, or creates a new thread when starting a new conversation.
 func resolveOutgoingThreadTx(
 	ctx context.Context,
-	tx pgx.Tx,
+	tx dbx.Tx,
 	userID, accountID uuid.UUID,
 	fromName, fromEmail, subject, snippet, inReplyTo string,
 	references []string,
@@ -456,36 +463,37 @@ func resolveOutgoingThreadTx(
 		}
 	}
 	partJSON, _ := json.Marshal([]Address{{Name: fromName, Email: fromEmail}})
+	now := dbx.NowUTC()
 	var threadID uuid.UUID
 	err = tx.QueryRow(ctx, `
 		INSERT INTO threads (
-			user_id, account_id, thread_key, subject, snippet,
-			participants_json, primary_sender, primary_role, last_message_at
+			id, user_id, account_id, thread_key, subject, snippet,
+			participants_json, primary_sender, primary_role, last_message_at, created_at, updated_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, 'drafts', now())
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'drafts', $9, $9, $9)
 		ON CONFLICT (account_id, thread_key) DO UPDATE
 			SET thread_key = EXCLUDED.thread_key
 		RETURNING id
-	`, userID, accountID, threadKey, subject, snippet, partJSON, fromEmail).Scan(&threadID)
+	`, uuid.New(), userID, accountID, threadKey, subject, snippet, json.RawMessage(partJSON), fromEmail, now).Scan(&threadID)
 	if err != nil {
 		return uuid.Nil, err
 	}
 	return threadID, nil
 }
 
-func validateThreadOwnershipTx(ctx context.Context, tx pgx.Tx, threadID, userID, accountID uuid.UUID) error {
+func validateThreadOwnershipTx(ctx context.Context, tx dbx.Tx, threadID, userID, accountID uuid.UUID) error {
 	var one int
 	err := tx.QueryRow(ctx, `
 		SELECT 1 FROM threads
 		WHERE id = $1 AND user_id = $2 AND account_id = $3
 	`, threadID, userID, accountID).Scan(&one)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return ErrNotFound
 	}
 	return err
 }
 
-func cleanupOrRecomputeThreadTx(ctx context.Context, tx pgx.Tx, userID, threadID uuid.UUID) error {
+func cleanupOrRecomputeThreadTx(ctx context.Context, tx dbx.Tx, userID, threadID uuid.UUID) error {
 	if threadID == uuid.Nil {
 		return nil
 	}
@@ -554,28 +562,29 @@ func (s *Service) CreateDraft(ctx context.Context, userID uuid.UUID, in DraftInp
 	searchText := s.buildOutgoingSearchText(ctx, userID, in.Subject, Address{Name: acc.DisplayName, Email: fromEmail}, toAddrs, searchBody, attIDs, nil)
 	var draftID uuid.UUID
 	var updatedAt time.Time
+	now := dbx.NowUTC()
 	err = tx.QueryRow(ctx, `
 		INSERT INTO messages (
-			user_id, account_id, thread_id, folder_id,
+			id, user_id, account_id, thread_id, folder_id,
 			in_reply_to, references_ids,
 			from_name, from_email, from_alias, to_json, cc_json, bcc_json,
 			subject, snippet, body_text, body_html_clean, search_text,
-			is_read, is_draft, send_status, attachment_ids, sent_at
+			is_read, is_draft, send_status, attachment_ids, sent_at, received_at
 		)
 		VALUES (
-			$1,$2,$3,$4,
-			$5,$6,
-			$7,$8,$9,$10,$11,$12,
-			$13,$14,$15,$16,$17,
-			TRUE, TRUE, 'draft', $18, now()
+			$1,$2,$3,$4,$5,
+			$6,$7,
+			$8,$9,$10,$11,$12,$13,
+			$14,$15,$16,$17,$18,
+			TRUE, TRUE, 'draft', $19, $20, $20
 		)
 		RETURNING id, received_at
 	`,
-		userID, acc.ID, threadID, folderID,
+		uuid.New(), userID, acc.ID, threadID, folderID,
 		normReply, refs,
-		acc.DisplayName, fromEmail, cleanAlias, toJSON, ccJSON, bccJSON,
+		acc.DisplayName, fromEmail, cleanAlias, json.RawMessage(toJSON), json.RawMessage(ccJSON), json.RawMessage(bccJSON),
 		in.Subject, snippet, in.BodyText, cleanHTML, searchText,
-		attIDs,
+		attIDs, now,
 	).Scan(&draftID, &updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("mail.CreateDraft: insert message: %w", err)
@@ -642,14 +651,13 @@ func (s *Service) UpdateDraft(ctx context.Context, userID, draftID uuid.UUID, in
 		       COALESCE(in_reply_to, ''), references_ids, attachment_ids,
 		       COALESCE(schedule_token, ''), COALESCE(undo_token, '')
 		FROM messages
-		WHERE id = $1 AND user_id = $2 AND is_draft = TRUE AND COALESCE(send_status, 'draft') IN ('draft', 'failed')
-		FOR UPDATE
-	`, draftID, userID).Scan(
+		WHERE id = $1 AND user_id = $2 AND is_draft = TRUE AND COALESCE(send_status, 'draft') IN ('draft', 'failed')`+tx.Dialect().ForUpdate(),
+		draftID, userID).Scan(
 		&accID, &oldThreadID, &fromName, &fromEmail, &curAlias,
 		&curInReplyTo, &curRefs, &prevAttIDs,
 		&prevSchedToken, &prevUndoToken,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -688,6 +696,7 @@ func (s *Service) UpdateDraft(ctx context.Context, userID, draftID uuid.UUID, in
 	searchBody := effectiveSearchBodyText(in.BodyText, cleanHTML)
 	searchText := s.buildOutgoingSearchText(ctx, userID, in.Subject, Address{Name: fromName, Email: fromEmail}, toAddrs, searchBody, attIDs, nil)
 	var updatedAt time.Time
+	now := dbx.NowUTC()
 	err = tx.QueryRow(ctx, `
 		UPDATE messages
 		SET thread_id = $1,
@@ -698,19 +707,19 @@ func (s *Service) UpdateDraft(ctx context.Context, userID, draftID uuid.UUID, in
 		    search_text = $14, attachment_ids = $15,
 		    is_ai_predraft = FALSE,
 		    send_status = 'draft', send_error = NULL, scheduled_send_at = NULL, undo_token = NULL, schedule_token = NULL,
-		    sent_at = now()
+		    sent_at = $18
 		WHERE id = $16 AND user_id = $17 AND is_draft = TRUE AND COALESCE(send_status, 'draft') IN ('draft', 'failed')
 		RETURNING sent_at
 	`,
 		targetThreadID,
 		fromName, fromEmail, cleanAlias,
-		toJSON, ccJSON, bccJSON,
+		json.RawMessage(toJSON), json.RawMessage(ccJSON), json.RawMessage(bccJSON),
 		normReply, refs,
 		in.Subject, snippet, in.BodyText, cleanHTML,
 		searchText, attIDs,
-		draftID, userID,
+		draftID, userID, now,
 	).Scan(&updatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -724,39 +733,9 @@ func (s *Service) UpdateDraft(ctx context.Context, userID, draftID uuid.UUID, in
 			removedAttIDs = append(removedAttIDs, oldID)
 		}
 	}
-	var removedBlobKeys []string
-	var freedBytes int64
-	if len(removedAttIDs) > 0 {
-		uRows, qErr := tx.Query(ctx, `
-			DELETE FROM upload_blobs ub
-			WHERE ub.user_id = $1
-			  AND ub.id = ANY($2)
-			  AND NOT EXISTS (
-				SELECT 1 FROM messages m
-				WHERE m.user_id = $1 AND ub.id = ANY(m.attachment_ids)
-			  )
-			RETURNING ub.blob_key, ub.size_bytes
-		`, userID, removedAttIDs)
-		if qErr == nil {
-			for uRows.Next() {
-				var k string
-				var sz int64
-				if uRows.Scan(&k, &sz) == nil {
-					if k != "" {
-						removedBlobKeys = append(removedBlobKeys, k)
-					}
-					freedBytes += sz
-				}
-			}
-			uRows.Close()
-		}
-	}
+	removedBlobKeys, freedBytes := deleteUnreferencedUploadBlobsTx(ctx, tx, userID, removedAttIDs, nil, nil, uuid.Nil)
 	if freedBytes > 0 {
-		_, _ = tx.Exec(ctx, `
-			UPDATE users
-			SET storage_used_bytes = GREATEST(0, COALESCE(storage_used_bytes, 0) - $2)
-			WHERE id = $1
-		`, userID, freedBytes)
+		_ = deductUserStorageTx(ctx, tx, userID, freedBytes)
 	}
 
 	if oldThreadID != targetThreadID {
@@ -820,10 +799,9 @@ func (s *Service) DeleteDraft(ctx context.Context, userID, draftID uuid.UUID) er
 	err = tx.QueryRow(ctx, `
 		SELECT thread_id, attachment_ids, COALESCE(schedule_token, ''), COALESCE(undo_token, '')
 		FROM messages
-		WHERE id = $1 AND user_id = $2 AND is_draft = TRUE AND COALESCE(send_status, 'draft') IN ('draft', 'failed')
-		FOR UPDATE
-	`, draftID, userID).Scan(&threadID, &attIDs, &prevSchedToken, &prevUndoToken)
-	if errors.Is(err, pgx.ErrNoRows) {
+		WHERE id = $1 AND user_id = $2 AND is_draft = TRUE AND COALESCE(send_status, 'draft') IN ('draft', 'failed')`+tx.Dialect().ForUpdate(),
+		draftID, userID).Scan(&threadID, &attIDs, &prevSchedToken, &prevUndoToken)
+	if dbx.IsNoRows(err) {
 		return ErrNotFound
 	}
 	if err != nil {
@@ -845,36 +823,12 @@ func (s *Service) DeleteDraft(ctx context.Context, userID, draftID uuid.UUID) er
 
 	// Clean up upload_blobs no longer referenced by any remaining message.
 	if len(attIDs) > 0 {
-		rows, qErr := tx.Query(ctx, `
-			DELETE FROM upload_blobs ub
-			WHERE ub.user_id = $1
-			  AND ub.id = ANY($2)
-			  AND NOT EXISTS (
-				SELECT 1 FROM messages m
-				WHERE m.user_id = $1 AND ub.id = ANY(m.attachment_ids)
-			  )
-			RETURNING ub.blob_key, ub.size_bytes
-		`, userID, attIDs)
-		if qErr == nil {
-			for rows.Next() {
-				var k string
-				var sz int64
-				if rows.Scan(&k, &sz) == nil {
-					if k != "" {
-						blobsToDelete = append(blobsToDelete, k)
-					}
-					freedBytes += sz
-				}
-			}
-			rows.Close()
-		}
+		extraKeys, extraFreed := deleteUnreferencedUploadBlobsTx(ctx, tx, userID, attIDs, nil, nil, uuid.Nil)
+		blobsToDelete = append(blobsToDelete, extraKeys...)
+		freedBytes += extraFreed
 	}
 	if freedBytes > 0 {
-		_, _ = tx.Exec(ctx, `
-			UPDATE users
-			SET storage_used_bytes = GREATEST(0, COALESCE(storage_used_bytes, 0) - $2)
-			WHERE id = $1
-		`, userID, freedBytes)
+		_ = deductUserStorageTx(ctx, tx, userID, freedBytes)
 	}
 
 	// 如果该线程下已无其他消息，一并删除空线程
@@ -912,13 +866,15 @@ func (s *Service) hydrateDraftSliceAttachments(ctx context.Context, userID uuid.
 		draftIDs = append(draftIDs, out[i].ID)
 	}
 
+	d := s.db.Dialect()
 	if len(allAttIDs) > 0 {
 		attByID := make(map[uuid.UUID]AttachmentMeta, len(allAttIDs))
+		uClause, uArgs, _ := inUUIDClause(d, "id", 2, allAttIDs)
 		if uRows, uErr := s.db.Query(ctx, `
 			SELECT id, filename, content_type, size_bytes
 			FROM upload_blobs
-			WHERE user_id = $1 AND id = ANY($2)
-		`, userID, allAttIDs); uErr == nil {
+			WHERE user_id = $1 AND `+uClause+`
+		`, append([]any{userID}, uArgs...)...); uErr == nil {
 			for uRows.Next() {
 				var m AttachmentMeta
 				if uRows.Scan(&m.ID, &m.Filename, &m.ContentType, &m.SizeBytes) == nil {
@@ -938,12 +894,13 @@ func (s *Service) hydrateDraftSliceAttachments(ctx context.Context, userID uuid.
 	}
 
 	if len(draftIDs) > 0 {
+		aClause, aArgs, _ := inUUIDClause(d, "message_id", 2, draftIDs)
 		if aRows, aErr := s.db.Query(ctx, `
 			SELECT id, message_id, filename, content_type, size_bytes, COALESCE(content_id, ''), is_inline, COALESCE(stored_remotely, FALSE)
 			FROM attachments
-			WHERE user_id = $1 AND message_id = ANY($2)
+			WHERE user_id = $1 AND `+aClause+`
 			ORDER BY created_at ASC
-		`, userID, draftIDs); aErr == nil {
+		`, append([]any{userID}, aArgs...)...); aErr == nil {
 			byMsg := make(map[uuid.UUID][]AttachmentMeta)
 			for aRows.Next() {
 				var a AttachmentMeta
@@ -1091,15 +1048,15 @@ func (s *Service) ScheduleEmail(ctx context.Context, userID uuid.UUID, req SendR
 
 	var msgID, threadID uuid.UUID
 	var prevSchedToken, prevUndoToken string
+	now := dbx.NowUTC()
 	if req.DraftID != nil && *req.DraftID != uuid.Nil {
 		var oldThreadID uuid.UUID
 		err = tx.QueryRow(ctx, `
 			SELECT thread_id, COALESCE(schedule_token, ''), COALESCE(undo_token, '')
 			FROM messages
-			WHERE id = $1 AND user_id = $2 AND is_draft = TRUE AND COALESCE(send_status, 'draft') IN ('draft', 'failed', 'scheduled')
-			FOR UPDATE
-		`, *req.DraftID, userID).Scan(&oldThreadID, &prevSchedToken, &prevUndoToken)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			WHERE id = $1 AND user_id = $2 AND is_draft = TRUE AND COALESCE(send_status, 'draft') IN ('draft', 'failed', 'scheduled')`+tx.Dialect().ForUpdate(),
+			*req.DraftID, userID).Scan(&oldThreadID, &prevSchedToken, &prevUndoToken)
+		if err != nil && !dbx.IsNoRows(err) {
 			return nil, fmt.Errorf("mail.ScheduleEmail: lookup draft: %w", err)
 		}
 		if oldThreadID != uuid.Nil {
@@ -1115,18 +1072,18 @@ func (s *Service) ScheduleEmail(ctx context.Context, userID uuid.UUID, req SendR
 				    in_reply_to = $10, references_ids = $11,
 				    subject = $12, snippet = $13, body_text = $14, body_html_clean = $15, search_text = $16,
 				    attachment_ids = $17, is_draft = TRUE, is_ai_predraft = FALSE, send_status = 'scheduled',
-				    scheduled_send_at = $18, schedule_token = $19, undo_token = NULL, send_error = NULL, sent_at = now()
+				    scheduled_send_at = $18, schedule_token = $19, undo_token = NULL, send_error = NULL, sent_at = $22
 				WHERE id = $20 AND user_id = $21 AND is_draft = TRUE AND COALESCE(send_status, 'draft') IN ('draft', 'failed', 'scheduled')
 				RETURNING id
 			`,
 				acc.ID, targetThreadID, folderID,
 				acc.DisplayName, fromEmail, cleanAlias,
-				toJSON, ccJSON, bccJSON,
+				json.RawMessage(toJSON), json.RawMessage(ccJSON), json.RawMessage(bccJSON),
 				normReply, refs,
 				req.Subject, snippet, req.BodyText, cleanHTML, searchText,
-				attIDs, sendAt.UTC(), scheduleToken, *req.DraftID, userID,
+				attIDs, sendAt.UTC(), scheduleToken, *req.DraftID, userID, now,
 			).Scan(&msgID)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			if err != nil && !dbx.IsNoRows(err) {
 				return nil, fmt.Errorf("mail.ScheduleEmail: update draft: %w", err)
 			}
 			if msgID != uuid.Nil {
@@ -1150,26 +1107,26 @@ func (s *Service) ScheduleEmail(ctx context.Context, userID uuid.UUID, req SendR
 		}
 		err = tx.QueryRow(ctx, `
 			INSERT INTO messages (
-				user_id, account_id, thread_id, folder_id,
+				id, user_id, account_id, thread_id, folder_id,
 				in_reply_to, references_ids,
 				from_name, from_email, from_alias, to_json, cc_json, bcc_json,
 				subject, snippet, body_text, body_html_clean, search_text,
-				is_read, is_draft, send_status, scheduled_send_at, schedule_token, attachment_ids, sent_at
+				is_read, is_draft, send_status, scheduled_send_at, schedule_token, attachment_ids, sent_at, received_at
 			)
 			VALUES (
-				$1,$2,$3,$4,
-				$5,$6,
-				$7,$8,$9,$10,$11,$12,
-				$13,$14,$15,$16,$17,
-				TRUE, TRUE, 'scheduled', $18, $19, $20, now()
+				$1,$2,$3,$4,$5,
+				$6,$7,
+				$8,$9,$10,$11,$12,$13,
+				$14,$15,$16,$17,$18,
+				TRUE, TRUE, 'scheduled', $19, $20, $21, $22, $22
 			)
 			RETURNING id
 		`,
-			userID, acc.ID, threadID, folderID,
+			uuid.New(), userID, acc.ID, threadID, folderID,
 			normReply, refs,
-			acc.DisplayName, fromEmail, cleanAlias, toJSON, ccJSON, bccJSON,
+			acc.DisplayName, fromEmail, cleanAlias, json.RawMessage(toJSON), json.RawMessage(ccJSON), json.RawMessage(bccJSON),
 			req.Subject, snippet, req.BodyText, cleanHTML, searchText,
-			sendAt.UTC(), scheduleToken, attIDs,
+			sendAt.UTC(), scheduleToken, attIDs, now,
 		).Scan(&msgID)
 		if err != nil {
 			return nil, fmt.Errorf("mail.ScheduleEmail: insert message: %w", err)
@@ -1181,9 +1138,9 @@ func (s *Service) ScheduleEmail(ctx context.Context, userID uuid.UUID, req SendR
 	if req.FollowupAt != nil && !req.FollowupAt.IsZero() && threadID != uuid.Nil {
 		if _, err := tx.Exec(ctx, `
 			UPDATE threads
-			SET followup_at = $1, followup_triggered = FALSE, updated_at = now()
-			WHERE id = $2 AND user_id = $3
-		`, req.FollowupAt.UTC(), threadID, userID); err != nil {
+			SET followup_at = $1, followup_triggered = FALSE, updated_at = $2
+			WHERE id = $3 AND user_id = $4
+		`, req.FollowupAt.UTC(), now, threadID, userID); err != nil {
 			return nil, fmt.Errorf("mail.ScheduleEmail: set followup: %w", err)
 		}
 	}
@@ -1259,36 +1216,45 @@ func (s *Service) CancelScheduledEmail(ctx context.Context, userID, messageID uu
 	}
 	var threadID uuid.UUID
 	var prevSchedToken string
-	err := s.db.QueryRow(ctx, `
-		WITH prev AS (
-			SELECT id, thread_id, COALESCE(schedule_token, '') AS prev_sched_token
-			FROM messages
-			WHERE id = $1 AND user_id = $2 AND send_status = 'scheduled'
-			FOR UPDATE
-		)
-		UPDATE messages m
-		SET send_status = 'draft', scheduled_send_at = NULL, schedule_token = NULL
-		FROM prev
-		WHERE m.id = prev.id AND m.user_id = $2
-		RETURNING prev.thread_id, prev.prev_sched_token
-	`, messageID, userID).Scan(&threadID, &prevSchedToken)
-	if errors.Is(err, pgx.ErrNoRows) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("mail.CancelScheduledEmail: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	err = tx.QueryRow(ctx, `
+		SELECT thread_id, COALESCE(schedule_token, '')
+		FROM messages
+		WHERE id = $1 AND user_id = $2 AND send_status = 'scheduled'`+tx.Dialect().ForUpdate(),
+		messageID, userID).Scan(&threadID, &prevSchedToken)
+	if dbx.IsNoRows(err) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("mail.CancelScheduledEmail: %w", err)
 	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE messages
+		SET send_status = 'draft', scheduled_send_at = NULL, schedule_token = NULL
+		WHERE id = $1 AND user_id = $2
+	`, messageID, userID); err != nil {
+		return fmt.Errorf("mail.CancelScheduledEmail: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("mail.CancelScheduledEmail: commit: %w", err)
+	}
+
 	s.cancelScheduledSendTask(ctx, prevSchedToken, messageID)
 	if threadID != uuid.Nil {
 		_, _ = s.db.Exec(ctx, `
-			UPDATE threads t
-			SET followup_at = NULL, followup_triggered = FALSE, updated_at = now()
-			WHERE t.id = $1 AND t.user_id = $2
-			  AND t.followup_at IS NOT NULL
+			UPDATE threads
+			SET followup_at = NULL, followup_triggered = FALSE, updated_at = $3
+			WHERE id = $1 AND user_id = $2
+			  AND followup_at IS NOT NULL
 			  AND NOT EXISTS (
-			      SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.user_id = $2 AND m.is_draft = FALSE
+			      SELECT 1 FROM messages m WHERE m.thread_id = threads.id AND m.user_id = $2 AND m.is_draft = FALSE
 			  )
-		`, threadID, userID)
+		`, threadID, userID, dbx.NowUTC())
 	}
 	if s.hub != nil && threadID != uuid.Nil {
 		_ = s.hub.Publish(ctx, userID, "thread.updated", map[string]any{
@@ -1301,6 +1267,7 @@ func (s *Service) CancelScheduledEmail(ctx context.Context, userID, messageID uu
 }
 
 func (s *Service) handleDeferredSendFailure(ctx context.Context, userID, accID, threadID, messageID uuid.UUID, subject string, sendErr error) {
+	now := dbx.NowUTC()
 	if errors.Is(sendErr, ErrUserDisabled) {
 		const cancelReason = "cancelled: account disabled"
 		tx, txErr := s.db.Begin(ctx)
@@ -1313,9 +1280,9 @@ func (s *Service) handleDeferredSendFailure(ctx context.Context, userID, accID, 
 				    undo_token = NULL,
 				    schedule_token = NULL,
 				    send_error = $1,
-				    sent_at = now()
+				    sent_at = $4
 				WHERE id = $2 AND user_id = $3 AND is_draft = TRUE AND send_status = 'sending'
-			`, cancelReason, messageID, userID)
+			`, cancelReason, messageID, userID, now)
 			if uErr == nil && tag.RowsAffected() > 0 {
 				_ = recomputeThreadTx(ctx, tx, threadID)
 			}
@@ -1323,9 +1290,9 @@ func (s *Service) handleDeferredSendFailure(ctx context.Context, userID, accID, 
 		} else {
 			_, _ = s.db.Exec(ctx, `
 				UPDATE messages
-				SET is_draft = TRUE, send_status = 'draft', scheduled_send_at = NULL, undo_token = NULL, schedule_token = NULL, send_error = $1, sent_at = now()
+				SET is_draft = TRUE, send_status = 'draft', scheduled_send_at = NULL, undo_token = NULL, schedule_token = NULL, send_error = $1, sent_at = $4
 				WHERE id = $2 AND user_id = $3 AND is_draft = TRUE AND send_status = 'sending'
-			`, cancelReason, messageID, userID)
+			`, cancelReason, messageID, userID, now)
 		}
 		return
 	}
@@ -1341,9 +1308,9 @@ func (s *Service) handleDeferredSendFailure(ctx context.Context, userID, accID, 
 			    send_error = $1,
 			    undo_token = NULL,
 			    schedule_token = NULL,
-			    sent_at = now()
+			    sent_at = $4
 			WHERE id = $2 AND user_id = $3 AND is_draft = TRUE AND send_status = 'sending'
-		`, errMsg, messageID, userID)
+		`, errMsg, messageID, userID, now)
 		if uErr == nil && tag.RowsAffected() > 0 {
 			updated = true
 			_ = recomputeThreadTx(ctx, tx, threadID)
@@ -1352,9 +1319,9 @@ func (s *Service) handleDeferredSendFailure(ctx context.Context, userID, accID, 
 	} else {
 		tag, uErr := s.db.Exec(ctx, `
 			UPDATE messages
-			SET is_draft = TRUE, send_status = 'failed', send_error = $1, undo_token = NULL, schedule_token = NULL, sent_at = now()
+			SET is_draft = TRUE, send_status = 'failed', send_error = $1, undo_token = NULL, schedule_token = NULL, sent_at = $4
 			WHERE id = $2 AND user_id = $3 AND is_draft = TRUE AND send_status = 'sending'
-		`, errMsg, messageID, userID)
+		`, errMsg, messageID, userID, now)
 		updated = uErr == nil && tag.RowsAffected() > 0
 	}
 	if updated && s.hub != nil {
@@ -1385,7 +1352,7 @@ func inferBlobSHAFromKey(blobKey string) string {
 // zero net ref_count or quota drift (`-1 upload_blobs + 1 attachments == 0`).
 func (s *Service) handoffUploadBlobsToAttachmentsTx(
 	ctx context.Context,
-	tx pgx.Tx,
+	tx dbx.Tx,
 	userID, messageID uuid.UUID,
 	uploadIDs []uuid.UUID,
 	extraAtts []OutgoingAttachment,
@@ -1396,6 +1363,7 @@ func (s *Service) handoffUploadBlobsToAttachmentsTx(
 	remainingAttRunes := MaxAttachmentSearchTextRunes
 	var attNames []string
 	var attTexts []string
+	now := dbx.NowUTC()
 
 	if len(uploadIDs) > 0 {
 		type ubMeta struct {
@@ -1406,12 +1374,12 @@ func (s *Service) handoffUploadBlobsToAttachmentsTx(
 			blobKey     string
 		}
 		byID := make(map[uuid.UUID]ubMeta, len(uploadIDs))
+		uClause, uArgs, _ := inUUIDClause(tx.Dialect(), "id", 2, uploadIDs)
 		uRows, err := tx.Query(ctx, `
 			SELECT id, filename, content_type, size_bytes, blob_key
 			FROM upload_blobs
-			WHERE user_id = $1 AND id = ANY($2)
-			FOR UPDATE
-		`, userID, uploadIDs)
+			WHERE user_id = $1 AND `+uClause+tx.Dialect().ForUpdate(),
+			append([]any{userID}, uArgs...)...)
 		if err != nil {
 			return 0, fmt.Errorf("lookup upload_blobs for attachment handoff: %w", err)
 		}
@@ -1422,6 +1390,8 @@ func (s *Service) handoffUploadBlobsToAttachmentsTx(
 			}
 		}
 		uRows.Close()
+
+		stillReferenced := collectReferencedUploadBlobIDsTx(ctx, tx, userID, nil, nil, uuid.Nil)
 
 		seen := make(map[uuid.UUID]struct{}, len(uploadIDs))
 		for _, uid := range uploadIDs {
@@ -1435,23 +1405,22 @@ func (s *Service) handoffUploadBlobsToAttachmentsTx(
 			}
 
 			// Attempt zero-copy ownership transfer: delete upload_blob if no other message still references it.
-			delTag, dErr := tx.Exec(ctx, `
-				DELETE FROM upload_blobs ub
-				WHERE ub.user_id = $1
-				  AND ub.id = $2
-				  AND NOT EXISTS (
-					SELECT 1 FROM messages m
-					WHERE m.user_id = $1 AND ub.id = ANY(m.attachment_ids)
-				  )
-			`, userID, ub.id)
-			if dErr != nil {
-				return 0, fmt.Errorf("consume upload_blob %s: %w", ub.id, dErr)
+			var deletedCount int64
+			if _, stillUsed := stillReferenced[ub.id]; !stillUsed {
+				delTag, dErr := tx.Exec(ctx, `
+					DELETE FROM upload_blobs
+					WHERE user_id = $1 AND id = $2
+				`, userID, ub.id)
+				if dErr != nil {
+					return 0, fmt.Errorf("consume upload_blob %s: %w", ub.id, dErr)
+				}
+				deletedCount = delTag.RowsAffected()
 			}
 
 			attBlobKey := ub.blobKey
 			attSHA := inferBlobSHAFromKey(ub.blobKey)
 			var rawAttBytes []byte
-			if delTag.RowsAffected() == 0 {
+			if deletedCount == 0 {
 				// Another draft still references this upload_blob; create an independent reference in blobs.
 				if s.blobs != nil {
 					rc, oErr := s.blobs.Open(ub.blobKey)
@@ -1497,11 +1466,11 @@ func (s *Service) handoffUploadBlobsToAttachmentsTx(
 			partIdx++
 			if _, iErr := tx.Exec(ctx, `
 				INSERT INTO attachments (
-					user_id, message_id, filename, content_type, size_bytes, content_id, is_inline,
-					blob_key, blob_sha256, stored_remotely, imap_part_spec, extracted_text
+					id, user_id, message_id, filename, content_type, size_bytes, content_id, is_inline,
+					blob_key, blob_sha256, stored_remotely, imap_part_spec, extracted_text, created_at
 				)
-				VALUES ($1, $2, $3, $4, $5, '', FALSE, $6, NULLIF($7, ''), FALSE, $8, $9)
-			`, userID, messageID, ub.filename, ub.contentType, ub.sizeBytes, attBlobKey, attSHA, partSpec, extText); iErr != nil {
+				VALUES ($1, $2, $3, $4, $5, $6, '', FALSE, $7, NULLIF($8, ''), FALSE, $9, $10, $11)
+			`, uuid.New(), userID, messageID, ub.filename, ub.contentType, ub.sizeBytes, attBlobKey, attSHA, partSpec, extText, now); iErr != nil {
 				return 0, fmt.Errorf("insert handed-off attachment %q: %w", ub.filename, iErr)
 			}
 		}
@@ -1543,11 +1512,11 @@ func (s *Service) handoffUploadBlobsToAttachmentsTx(
 			}
 			if _, iErr := tx.Exec(ctx, `
 				INSERT INTO attachments (
-					user_id, message_id, filename, content_type, size_bytes, content_id, is_inline,
-					blob_key, blob_sha256, stored_remotely, imap_part_spec, extracted_text
+					id, user_id, message_id, filename, content_type, size_bytes, content_id, is_inline,
+					blob_key, blob_sha256, stored_remotely, imap_part_spec, extracted_text, created_at
 				)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, FALSE, $10, $11)
-			`, userID, messageID, fname, ctype, sz, cid, ea.IsInline, bKey, storage.SHA256Hex(ea.Data), partSpec, extText); iErr != nil {
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, $11, $12, $13)
+			`, uuid.New(), userID, messageID, fname, ctype, sz, cid, ea.IsInline, bKey, storage.SHA256Hex(ea.Data), partSpec, extText, now); iErr != nil {
 				return 0, fmt.Errorf("insert extra outgoing attachment %q: %w", fname, iErr)
 			}
 		}
@@ -1578,17 +1547,17 @@ func (s *Service) handoffUploadBlobsToAttachmentsTx(
 	return addedStorageBytes, nil
 }
 
-func (s *Service) ensureLocalFolderTx(ctx context.Context, tx pgx.Tx, userID, accountID uuid.UUID, role, defaultPath, displayName string) (uuid.UUID, error) {
+func (s *Service) ensureLocalFolderTx(ctx context.Context, tx dbx.Tx, userID, accountID uuid.UUID, role, defaultPath, displayName string) (uuid.UUID, error) {
 	fid := s.resolveTargetFolderIDTx(ctx, tx, userID, accountID, role)
 	if fid != uuid.Nil {
 		return fid, nil
 	}
 	err := tx.QueryRow(ctx, `
-		INSERT INTO folders (user_id, account_id, remote_path, display_name, role)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO folders (id, user_id, account_id, remote_path, display_name, role)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (account_id, remote_path) DO UPDATE SET role = EXCLUDED.role
 		RETURNING id
-	`, userID, accountID, defaultPath, displayName, role).Scan(&fid)
+	`, uuid.New(), userID, accountID, defaultPath, displayName, role).Scan(&fid)
 	return fid, err
 }
 
@@ -1645,10 +1614,9 @@ func (s *Service) finalizeDeferredSendSuccess(
 	err = tx.QueryRow(ctx, `
 		SELECT attachment_ids, COALESCE(raw_blob_key, ''), COALESCE(raw_size_bytes, 0), COALESCE(raw_stored_remotely, FALSE)
 		FROM messages
-		WHERE id = $1 AND user_id = $2
-		FOR UPDATE
-	`, messageID, userID).Scan(&prevAttIDs, &oldRawKey, &oldRawSize, &oldRawRemote)
-	if errors.Is(err, pgx.ErrNoRows) {
+		WHERE id = $1 AND user_id = $2`+tx.Dialect().ForUpdate(),
+		messageID, userID).Scan(&prevAttIDs, &oldRawKey, &oldRawSize, &oldRawRemote)
+	if dbx.IsNoRows(err) {
 		return nil
 	}
 	if err != nil {
@@ -1679,14 +1647,14 @@ func (s *Service) finalizeDeferredSendSuccess(
 		    raw_stored_remotely = CASE WHEN $3 IS NOT NULL THEN FALSE ELSE COALESCE(raw_stored_remotely, FALSE) END,
 		    raw_cached_until = NULL,
 		    size_bytes = CASE WHEN $5 > 0 THEN $5 ELSE size_bytes END,
-		    attachment_ids = '{}',
+		    attachment_ids = $6,
 		    scheduled_send_at = NULL,
 		    undo_token = NULL,
 		    schedule_token = NULL,
 		    send_error = NULL,
-		    sent_at = now()
-		WHERE id = $6 AND user_id = $7
-	`, rfcMessageID, sentFolderPtr, rawBlobKey, rawBlobSHA, rawSizeBytes, messageID, userID); err != nil {
+		    sent_at = $7
+		WHERE id = $8 AND user_id = $9
+	`, rfcMessageID, sentFolderPtr, rawBlobKey, rawBlobSHA, rawSizeBytes, []uuid.UUID{}, dbx.NowUTC(), messageID, userID); err != nil {
 		return err
 	}
 
@@ -1702,7 +1670,10 @@ func (s *Service) finalizeDeferredSendSuccess(
 	if quotaDelta != 0 {
 		_, _ = tx.Exec(ctx, `
 			UPDATE users
-			SET storage_used_bytes = GREATEST(0, COALESCE(storage_used_bytes, 0) + $2)
+			SET storage_used_bytes = CASE
+				WHEN COALESCE(storage_used_bytes, 0) + $2 > 0 THEN COALESCE(storage_used_bytes, 0) + $2
+				ELSE 0
+			END
 			WHERE id = $1
 		`, userID, quotaDelta)
 	}
@@ -1754,30 +1725,32 @@ func (s *Service) ExecuteScheduledEmailWithToken(ctx context.Context, userID, me
 	var attIDs []uuid.UUID
 
 	tok := strings.TrimSpace(scheduleToken)
+	now := dbx.NowUTC()
+	staleSendingCutoff := now.Add(-2 * time.Minute)
 	err := s.db.QueryRow(ctx, `
 		UPDATE messages
 		SET send_status = 'sending',
 		    undo_token = NULL,
-		    sent_at = now()
+		    sent_at = $4
 		WHERE id = $1
 		  AND user_id = $2
 		  AND is_draft = TRUE
-		  AND (scheduled_send_at IS NULL OR scheduled_send_at <= now())
+		  AND (scheduled_send_at IS NULL OR scheduled_send_at <= $4)
 		  AND (
-		      (send_status = 'scheduled' AND scheduled_send_at IS NOT NULL AND scheduled_send_at <= now() AND ($3 = '' OR schedule_token = $3))
-		      OR (send_status = 'queued' AND undo_token IS NULL AND (scheduled_send_at IS NULL OR scheduled_send_at <= now()))
+		      (send_status = 'scheduled' AND scheduled_send_at IS NOT NULL AND scheduled_send_at <= $4 AND ($3 = '' OR schedule_token = $3))
+		      OR (send_status = 'queued' AND undo_token IS NULL AND (scheduled_send_at IS NULL OR scheduled_send_at <= $4))
 		      OR (send_status = 'failed' AND undo_token IS NULL AND ($3 = '' OR schedule_token IS NULL OR schedule_token = $3))
-		      OR (send_status = 'sending' AND sent_at < now() - interval '2 minutes')
+		      OR (send_status = 'sending' AND sent_at < $5)
 		  )
 		RETURNING account_id, thread_id, to_json, cc_json, bcc_json,
 		          subject, body_html_clean, body_text, COALESCE(in_reply_to, ''), references_ids,
 		          attachment_ids, COALESCE(from_alias, '')
-	`, messageID, userID, tok).Scan(
+	`, messageID, userID, tok, now, staleSendingCutoff).Scan(
 		&accID, &threadID, &toRaw, &ccRaw, &bccRaw,
 		&subject, &bodyHTML, &bodyText, &inReplyTo, &refs,
 		&attIDs, &fromAlias,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil // 已被取消、尚未到计划时间、已被新 schedule_token 取代、已被并发抢占或已发送
 	}
 	if err != nil {
@@ -1826,21 +1799,22 @@ func (s *Service) SnoozeThread(ctx context.Context, userID, threadID uuid.UUID, 
 	if err := s.checkEmergencyReadOnly(ctx); err != nil {
 		return err
 	}
+	now := dbx.NowUTC()
 	var tag int64
 	if until == nil {
 		res, err := s.db.Exec(ctx, `
-			UPDATE threads SET snoozed_until = NULL, primary_role = 'inbox', updated_at = now()
+			UPDATE threads SET snoozed_until = NULL, primary_role = 'inbox', updated_at = $3
 			WHERE id = $1 AND user_id = $2
-		`, threadID, userID)
+		`, threadID, userID, now)
 		if err != nil {
 			return fmt.Errorf("mail.SnoozeThread(unsnooze): %w", err)
 		}
 		tag = res.RowsAffected()
 	} else {
 		res, err := s.db.Exec(ctx, `
-			UPDATE threads SET snoozed_until = $1, updated_at = now()
+			UPDATE threads SET snoozed_until = $1, updated_at = $4
 			WHERE id = $2 AND user_id = $3
-		`, until.UTC(), threadID, userID)
+		`, until.UTC(), threadID, userID, now)
 		if err != nil {
 			return fmt.Errorf("mail.SnoozeThread: %w", err)
 		}
@@ -1859,14 +1833,16 @@ func (s *Service) SnoozeThread(ctx context.Context, userID, threadID uuid.UUID, 
 }
 
 func (s *Service) WakeupSnoozedThread(ctx context.Context, userID, threadID uuid.UUID) (string, error) {
+	now := dbx.NowUTC()
+	cutoff := now.Add(5 * time.Second)
 	var subject string
 	err := s.db.QueryRow(ctx, `
 		UPDATE threads
-		SET snoozed_until = NULL, primary_role = 'inbox', last_message_at = now(), updated_at = now()
-		WHERE id = $1 AND user_id = $2 AND snoozed_until IS NOT NULL AND snoozed_until <= now() + interval '5 seconds'
+		SET snoozed_until = NULL, primary_role = 'inbox', last_message_at = $3, updated_at = $3
+		WHERE id = $1 AND user_id = $2 AND snoozed_until IS NOT NULL AND snoozed_until <= $4
 		RETURNING subject
-	`, threadID, userID).Scan(&subject)
-	if errors.Is(err, pgx.ErrNoRows) {
+	`, threadID, userID, now, cutoff).Scan(&subject)
+	if dbx.IsNoRows(err) {
 		return "", nil
 	}
 	if err != nil {
@@ -1891,13 +1867,14 @@ func (s *Service) SetThreadFollowup(ctx context.Context, userID, threadID uuid.U
 		return nil, fmt.Errorf("mail.SetThreadFollowup: database unavailable")
 	}
 
+	now := dbx.NowUTC()
 	var saved *time.Time
 	if followupAt == nil || followupAt.IsZero() {
 		tag, err := s.db.Exec(ctx, `
 			UPDATE threads
-			SET followup_at = NULL, followup_triggered = FALSE, updated_at = now()
+			SET followup_at = NULL, followup_triggered = FALSE, updated_at = $3
 			WHERE id = $1 AND user_id = $2
-		`, threadID, userID)
+		`, threadID, userID, now)
 		if err != nil {
 			return nil, fmt.Errorf("mail.SetThreadFollowup(clear): %w", err)
 		}
@@ -1908,9 +1885,9 @@ func (s *Service) SetThreadFollowup(ctx context.Context, userID, threadID uuid.U
 		tUTC := followupAt.UTC()
 		tag, err := s.db.Exec(ctx, `
 			UPDATE threads
-			SET followup_at = $1, followup_triggered = FALSE, updated_at = now()
+			SET followup_at = $1, followup_triggered = FALSE, updated_at = $4
 			WHERE id = $2 AND user_id = $3
-		`, tUTC, threadID, userID)
+		`, tUTC, threadID, userID, now)
 		if err != nil {
 			return nil, fmt.Errorf("mail.SetThreadFollowup(set): %w", err)
 		}
@@ -1940,6 +1917,8 @@ func (s *Service) WakeupFollowupThread(ctx context.Context, userID, threadID uui
 	if s.db == nil {
 		return "", nil
 	}
+	now := dbx.NowUTC()
+	cutoff := now.Add(5 * time.Second)
 	var subject string
 	err := s.db.QueryRow(ctx, `
 		UPDATE threads
@@ -1952,17 +1931,17 @@ func (s *Service) WakeupFollowupThread(ctx context.Context, userID, threadID uui
 		        WHEN primary_role IN ('sent', 'archive', 'inbox') THEN NULL
 		        ELSE snoozed_until
 		    END,
-		    last_message_at = GREATEST(last_message_at, now()),
-		    updated_at = now()
+		    last_message_at = CASE WHEN last_message_at > $3 THEN last_message_at ELSE $3 END,
+		    updated_at = $3
 		WHERE id = $1
 		  AND user_id = $2
 		  AND followup_at IS NOT NULL
-		  AND followup_at <= now() + interval '5 seconds'
+		  AND followup_at <= $4
 		  AND followup_triggered = FALSE
 		  AND primary_role NOT IN ('trash', 'spam')
 		RETURNING subject
-	`, threadID, userID).Scan(&subject)
-	if errors.Is(err, pgx.ErrNoRows) {
+	`, threadID, userID, now, cutoff).Scan(&subject)
+	if dbx.IsNoRows(err) {
 		return "", nil
 	}
 	if err != nil {
@@ -1983,54 +1962,80 @@ func (s *Service) ReconcileScheduledWork(ctx context.Context) error {
 		return nil
 	}
 
+	now := dbx.NowUTC()
+	stuckCutoff := now.Add(-10 * time.Minute)
+
 	// 1. 恢复超过 10 分钟仍卡在 'sending' 状态的记录重新入队
-	stuckRows, err := s.db.Query(ctx, `
-		UPDATE messages m
-		SET send_status = 'scheduled',
-		    undo_token = NULL,
-		    schedule_token = gen_random_uuid()::text,
-		    scheduled_send_at = COALESCE(m.scheduled_send_at, now()),
-		    sent_at = now()
-		FROM users u
-		WHERE m.user_id = u.id
-		  AND u.is_active = TRUE
+	type stuckRow struct {
+		uid, mid uuid.UUID
+	}
+	var stuckList []stuckRow
+	if stuckRows, err := s.db.Query(ctx, `
+		SELECT m.user_id, m.id
+		FROM messages m
+		JOIN users u ON u.id = m.user_id
+		WHERE u.is_active = TRUE
 		  AND m.is_draft = TRUE
 		  AND m.send_status = 'sending'
-		  AND m.sent_at < now() - interval '10 minutes'
-		RETURNING m.user_id, m.id, COALESCE(m.schedule_token, '')
-	`)
-	if err == nil {
+		  AND m.sent_at < $1
+	`, stuckCutoff); err == nil {
 		for stuckRows.Next() {
-			var uid, mid uuid.UUID
-			var tok string
-			if err := stuckRows.Scan(&uid, &mid, &tok); err == nil {
-				_ = s.enqueueScheduledSendTask(ctx, uid, mid, tok, time.Now().UTC())
+			var sr stuckRow
+			if stuckRows.Scan(&sr.uid, &sr.mid) == nil {
+				stuckList = append(stuckList, sr)
 			}
 		}
 		stuckRows.Close()
 	}
+	for _, sr := range stuckList {
+		newTok := uuid.NewString()
+		if tag, uErr := s.db.Exec(ctx, `
+			UPDATE messages
+			SET send_status = 'scheduled',
+			    undo_token = NULL,
+			    schedule_token = $1,
+			    scheduled_send_at = COALESCE(scheduled_send_at, $2),
+			    sent_at = $2
+			WHERE id = $3 AND user_id = $4 AND send_status = 'sending' AND sent_at < $5
+		`, newTok, now, sr.mid, sr.uid, stuckCutoff); uErr == nil && tag.RowsAffected() > 0 {
+			_ = s.enqueueScheduledSendTask(ctx, sr.uid, sr.mid, newTok, now)
+		}
+	}
 
 	// 2. 补投活跃用户的待发定时邮件
-	rows, err := s.db.Query(ctx, `
-		UPDATE messages m
-		SET schedule_token = COALESCE(NULLIF(m.schedule_token, ''), gen_random_uuid()::text)
-		FROM users u
-		WHERE m.user_id = u.id
-		  AND m.send_status = 'scheduled'
+	type schedRow struct {
+		uid, mid uuid.UUID
+		tok      string
+		at       time.Time
+	}
+	var schedList []schedRow
+	if rows, err := s.db.Query(ctx, `
+		SELECT m.user_id, m.id, COALESCE(m.schedule_token, ''), m.scheduled_send_at
+		FROM messages m
+		JOIN users u ON u.id = m.user_id
+		WHERE m.send_status = 'scheduled'
 		  AND m.scheduled_send_at IS NOT NULL
 		  AND u.is_active = TRUE
-		RETURNING m.user_id, m.id, COALESCE(m.schedule_token, ''), m.scheduled_send_at
-	`)
-	if err == nil {
-		defer rows.Close()
+	`); err == nil {
 		for rows.Next() {
-			var uid, mid uuid.UUID
-			var tok string
-			var at time.Time
-			if err := rows.Scan(&uid, &mid, &tok, &at); err == nil {
-				_ = s.enqueueScheduledSendTask(ctx, uid, mid, tok, at)
+			var sr schedRow
+			if rows.Scan(&sr.uid, &sr.mid, &sr.tok, &sr.at) == nil {
+				schedList = append(schedList, sr)
 			}
 		}
+		rows.Close()
+	}
+	for _, sr := range schedList {
+		tok := sr.tok
+		if tok == "" {
+			tok = uuid.NewString()
+			_, _ = s.db.Exec(ctx, `
+				UPDATE messages
+				SET schedule_token = $1
+				WHERE id = $2 AND user_id = $3 AND COALESCE(schedule_token, '') = ''
+			`, tok, sr.mid, sr.uid)
+		}
+		_ = s.enqueueScheduledSendTask(ctx, sr.uid, sr.mid, tok, sr.at)
 	}
 
 	// 3. 补投活跃用户的 Snooze 会话唤醒
@@ -2161,18 +2166,18 @@ func (s *Service) UpdateAccount(ctx context.Context, userID, accountID uuid.UUID
 		_, err = s.db.Exec(ctx, `
 			UPDATE mail_accounts
 			SET display_name = $1, color_hex = $2, server_saves_sent = $3, sync_status = $4,
-			    secret_key_version = $5, secret_enc = $6, last_error = NULL, updated_at = now()
-			WHERE id = $7 AND user_id = $8
-		`, acc.DisplayName, acc.ColorHex, acc.ServerSavesSent, acc.SyncStatus, ver, enc, accountID, userID)
+			    secret_key_version = $5, secret_enc = $6, last_error = NULL, updated_at = $7
+			WHERE id = $8 AND user_id = $9
+		`, acc.DisplayName, acc.ColorHex, acc.ServerSavesSent, acc.SyncStatus, ver, enc, dbx.NowUTC(), accountID, userID)
 		if err != nil {
 			return nil, err
 		}
 	} else {
 		_, err = s.db.Exec(ctx, `
 			UPDATE mail_accounts
-			SET display_name = $1, color_hex = $2, server_saves_sent = $3, sync_status = $4, updated_at = now()
-			WHERE id = $5 AND user_id = $6
-		`, acc.DisplayName, acc.ColorHex, acc.ServerSavesSent, acc.SyncStatus, accountID, userID)
+			SET display_name = $1, color_hex = $2, server_saves_sent = $3, sync_status = $4, updated_at = $5
+			WHERE id = $6 AND user_id = $7
+		`, acc.DisplayName, acc.ColorHex, acc.ServerSavesSent, acc.SyncStatus, dbx.NowUTC(), accountID, userID)
 		if err != nil {
 			return nil, err
 		}
@@ -2217,7 +2222,7 @@ func (s *Service) BackfillAccount(ctx context.Context, userID, accountID uuid.UU
 	}
 
 	// [3.6 P1] Acquire the same account sync lock as SyncAccount (token + Lua CAS unlock).
-	unlock, locked, lockErr := acquireAccountSyncLock(ctx, s.rdb, accountID, 1500*time.Millisecond)
+	unlock, locked, lockErr := acquireAccountSyncLock(ctx, s.rdb, s.localKV, accountID, 1500*time.Millisecond)
 	if lockErr != nil {
 		return nil, fmt.Errorf("mail.BackfillAccount(%s): acquire lock: %w", accountID, lockErr)
 	}
@@ -2243,7 +2248,7 @@ func (s *Service) BackfillAccount(ctx context.Context, userID, accountID uuid.UU
 		minUID      int64
 		lastUID     int64
 	}
-	var rows pgx.Rows
+	var rows dbx.Rows
 	if role == "all" {
 		rows, err = s.db.Query(ctx, `
 			SELECT f.id, f.remote_path, f.role, f.uid_validity, COALESCE(MIN(m.imap_uid), 0), f.last_uid
@@ -2410,11 +2415,11 @@ func (s *Service) BackfillAccount(ctx context.Context, userID, accountID uuid.UU
 		_, _ = s.db.Exec(ctx, `
 			UPDATE folders
 			SET uid_validity = CASE WHEN $3 > 0 THEN $3 ELSE uid_validity END,
-			    last_uid = GREATEST(last_uid, $1),
+			    last_uid = CASE WHEN last_uid > $1 THEN last_uid ELSE $1 END,
 			    unread_count = (SELECT COUNT(*) FROM messages WHERE folder_id = $2 AND NOT is_read),
-			    synced_at = now()
+			    synced_at = $4
 			WHERE id = $2
-		`, folderMaxUID, tf.id, curUIDValidity)
+		`, folderMaxUID, tf.id, curUIDValidity, dbx.NowUTC())
 	}
 
 	if res.Fetched > 0 && s.hub != nil {
@@ -2453,9 +2458,9 @@ func (s *Service) SetThreadLabel(ctx context.Context, userID, threadID, labelID 
 		}
 	} else {
 		_, err := s.db.Exec(ctx, `
-			DELETE FROM message_labels ml
-			USING messages m
-			WHERE ml.message_id = m.id AND m.thread_id = $1 AND ml.label_id = $2 AND m.user_id = $3
+			DELETE FROM message_labels
+			WHERE label_id = $2
+			  AND message_id IN (SELECT id FROM messages WHERE thread_id = $1 AND user_id = $3)
 		`, threadID, labelID, userID)
 		if err != nil {
 			return fmt.Errorf("mail.SetThreadLabel(del): %w", err)
@@ -2490,12 +2495,7 @@ func (s *Service) DeleteThreadPermanent(ctx context.Context, userID, threadID uu
 		return ErrNotFound
 	}
 	if freedBytes > 0 {
-		_, err = tx.Exec(ctx, `
-			UPDATE users
-			SET storage_used_bytes = GREATEST(0, COALESCE(storage_used_bytes, 0) - $2)
-			WHERE id = $1
-		`, userID, freedBytes)
-		if err != nil {
+		if err := deductUserStorageTx(ctx, tx, userID, freedBytes); err != nil {
 			return fmt.Errorf("mail.DeleteThreadPermanent: deduct quota: %w", err)
 		}
 	}

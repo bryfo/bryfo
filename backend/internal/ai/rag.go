@@ -2,7 +2,6 @@ package ai
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -11,7 +10,6 @@ import (
 	"bryfo/internal/billing"
 
 	"github.com/google/uuid"
-	"github.com/pgvector/pgvector-go"
 )
 
 type SearchHit struct {
@@ -28,58 +26,8 @@ type SearchHit struct {
 	MatchSource  string    `json:"match_source"` // hybrid | semantic | keyword
 }
 
-// vectorSearchExprForDim 生成与部分表达式 HNSW 索引严格匹配的 ORDER BY 距离表达式（2001..4000 维走 halfvec）。
-func vectorSearchExprForDim(dim int) string {
-	if dim > maxVectorHNSWDim && dim <= maxHalfvecHNSWDim {
-		return fmt.Sprintf(`(e.embedding::halfvec(%d)) <=> ($3::halfvec(%d))`, dim, dim)
-	}
-	return fmt.Sprintf(`(e.embedding::vector(%d)) <=> ($3::vector(%d))`, dim, dim)
-}
-
-func vectorParamForDim(vec []float32, dim int) any {
-	if dim > maxVectorHNSWDim && dim <= maxHalfvecHNSWDim {
-		return pgvector.NewHalfVector(vec)
-	}
-	return pgvector.NewVector(vec)
-}
-
 func escapeLikePattern(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
-}
-
-func buildKeywordSearchQuery(userID uuid.UUID, query string, allowedAccounts []uuid.UUID) (string, []any) {
-	kwConds := []string{"m.user_id = $1", "m.is_draft = FALSE"}
-	kwArgs := []any{userID, query}
-	argIdx := 3
-
-	if len(allowedAccounts) > 0 {
-		kwConds = append(kwConds, fmt.Sprintf("m.account_id = ANY($%d)", argIdx))
-		kwArgs = append(kwArgs, allowedAccounts)
-		argIdx++
-	}
-
-	terms := strings.Fields(query)
-	if len(terms) > 8 {
-		terms = terms[:8]
-	}
-	if len(terms) == 0 {
-		terms = []string{query}
-	}
-	for _, term := range terms {
-		kwConds = append(kwConds, fmt.Sprintf(`m.search_text ILIKE $%d ESCAPE '\'`, argIdx))
-		kwArgs = append(kwArgs, "%"+escapeLikePattern(term)+"%")
-		argIdx++
-	}
-
-	kwSQL := fmt.Sprintf(`
-		SELECT m.thread_id, m.id, m.account_id, a.email, m.subject, m.from_name, m.from_email, m.snippet, m.sent_at
-		FROM messages m
-		JOIN mail_accounts a ON a.id = m.account_id
-		WHERE %s
-		ORDER BY similarity(m.search_text, $2) DESC, m.sent_at DESC
-		LIMIT 25
-	`, strings.Join(kwConds, " AND "))
-	return kwSQL, kwArgs
 }
 
 func splitSearchTermsLoose(query string) []string {
@@ -117,46 +65,7 @@ func splitSearchTermsLoose(query string) []string {
 	return out
 }
 
-// buildKeywordAnyTermSearchQuery 在严格 AND 检索零命中时，对多词或带中文标点的查询构建 OR ILIKE 回退 SQL，并按命中词数降序排列。
-func buildKeywordAnyTermSearchQuery(userID uuid.UUID, query string, allowedAccounts []uuid.UUID) (string, []any, bool) {
-	terms := splitSearchTermsLoose(query)
-	trimmed := strings.TrimSpace(query)
-	if len(terms) == 0 || (len(terms) == 1 && terms[0] == trimmed) {
-		return "", nil, false
-	}
-
-	conds := []string{"m.user_id = $1", "m.is_draft = FALSE"}
-	args := []any{userID, trimmed}
-	argIdx := 3
-
-	if len(allowedAccounts) > 0 {
-		conds = append(conds, fmt.Sprintf("m.account_id = ANY($%d)", argIdx))
-		args = append(args, allowedAccounts)
-		argIdx++
-	}
-
-	orConds := make([]string, 0, len(terms))
-	scoreExprs := make([]string, 0, len(terms))
-	for _, term := range terms {
-		orConds = append(orConds, fmt.Sprintf(`m.search_text ILIKE $%d ESCAPE '\'`, argIdx))
-		scoreExprs = append(scoreExprs, fmt.Sprintf(`CASE WHEN m.search_text ILIKE $%d ESCAPE '\' THEN 1 ELSE 0 END`, argIdx))
-		args = append(args, "%"+escapeLikePattern(term)+"%")
-		argIdx++
-	}
-	conds = append(conds, "("+strings.Join(orConds, " OR ")+")")
-
-	looseSQL := fmt.Sprintf(`
-		SELECT m.thread_id, m.id, m.account_id, a.email, m.subject, m.from_name, m.from_email, m.snippet, m.sent_at
-		FROM messages m
-		JOIN mail_accounts a ON a.id = m.account_id
-		WHERE %s
-		ORDER BY (%s) DESC, similarity(m.search_text, $2) DESC, m.sent_at DESC
-		LIMIT 25
-	`, strings.Join(conds, " AND "), strings.Join(scoreExprs, " + "))
-	return looseSQL, args, true
-}
-
-// HybridSearch 结合 pgvector 动态表达式 HNSW 语义检索（含 >2000 维 halfvec）+ PostgreSQL 关键词检索，使用 RRF 融合排序。
+// HybridSearch 结合语义向量检索（PG pgvector/halfvec HNSW 或 SQLite float16 余弦扫描）+ 本地关键词检索（PG pg_trgm 或 SQLite FTS5 trigram），使用 RRF 融合排序。
 // 安全与降级铁律：
 // 1) 调用站点 Embedding 前强校验 billing.SameEndpointOrigin(active.BaseURL, cfg.EmbeddingBaseURL)，不同源时仅走关键词检索防跨源泄密；
 // 2) 当 ai_disabled == true、用户处于 BYOK 模式、只读宽限期或站点点数不足 1 点时，自动降级为免费本地 PG 关键词搜索，绝不报 402 锁死搜信或暗扣 BYOK 用户站点点数；
@@ -231,61 +140,40 @@ func (s *Service) HybridSearch(ctx context.Context, userID uuid.UUID, query stri
 	merged := make(map[uuid.UUID]*accScore)
 	const rrfK = 60.0
 
-	// 1. 关键词检索（纯本地 PostgreSQL，按空白分词 AND ILIKE，保留完整原文命中）
-	if s.db != nil {
-		kwSQL, kwArgs := buildKeywordSearchQuery(userID, query, allowedAccounts)
-		if rows, err := s.db.Query(ctx, kwSQL, kwArgs...); err != nil {
+	// 1. 关键词检索（委托 SearchStore：PG pg_trgm / SQLite FTS5 trigram）
+	if s.search != nil {
+		if kwHits, err := s.search.KeywordSearch(ctx, userID, query, allowedAccounts, 25); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("ai.HybridSearch: keyword query failed", "user_id", userID, "err", err)
 			}
 		} else {
-			rank := 0
-			for rows.Next() {
-				var h SearchHit
-				if err := rows.Scan(&h.ThreadID, &h.MessageID, &h.AccountID, &h.AccountEmail, &h.Subject, &h.FromName, &h.FromEmail, &h.Snippet, &h.SentAt); err == nil {
-					rank++
-					entry, ok := merged[h.ThreadID]
-					if !ok {
-						entry = &accScore{hit: h}
-						merged[h.ThreadID] = entry
-					}
-					entry.rrfScore += 1.0 / (rrfK + float64(rank))
-					entry.hasKW = true
+			for idx, h := range kwHits {
+				entry, ok := merged[h.ThreadID]
+				if !ok {
+					entry = &accScore{hit: h}
+					merged[h.ThreadID] = entry
 				}
+				entry.rrfScore += 1.0 / (rrfK + float64(idx+1))
+				entry.hasKW = true
 			}
-			if rerr := rows.Err(); rerr != nil && s.logger != nil {
-				s.logger.Warn("ai.HybridSearch: keyword rows error", "user_id", userID, "err", rerr)
-			}
-			rows.Close()
 		}
 	}
 
-	// 1b. 若严格 AND ILIKE 零命中，且查询包含多词或中文分隔符（如 "账单、发票或订阅"），降级执行 OR ILIKE 回退
-	if len(merged) == 0 && s.db != nil {
-		if looseSQL, looseArgs, ok := buildKeywordAnyTermSearchQuery(userID, query, allowedAccounts); ok {
-			if rows, err := s.db.Query(ctx, looseSQL, looseArgs...); err != nil {
-				if s.logger != nil {
-					s.logger.Warn("ai.HybridSearch: fallback keyword query failed", "user_id", userID, "err", err)
+	// 1b. 若严格 AND 检索零命中，且查询包含多词或中文分隔符（如 "账单、发票或订阅"），降级执行 OR 回退
+	if len(merged) == 0 && s.search != nil {
+		if fbHits, ran, err := s.search.KeywordFallbackSearch(ctx, userID, query, allowedAccounts, 25); err != nil {
+			if s.logger != nil {
+				s.logger.Warn("ai.HybridSearch: fallback keyword query failed", "user_id", userID, "err", err)
+			}
+		} else if ran {
+			for idx, h := range fbHits {
+				entry, ok := merged[h.ThreadID]
+				if !ok {
+					entry = &accScore{hit: h}
+					merged[h.ThreadID] = entry
 				}
-			} else {
-				rank := 0
-				for rows.Next() {
-					var h SearchHit
-					if err := rows.Scan(&h.ThreadID, &h.MessageID, &h.AccountID, &h.AccountEmail, &h.Subject, &h.FromName, &h.FromEmail, &h.Snippet, &h.SentAt); err == nil {
-						rank++
-						entry, ok := merged[h.ThreadID]
-						if !ok {
-							entry = &accScore{hit: h}
-							merged[h.ThreadID] = entry
-						}
-						entry.rrfScore += 0.7 / (rrfK + float64(rank))
-						entry.hasKW = true
-					}
-				}
-				if rerr := rows.Err(); rerr != nil && s.logger != nil {
-					s.logger.Warn("ai.HybridSearch: fallback keyword rows error", "user_id", userID, "err", rerr)
-				}
-				rows.Close()
+				entry.rrfScore += 0.7 / (rrfK + float64(idx+1))
+				entry.hasKW = true
 			}
 		}
 	}
@@ -298,7 +186,7 @@ func (s *Service) HybridSearch(ctx context.Context, userID uuid.UUID, query stri
 			if s.logger != nil {
 				s.logger.Warn("ai.HybridSearch: embed query failed", "user_id", userID, "err", err)
 			}
-		} else if len(vecs) > 0 && len(vecs[0]) == active.Dimensions && s.db != nil {
+		} else if len(vecs) > 0 && len(vecs[0]) == active.Dimensions && s.search != nil {
 			if s.billing != nil && s.billing.IsEnabled() && userID != uuid.Nil {
 				settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 				_, sErr := s.billing.SettleAIUsage(settleCtx, userID, "embsearch:"+uuid.NewString(), "embedding", active.ModelName, 1, 0)
@@ -311,45 +199,20 @@ func (s *Service) HybridSearch(ctx context.Context, userID uuid.UUID, query stri
 					s.logger.Warn("ai.HybridSearch: settle embedding credits failed", "user_id", userID, "err", sErr)
 				}
 			}
-			qVec := vectorParamForDim(vecs[0], active.Dimensions)
-			vecCond := "e.user_id = $1 AND e.model_id = $2"
-			vecArgs := []any{userID, active.ID, qVec}
-			if len(allowedAccounts) > 0 {
-				vecCond += " AND e.account_id = ANY($4)"
-				vecArgs = append(vecArgs, allowedAccounts)
-			}
-			vecSQL := fmt.Sprintf(`
-				SELECT m.thread_id, m.id, m.account_id, a.email, m.subject, m.from_name, m.from_email, e.chunk_text, m.sent_at
-				FROM message_embeddings e
-				JOIN messages m ON m.id = e.message_id
-				JOIN mail_accounts a ON a.id = m.account_id
-				WHERE %s
-				ORDER BY %s
-				LIMIT 25
-			`, vecCond, vectorSearchExprForDim(active.Dimensions))
-			if rows, qerr := s.db.Query(ctx, vecSQL, vecArgs...); qerr != nil {
+			if vecHits, qerr := s.search.VectorSearch(ctx, userID, active.ID, active.Dimensions, vecs[0], allowedAccounts, 25); qerr != nil {
 				if s.logger != nil {
 					s.logger.Warn("ai.HybridSearch: vector query failed", "user_id", userID, "err", qerr)
 				}
 			} else {
-				rank := 0
-				for rows.Next() {
-					var h SearchHit
-					if err := rows.Scan(&h.ThreadID, &h.MessageID, &h.AccountID, &h.AccountEmail, &h.Subject, &h.FromName, &h.FromEmail, &h.Snippet, &h.SentAt); err == nil {
-						rank++
-						entry, ok := merged[h.ThreadID]
-						if !ok {
-							entry = &accScore{hit: h}
-							merged[h.ThreadID] = entry
-						}
-						entry.rrfScore += 1.2 / (rrfK + float64(rank))
-						entry.hasVec = true
+				for idx, h := range vecHits {
+					entry, ok := merged[h.ThreadID]
+					if !ok {
+						entry = &accScore{hit: h}
+						merged[h.ThreadID] = entry
 					}
+					entry.rrfScore += 1.2 / (rrfK + float64(idx+1))
+					entry.hasVec = true
 				}
-				if rerr := rows.Err(); rerr != nil && s.logger != nil {
-					s.logger.Warn("ai.HybridSearch: vector rows error", "user_id", userID, "err", rerr)
-				}
-				rows.Close()
 			}
 		}
 	}

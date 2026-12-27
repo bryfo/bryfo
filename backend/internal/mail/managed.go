@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"bryfo/internal/dbx"
 	"bryfo/internal/netguard"
 
 	"github.com/emersion/go-imap/v2"
@@ -198,8 +199,13 @@ func (s *Service) dialIMAPInternal(
 	}
 }
 
-// CreateManagedAccountTx inserts a backing is_managed=true mail_accounts row within caller's transaction.
+// CreateManagedAccountTx inserts a backing is_managed=true mail_accounts row within caller's pgx transaction.
 func (s *Service) CreateManagedAccountTx(ctx context.Context, tx pgx.Tx, in ManagedAccountCreateInput) (*Account, error) {
+	return s.CreateManagedAccountWithTx(ctx, dbx.WrapPGTx(tx), in)
+}
+
+// CreateManagedAccountWithTx inserts a backing is_managed=true mail_accounts row within caller's dbx transaction.
+func (s *Service) CreateManagedAccountWithTx(ctx context.Context, tx dbx.Tx, in ManagedAccountCreateInput) (*Account, error) {
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	displayName := strings.TrimSpace(in.DisplayName)
 	if displayName == "" {
@@ -221,23 +227,24 @@ func (s *Service) CreateManagedAccountTx(ctx context.Context, tx pgx.Tx, in Mana
 
 	var acc Account
 	var aliasesRaw []byte
+	now := dbx.NowUTC()
 	err = tx.QueryRow(ctx, `
 		INSERT INTO mail_accounts (
-			user_id, email, display_name, provider_preset, auth_type,
+			id, user_id, email, display_name, provider_preset, auth_type,
 			imap_host, imap_port, imap_security,
 			smtp_host, smtp_port, smtp_security,
 			username, secret_key_version, secret_enc,
-			server_saves_sent, color_hex, sync_status, is_managed
+			server_saves_sent, color_hex, sync_status, is_managed, created_at, updated_at
 		)
-		VALUES ($1,$2,$3,'managed','password',$4,$5,$6,$7,$8,$9,$10,$11,$12,FALSE,$13,'idle',TRUE)
+		VALUES ($1,$2,$3,$4,'managed','password',$5,$6,$7,$8,$9,$10,$11,$12,$13,FALSE,$14,'idle',TRUE,$15,$15)
 		RETURNING id, user_id, email, display_name, provider_preset, auth_type,
 		          imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security,
 		          username, server_saves_sent, color_hex, sync_status, last_error, last_sync_at, created_at,
 		          signature_html, signature_text, send_as_aliases, undo_send_seconds, is_managed
-	`, in.UserID, email, displayName,
+	`, uuid.New(), in.UserID, email, displayName,
 		in.IMAPHost, in.IMAPPort, in.IMAPSecurity,
 		in.SMTPHost, in.SMTPPort, in.SMTPSecurity,
-		in.Username, keyVer, secretEnc, colorHex,
+		in.Username, keyVer, secretEnc, colorHex, now,
 	).Scan(
 		&acc.ID, &acc.UserID, &acc.Email, &acc.DisplayName, &acc.ProviderPreset, &acc.AuthType,
 		&acc.IMAPHost, &acc.IMAPPort, &acc.IMAPSecurity, &acc.SMTPHost, &acc.SMTPPort, &acc.SMTPSecurity,
@@ -270,9 +277,9 @@ func (s *Service) SetManagedAccountSyncStatus(ctx context.Context, userID, accou
 	}
 	_, err := s.db.Exec(ctx, `
 		UPDATE mail_accounts
-		SET sync_status = $1, updated_at = now()
-		WHERE id = $2 AND user_id = $3 AND is_managed = TRUE
-	`, syncStatus, accountID, userID)
+		SET sync_status = $1, updated_at = $2
+		WHERE id = $3 AND user_id = $4 AND is_managed = TRUE
+	`, syncStatus, dbx.NowUTC(), accountID, userID)
 	if err != nil {
 		return err
 	}
@@ -307,11 +314,7 @@ func (s *Service) DeleteManagedAccountLocal(ctx context.Context, userID, account
 		return nil
 	}
 	if freedBytes > 0 {
-		_, _ = tx.Exec(ctx, `
-			UPDATE users
-			SET storage_used_bytes = GREATEST(0, COALESCE(storage_used_bytes, 0) - $2)
-			WHERE id = $1
-		`, userID, freedBytes)
+		_ = deductUserStorageTx(ctx, tx, userID, freedBytes)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("mail.DeleteManagedAccountLocal(%s): commit: %w", accountID, err)
@@ -325,17 +328,26 @@ func (s *Service) DeleteManagedAccountLocal(ctx context.Context, userID, account
 	return nil
 }
 
-func checkManagedAddressConflictTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, email string) error {
+func checkManagedAddressConflictTx(ctx context.Context, tx dbx.Tx, userID uuid.UUID, email string) error {
 	var conflict bool
-	err := tx.QueryRow(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM mail_accounts WHERE user_id = $1 AND lower(email) = lower($2) AND is_managed = TRUE
-			UNION ALL
-			SELECT 1 FROM managed_mailboxes
-			WHERE user_id = $1 AND lower(email) = lower($2)
-			  AND status IN ('provisioning', 'active', 'suspended', 'deleting', 'failed')
-		)
-	`, userID, email).Scan(&conflict)
+	var err error
+	if tx.Dialect().IsSQLite() {
+		err = tx.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM mail_accounts WHERE user_id = $1 AND LOWER(email) = LOWER($2) AND is_managed = TRUE
+			)
+		`, userID, email).Scan(&conflict)
+	} else {
+		err = tx.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM mail_accounts WHERE user_id = $1 AND LOWER(email) = LOWER($2) AND is_managed = TRUE
+				UNION ALL
+				SELECT 1 FROM managed_mailboxes
+				WHERE user_id = $1 AND LOWER(email) = LOWER($2)
+				  AND status IN ('provisioning', 'active', 'suspended', 'deleting', 'failed')
+			)
+		`, userID, email).Scan(&conflict)
+	}
 	if err != nil {
 		return err
 	}

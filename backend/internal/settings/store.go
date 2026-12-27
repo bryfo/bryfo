@@ -16,10 +16,10 @@ import (
 
 	"bryfo/internal/config"
 	"bryfo/internal/crypto"
+	"bryfo/internal/dbx"
 	"bryfo/internal/netguard"
 	"bryfo/internal/privacy"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
@@ -232,7 +232,7 @@ type cachedSetting struct {
 }
 
 type Store struct {
-	db      *pgxpool.Pool
+	db      dbx.DB
 	keyring *crypto.KeyRing
 	cfg     *config.Config
 
@@ -411,6 +411,10 @@ func (s *Store) SubscribeChanges(ctx context.Context, onChange func(key string))
 }
 
 func NewStore(db *pgxpool.Pool, keyring *crypto.KeyRing, cfg *config.Config) *Store {
+	return NewStoreWithDB(dbx.WrapPG(db), keyring, cfg)
+}
+
+func NewStoreWithDB(db dbx.DB, keyring *crypto.KeyRing, cfg *config.Config) *Store {
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
@@ -476,7 +480,7 @@ func (s *Store) Get(ctx context.Context, key string) (string, bool, error) {
 		FROM system_settings
 		WHERE key = $1
 	`, key).Scan(&valText, &isSecret, &secretVer, &secretEnc)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		s.putDBCache(key, "", false)
 		return "", false, nil
 	}
@@ -512,7 +516,7 @@ type settingsWriteOp struct {
 
 type settingsWriteBatch struct {
 	store *Store
-	tx    pgx.Tx
+	tx    dbx.Tx
 	ops   []settingsWriteOp
 }
 
@@ -521,6 +525,7 @@ func (b *settingsWriteBatch) Set(ctx context.Context, key, value string, isSecre
 		b.ops = append(b.ops, settingsWriteOp{key: key, value: value, isSecret: isSecret})
 		return nil
 	}
+	now := dbx.NowUTC()
 	if isSecret {
 		ver, enc, err := b.store.keyring.Encrypt([]byte(value))
 		if err != nil {
@@ -528,11 +533,11 @@ func (b *settingsWriteBatch) Set(ctx context.Context, key, value string, isSecre
 		}
 		if _, err := b.tx.Exec(ctx, `
 			INSERT INTO system_settings (key, value_text, is_secret, secret_ver, secret_enc, updated_at)
-			VALUES ($1, '', TRUE, $2, $3, now())
+			VALUES ($1, '', TRUE, $2, $3, $4)
 			ON CONFLICT (key) DO UPDATE
 				SET value_text = '', is_secret = TRUE, secret_ver = EXCLUDED.secret_ver,
-				    secret_enc = EXCLUDED.secret_enc, updated_at = now()
-		`, key, ver, enc); err != nil {
+				    secret_enc = EXCLUDED.secret_enc, updated_at = $4
+		`, key, ver, enc, now); err != nil {
 			return fmt.Errorf("settings.Set(%s): upsert secret: %w", key, err)
 		}
 		b.ops = append(b.ops, settingsWriteOp{key: key, value: value, isSecret: true})
@@ -540,11 +545,11 @@ func (b *settingsWriteBatch) Set(ctx context.Context, key, value string, isSecre
 	}
 	if _, err := b.tx.Exec(ctx, `
 		INSERT INTO system_settings (key, value_text, is_secret, secret_ver, secret_enc, updated_at)
-		VALUES ($1, $2, FALSE, 0, NULL, now())
+		VALUES ($1, $2, FALSE, 0, NULL, $3)
 		ON CONFLICT (key) DO UPDATE
 			SET value_text = EXCLUDED.value_text, is_secret = FALSE, secret_ver = 0,
-			    secret_enc = NULL, updated_at = now()
-	`, key, value); err != nil {
+			    secret_enc = NULL, updated_at = $3
+	`, key, value, now); err != nil {
 		return fmt.Errorf("settings.Set(%s): upsert: %w", key, err)
 	}
 	b.ops = append(b.ops, settingsWriteOp{key: key, value: value})
@@ -614,7 +619,7 @@ func (s *Store) withWriteBatch(ctx context.Context, primaryNotifyKey string, fn 
 		return nil
 	}
 
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("settings.withWriteBatch(%s): begin tx: %w", primaryNotifyKey, err)
 	}
@@ -663,6 +668,7 @@ func (s *Store) Set(ctx context.Context, key, value string, isSecret bool) error
 		return nil
 	}
 
+	now := dbx.NowUTC()
 	if isSecret {
 		ver, enc, err := s.keyring.Encrypt([]byte(value))
 		if err != nil {
@@ -670,11 +676,11 @@ func (s *Store) Set(ctx context.Context, key, value string, isSecret bool) error
 		}
 		_, err = s.db.Exec(ctx, `
 			INSERT INTO system_settings (key, value_text, is_secret, secret_ver, secret_enc, updated_at)
-			VALUES ($1, '', TRUE, $2, $3, now())
+			VALUES ($1, '', TRUE, $2, $3, $4)
 			ON CONFLICT (key) DO UPDATE
 				SET value_text = '', is_secret = TRUE, secret_ver = EXCLUDED.secret_ver,
-				    secret_enc = EXCLUDED.secret_enc, updated_at = now()
-		`, key, ver, enc)
+				    secret_enc = EXCLUDED.secret_enc, updated_at = $4
+		`, key, ver, enc, now)
 		if err != nil {
 			return fmt.Errorf("settings.Set(%s): upsert secret: %w", key, err)
 		}
@@ -684,11 +690,11 @@ func (s *Store) Set(ctx context.Context, key, value string, isSecret bool) error
 	}
 	_, err := s.db.Exec(ctx, `
 		INSERT INTO system_settings (key, value_text, is_secret, secret_ver, secret_enc, updated_at)
-		VALUES ($1, $2, FALSE, 0, NULL, now())
+		VALUES ($1, $2, FALSE, 0, NULL, $3)
 		ON CONFLICT (key) DO UPDATE
 			SET value_text = EXCLUDED.value_text, is_secret = FALSE, secret_ver = 0,
-			    secret_enc = NULL, updated_at = now()
-	`, key, value)
+			    secret_enc = NULL, updated_at = $3
+	`, key, value, now)
 	if err != nil {
 		return fmt.Errorf("settings.Set(%s): upsert: %w", key, err)
 	}

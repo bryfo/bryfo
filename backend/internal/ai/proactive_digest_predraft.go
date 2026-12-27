@@ -3,7 +3,6 @@ package ai
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"html"
 	"strings"
@@ -12,11 +11,11 @@ import (
 	"unicode/utf8"
 
 	"bryfo/internal/ai/catalog"
+	"bryfo/internal/dbx"
 	"bryfo/internal/i18n"
 	"bryfo/internal/mail"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/shared"
 )
@@ -188,56 +187,66 @@ func (s *Service) syncUserLocaleAndTimezone(ctx context.Context, userID uuid.UUI
 	}
 	loc := i18n.FromContext(ctx)
 	tz := i18n.TimezoneFromContext(ctx)
-	patch := map[string]string{"locale": loc}
-	if tz != "" {
-		patch["timezone"] = tz
+
+	var settingsRaw json.RawMessage
+	if err := s.db.QueryRow(ctx, `SELECT settings_json FROM users WHERE id = $1`, userID).Scan(&settingsRaw); err != nil {
+		return
 	}
-	patchJSON, err := json.Marshal(patch)
+	settingsMap := make(map[string]any)
+	if len(settingsRaw) > 0 {
+		_ = json.Unmarshal(settingsRaw, &settingsMap)
+	}
+	curLoc, _ := settingsMap["locale"].(string)
+	curTZ, _ := settingsMap["timezone"].(string)
+	changed := curLoc != loc
+	if tz != "" && curTZ != tz {
+		changed = true
+	}
+	if !changed {
+		return
+	}
+	settingsMap["locale"] = loc
+	if tz != "" {
+		settingsMap["timezone"] = tz
+	}
+	updated, err := json.Marshal(settingsMap)
 	if err != nil {
 		return
 	}
-	if tz != "" {
-		_, _ = s.db.Exec(ctx, `
-			UPDATE users
-			SET settings_json = COALESCE(settings_json, '{}'::jsonb) || $2::jsonb
-			WHERE id = $1
-			  AND (
-			    COALESCE(settings_json->>'locale', '') IS DISTINCT FROM $3
-			    OR COALESCE(settings_json->>'timezone', '') IS DISTINCT FROM $4
-			  )
-		`, userID, patchJSON, loc, tz)
-		return
-	}
-	_, _ = s.db.Exec(ctx, `
-		UPDATE users
-		SET settings_json = COALESCE(settings_json, '{}'::jsonb) || $2::jsonb
-		WHERE id = $1
-		  AND COALESCE(settings_json->>'locale', '') IS DISTINCT FROM $3
-	`, userID, patchJSON, loc)
+	_, _ = s.db.Exec(ctx, `UPDATE users SET settings_json = $2 WHERE id = $1`, userID, json.RawMessage(updated))
 }
 
 func (s *Service) enrichBackgroundUserLocale(ctx context.Context, userID uuid.UUID) context.Context {
 	if i18n.HasLocale(ctx) || s == nil || s.db == nil || userID == uuid.Nil {
 		return ctx
 	}
-	var dbLocale string
+	var settingsRaw json.RawMessage
+	var pushLocale string
 	err := s.db.QueryRow(ctx, `
-		SELECT COALESCE(
-			NULLIF(btrim(u.settings_json->>'locale'), ''),
-			NULLIF(btrim(p.locale), ''),
-			''
-		)
+		SELECT u.settings_json, COALESCE(p.locale, '')
 		FROM users u
 		LEFT JOIN user_push_preferences p ON p.user_id = u.id
 		WHERE u.id = $1
-	`, userID).Scan(&dbLocale)
+	`, userID).Scan(&settingsRaw, &pushLocale)
 	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) && s.logger != nil {
+		if !dbx.IsNoRows(err) && s.logger != nil {
 			s.logger.Warn("ai.enrichBackgroundUserLocale: query failed", "user_id", userID, "err", err)
 		}
 		return ctx
 	}
-	if strings.TrimSpace(dbLocale) != "" {
+	var dbLocale string
+	if len(settingsRaw) > 0 {
+		var settingsMap map[string]any
+		if json.Unmarshal(settingsRaw, &settingsMap) == nil {
+			if sLoc, ok := settingsMap["locale"].(string); ok {
+				dbLocale = strings.TrimSpace(sLoc)
+			}
+		}
+	}
+	if dbLocale == "" {
+		dbLocale = strings.TrimSpace(pushLocale)
+	}
+	if dbLocale != "" {
 		return i18n.WithLocale(ctx, dbLocale)
 	}
 	return ctx
@@ -260,7 +269,7 @@ func (s *Service) isAutoPreDraftEnabled(ctx context.Context, userID uuid.UUID) (
 		FROM user_ai_configs
 		WHERE user_id = $1
 	`, userID).Scan(&enabled)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -333,7 +342,7 @@ func (s *Service) loadPreDraftCandidateData(ctx context.Context, userID, threadI
 		&cand.AccountDisplayName,
 		&cand.HasActiveDraft,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -349,7 +358,7 @@ func (s *Service) loadPreDraftCandidateData(ctx context.Context, userID, threadI
 	}
 
 	accRows, err := s.db.Query(ctx, `
-		SELECT email, COALESCE(send_as_aliases, '[]'::jsonb)
+		SELECT email, send_as_aliases
 		FROM mail_accounts
 		WHERE user_id = $1
 	`, userID)
@@ -358,7 +367,7 @@ func (s *Service) loadPreDraftCandidateData(ctx context.Context, userID, threadI
 	}
 	for accRows.Next() {
 		var em string
-		var aliasesRaw []byte
+		var aliasesRaw json.RawMessage
 		if sErr := accRows.Scan(&em, &aliasesRaw); sErr == nil {
 			if clean := strings.ToLower(strings.TrimSpace(em)); clean != "" {
 				cand.OwnAddresses = append(cand.OwnAddresses, clean)
@@ -371,7 +380,7 @@ func (s *Service) loadPreDraftCandidateData(ctx context.Context, userID, threadI
 	mRows, err := s.db.Query(ctx, `
 		SELECT from_name,
 		       from_email,
-		       COALESCE(reply_to_json, '[]'::jsonb),
+		       reply_to_json,
 		       subject,
 		       body_text,
 		       snippet,
@@ -392,7 +401,7 @@ func (s *Service) loadPreDraftCandidateData(ctx context.Context, userID, threadI
 	revMsgs := make([]preDraftMessage, 0, preDraftMaxThreadMessages)
 	for mRows.Next() {
 		var m preDraftMessage
-		var replyToRaw []byte
+		var replyToRaw json.RawMessage
 		if err := mRows.Scan(
 			&m.FromName,
 			&m.FromEmail,
@@ -407,7 +416,9 @@ func (s *Service) loadPreDraftCandidateData(ctx context.Context, userID, threadI
 		); err != nil {
 			return nil, fmt.Errorf("ai.ProcessAutoPreDraft: scan message: %w", err)
 		}
-		_ = json.Unmarshal(replyToRaw, &m.ReplyTo)
+		if len(replyToRaw) > 0 {
+			_ = json.Unmarshal(replyToRaw, &m.ReplyTo)
+		}
 		revMsgs = append(revMsgs, m)
 	}
 	if err := mRows.Err(); err != nil {
@@ -571,10 +582,9 @@ func (s *Service) persistAIPreDraft(ctx context.Context, in savePreDraftParams) 
 	err = tx.QueryRow(ctx, `
 		SELECT account_id, primary_role, COALESCE(screener_status, 'approved'), COALESCE(ai_category, '')
 		FROM threads
-		WHERE id = $1 AND user_id = $2
-		FOR UPDATE
-	`, in.ThreadID, in.UserID).Scan(&accountID, &primaryRole, &screenerStatus, &aiCategory)
-	if errors.Is(err, pgx.ErrNoRows) {
+		WHERE id = $1 AND user_id = $2`+tx.Dialect().ForUpdate(),
+		in.ThreadID, in.UserID).Scan(&accountID, &primaryRole, &screenerStatus, &aiCategory)
+	if dbx.IsNoRows(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -603,19 +613,20 @@ func (s *Service) persistAIPreDraft(ctx context.Context, in savePreDraftParams) 
 	}
 
 	// Resolve or create the account's local 'drafts' folder.
+	now := dbx.NowUTC()
 	var folderID uuid.UUID
 	err = tx.QueryRow(ctx, `
 		SELECT id FROM folders
 		WHERE user_id = $1 AND account_id = $2 AND role = 'drafts'
 		LIMIT 1
 	`, in.UserID, accountID).Scan(&folderID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		err = tx.QueryRow(ctx, `
-			INSERT INTO folders (user_id, account_id, remote_path, display_name, role)
-			VALUES ($1, $2, 'Drafts', 'Drafts', 'drafts')
+			INSERT INTO folders (id, user_id, account_id, remote_path, display_name, role)
+			VALUES ($1, $2, $3, 'Drafts', 'Drafts', 'drafts')
 			ON CONFLICT (account_id, remote_path) DO UPDATE SET role = EXCLUDED.role
 			RETURNING id
-		`, in.UserID, accountID).Scan(&folderID)
+		`, uuid.New(), in.UserID, accountID).Scan(&folderID)
 	}
 	if err != nil {
 		return false, fmt.Errorf("ai.ProcessAutoPreDraft: ensure drafts folder: %w", err)
@@ -642,29 +653,30 @@ func (s *Service) persistAIPreDraft(ctx context.Context, in savePreDraftParams) 
 
 	_, err = tx.Exec(ctx, `
 		INSERT INTO messages (
-			user_id, account_id, thread_id, folder_id,
+			id, user_id, account_id, thread_id, folder_id,
 			in_reply_to, references_ids,
 			from_name, from_email, from_alias, to_json, cc_json, bcc_json,
 			subject, snippet, body_text, body_html_clean, search_text,
-			is_read, is_draft, send_status, is_ai_predraft, attachment_ids, sent_at
+			is_read, is_draft, send_status, is_ai_predraft, attachment_ids, sent_at, received_at
 		) VALUES (
-			$1, $2, $3, $4,
-			$5, $6,
-			$7, $8, '', $9, '[]'::jsonb, '[]'::jsonb,
-			$10, $11, $12, $13, $14,
-			TRUE, TRUE, 'draft', TRUE, '{}'::uuid[], now()
+			$1, $2, $3, $4, $5,
+			$6, $7,
+			$8, $9, '', $10, $11, $11,
+			$12, $13, $14, $15, $16,
+			TRUE, TRUE, 'draft', TRUE, $17, $18, $18
 		)
 	`,
-		in.UserID, accountID, in.ThreadID, folderID,
+		uuid.New(), in.UserID, accountID, in.ThreadID, folderID,
 		in.InReplyTo, refs,
-		in.AccountDisplayName, strings.ToLower(strings.TrimSpace(in.AccountEmail)), toJSON,
+		in.AccountDisplayName, strings.ToLower(strings.TrimSpace(in.AccountEmail)), json.RawMessage(toJSON), json.RawMessage("[]"),
 		in.Subject, snippet, in.BodyText, in.BodyHTML, searchText,
+		[]uuid.UUID{}, now,
 	)
 	if err != nil {
 		return false, fmt.Errorf("ai.ProcessAutoPreDraft: insert predraft: %w", err)
 	}
 
-	_, _ = tx.Exec(ctx, `UPDATE threads SET updated_at = now() WHERE id = $1 AND user_id = $2`, in.ThreadID, in.UserID)
+	_, _ = tx.Exec(ctx, `UPDATE threads SET updated_at = $1 WHERE id = $2 AND user_id = $3`, now, in.ThreadID, in.UserID)
 
 	if err := tx.Commit(ctx); err != nil {
 		return false, fmt.Errorf("ai.ProcessAutoPreDraft: commit: %w", err)
@@ -894,7 +906,7 @@ func (s *Service) ListDigests(ctx context.Context, userID uuid.UUID, limit int) 
 		FROM user_ai_configs
 		WHERE user_id = $1
 	`, userID).Scan(&digestEnabled)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err != nil && !dbx.IsNoRows(err) {
 		return nil, false, fmt.Errorf("ai.ListDigests: load config: %w", err)
 	}
 
@@ -949,6 +961,12 @@ func (s *Service) queryDigestCandidates(ctx context.Context, userID uuid.UUID, s
 	}
 
 	rows, err := s.db.Query(ctx, `
+		WITH latest_msgs AS (
+			SELECT m.thread_id, m.from_name, m.from_email, m.snippet,
+			       ROW_NUMBER() OVER (PARTITION BY m.thread_id ORDER BY m.sent_at DESC, m.id DESC) AS rn
+			FROM messages m
+			WHERE m.user_id = $1 AND m.is_draft = FALSE
+		)
 		SELECT t.id,
 		       t.subject,
 		       COALESCE(lm.from_name, ''),
@@ -958,13 +976,7 @@ func (s *Service) queryDigestCandidates(ctx context.Context, userID uuid.UUID, s
 		       t.unread_count,
 		       t.last_message_at
 		FROM threads t
-		LEFT JOIN LATERAL (
-			SELECT m.from_name, m.from_email, m.snippet
-			FROM messages m
-			WHERE m.thread_id = t.id AND m.user_id = $1 AND m.is_draft = FALSE
-			ORDER BY m.sent_at DESC
-			LIMIT 1
-		) lm ON TRUE
+		LEFT JOIN latest_msgs lm ON lm.thread_id = t.id AND lm.rn = 1
 		WHERE t.user_id = $1
 		  AND t.primary_role = 'inbox'
 		  AND COALESCE(t.screener_status, 'approved') = 'approved'
@@ -1027,20 +1039,26 @@ func (s *Service) persistDigestRecord(ctx context.Context, userID uuid.UUID, rec
 	if err != nil {
 		return fmt.Errorf("ai.GenerateDigest: marshal highlights: %w", err)
 	}
+	if rec.ID == uuid.Nil {
+		rec.ID = uuid.New()
+	}
+	now := dbx.NowUTC()
 	err = s.db.QueryRow(ctx, `
 		INSERT INTO ai_digests (
-			user_id, period_label, window_start, window_end,
-			thread_count, summary_markdown, highlights_json
-		) VALUES ($1, $2, $3, $4, $5, $6, $7)
+			id, user_id, period_label, window_start, window_end,
+			thread_count, summary_markdown, highlights_json, created_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		RETURNING id, created_at
 	`,
+		rec.ID,
 		userID,
 		rec.PeriodLabel,
 		rec.WindowStart,
 		rec.WindowEnd,
 		rec.ThreadCount,
 		rec.SummaryMarkdown,
-		highlightsJSON,
+		json.RawMessage(highlightsJSON),
+		now,
 	).Scan(&rec.ID, &rec.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("ai.GenerateDigest: insert digest: %w", err)
@@ -1326,13 +1344,13 @@ func (s *Service) GetDigestLowPriorityThreadIDs(ctx context.Context, userID, dig
 		if s == nil || s.db == nil {
 			return nil, mail.ErrNotFound
 		}
-		var raw []byte
+		var raw json.RawMessage
 		err := s.db.QueryRow(ctx, `
 			SELECT highlights_json
 			FROM ai_digests
 			WHERE id = $1 AND user_id = $2
 		`, digestID, userID).Scan(&raw)
-		if errors.Is(err, pgx.ErrNoRows) {
+		if dbx.IsNoRows(err) {
 			return nil, mail.ErrNotFound
 		}
 		if err != nil {
@@ -1371,13 +1389,19 @@ func (s *Service) FilterInboxThreadIDs(ctx context.Context, userID uuid.UUID, th
 	if s == nil || s.db == nil {
 		return threadIDs, nil
 	}
+	inClause, _ := s.db.Dialect().InClause("id", 2, len(threadIDs))
+	args := make([]any, 0, 1+len(threadIDs))
+	args = append(args, userID)
+	for _, tid := range threadIDs {
+		args = append(args, tid)
+	}
 	rows, err := s.db.Query(ctx, `
 		SELECT id
 		FROM threads
 		WHERE user_id = $1
-		  AND id = ANY($2)
+		  AND `+inClause+`
 		  AND primary_role = 'inbox'
-	`, userID, threadIDs)
+	`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("ai.FilterInboxThreadIDs: %w", err)
 	}

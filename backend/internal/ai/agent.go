@@ -3,17 +3,16 @@ package ai
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"bryfo/internal/ai/catalog"
+	"bryfo/internal/dbx"
 	"bryfo/internal/mail"
 	"bryfo/internal/settings"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/shared"
 )
@@ -71,11 +70,12 @@ func (s *Service) CreateConversation(ctx context.Context, userID uuid.UUID, titl
 		}
 	}
 	var c Conversation
+	now := dbx.NowUTC()
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO ai_conversations (user_id, title, context_thread_id)
-		VALUES ($1, $2, $3)
+		INSERT INTO ai_conversations (id, user_id, title, context_thread_id, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $5)
 		RETURNING id, title, context_thread_id, created_at, updated_at
-	`, userID, title, contextThreadID).Scan(&c.ID, &c.Title, &c.ContextThreadID, &c.CreatedAt, &c.UpdatedAt)
+	`, uuid.New(), userID, title, contextThreadID, now).Scan(&c.ID, &c.Title, &c.ContextThreadID, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("ai.CreateConversation: %w", err)
 	}
@@ -89,7 +89,7 @@ func (s *Service) GetConversation(ctx context.Context, userID, convID uuid.UUID)
 		FROM ai_conversations
 		WHERE id = $1 AND user_id = $2
 	`, convID, userID).Scan(&c.ID, &c.Title, &c.ContextThreadID, &c.CreatedAt, &c.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, nil, mail.ErrNotFound
 	}
 	if err != nil {
@@ -127,6 +127,8 @@ func (s *Service) DeleteConversation(ctx context.Context, userID, convID uuid.UU
 	}
 	if s.rdb != nil {
 		_ = s.rdb.Del(ctx, "privacy:sess:conv:"+convID.String()).Err()
+	} else if s.localKV != nil {
+		s.localKV.Del("privacy:sess:conv:" + convID.String())
 	}
 	return nil
 }
@@ -261,10 +263,10 @@ func (s *Service) StreamChat(
 	var insertedUserMsgID uuid.UUID
 	if s.db != nil {
 		err = s.db.QueryRow(ctx, `
-			INSERT INTO ai_messages (conversation_id, role, content)
-			VALUES ($1, 'user', $2)
+			INSERT INTO ai_messages (id, conversation_id, role, content, created_at)
+			VALUES ($1, $2, 'user', $3, $4)
 			RETURNING id
-		`, convID, userContentForArchive).Scan(&insertedUserMsgID)
+		`, uuid.New(), convID, userContentForArchive, dbx.NowUTC()).Scan(&insertedUserMsgID)
 		if err != nil {
 			return err
 		}
@@ -274,7 +276,7 @@ func (s *Service) StreamChat(
 		if len([]rune(title)) > 24 {
 			title = string([]rune(title)[:24]) + "…"
 		}
-		_, _ = s.db.Exec(ctx, `UPDATE ai_conversations SET title = $1, updated_at = now() WHERE id = $2`, title, convID)
+		_, _ = s.db.Exec(ctx, `UPDATE ai_conversations SET title = $1, updated_at = $2 WHERE id = $3`, title, dbx.NowUTC(), convID)
 	}
 
 	var contextSummary string
@@ -346,14 +348,14 @@ func (s *Service) StreamChat(
 			if partialAssistant == "" && insertedUserMsgID != uuid.Nil {
 				_, _ = s.db.Exec(cleanCtx, `DELETE FROM ai_messages WHERE id = $1 AND conversation_id = $2 AND role = 'user'`, insertedUserMsgID, convID)
 			} else if partialAssistant != "" {
-				var toolJSON []byte
+				var toolJSON json.RawMessage
 				if loopRes != nil && len(loopRes.RecordedTools) > 0 {
 					toolJSON, _ = json.Marshal(loopRes.RecordedTools)
 				}
 				_, _ = s.db.Exec(cleanCtx, `
-					INSERT INTO ai_messages (conversation_id, role, content, tool_calls_json)
-					VALUES ($1, 'assistant', $2, $3)
-				`, convID, loopRes.SavedAssistantContent, toolJSON)
+					INSERT INTO ai_messages (id, conversation_id, role, content, tool_calls_json, created_at)
+					VALUES ($1, $2, 'assistant', $3, $4, $5)
+				`, uuid.New(), convID, loopRes.SavedAssistantContent, toolJSON, dbx.NowUTC())
 			}
 			cleanCancel()
 		}
@@ -383,15 +385,16 @@ func (s *Service) StreamChat(
 
 	s.recordAIUsageTelemetryWithMode(&userID, route.Mode, "chat", cfg.ChatModel, loopRes.PromptTokens, loopRes.CompletionTokens, loopRes.TotalTokens, loopRes.HitsByKind, "ok", "", int(latency.Milliseconds()))
 
-	var toolJSON []byte
+	var toolJSON json.RawMessage
 	if len(loopRes.RecordedTools) > 0 {
 		toolJSON, _ = json.Marshal(loopRes.RecordedTools)
 	}
+	nowDone := dbx.NowUTC()
 	_, _ = s.db.Exec(settleCtx, `
-		INSERT INTO ai_messages (conversation_id, role, content, tool_calls_json)
-		VALUES ($1, 'assistant', $2, $3)
-	`, convID, loopRes.SavedAssistantContent, toolJSON)
-	_, _ = s.db.Exec(settleCtx, `UPDATE ai_conversations SET updated_at = now() WHERE id = $1`, convID)
+		INSERT INTO ai_messages (id, conversation_id, role, content, tool_calls_json, created_at)
+		VALUES ($1, $2, 'assistant', $3, $4, $5)
+	`, uuid.New(), convID, loopRes.SavedAssistantContent, toolJSON, nowDone)
+	_, _ = s.db.Exec(settleCtx, `UPDATE ai_conversations SET updated_at = $1 WHERE id = $2`, nowDone, convID)
 
 	totalHits := 0
 	for _, v := range loopRes.HitsByKind {

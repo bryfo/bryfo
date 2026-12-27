@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"bryfo/internal/dbx"
 	"bryfo/internal/mail"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -36,10 +36,14 @@ type Template struct {
 }
 
 type Service struct {
-	db *pgxpool.Pool
+	db dbx.DB
 }
 
 func NewService(db *pgxpool.Pool) *Service {
+	return NewServiceWithDB(dbx.WrapPG(db))
+}
+
+func NewServiceWithDB(db dbx.DB) *Service {
 	return &Service{db: db}
 }
 
@@ -79,11 +83,13 @@ func (s *Service) CreateNote(ctx context.Context, userID, threadID uuid.UUID, co
 		return nil, ErrNotFound
 	}
 	var n Note
+	noteID := uuid.New()
+	now := dbx.NowUTC()
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO mail_notes (user_id, thread_id, content, color, is_pinned)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO mail_notes (id, user_id, thread_id, content, color, is_pinned, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
 		RETURNING id, thread_id, content, color, is_pinned, created_at, updated_at
-	`, userID, threadID, content, color, pinned).Scan(&n.ID, &n.ThreadID, &n.Content, &n.Color, &n.IsPinned, &n.CreatedAt, &n.UpdatedAt)
+	`, noteID, userID, threadID, content, color, pinned, now).Scan(&n.ID, &n.ThreadID, &n.Content, &n.Color, &n.IsPinned, &n.CreatedAt, &n.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("extras.CreateNote: %w", err)
 	}
@@ -101,11 +107,11 @@ func (s *Service) UpdateNote(ctx context.Context, userID, noteID uuid.UUID, cont
 	var n Note
 	err := s.db.QueryRow(ctx, `
 		UPDATE mail_notes
-		SET content = $1, color = $2, is_pinned = $3, updated_at = now()
+		SET content = $1, color = $2, is_pinned = $3, updated_at = $6
 		WHERE id = $4 AND user_id = $5
 		RETURNING id, thread_id, content, color, is_pinned, created_at, updated_at
-	`, content, color, pinned, noteID, userID).Scan(&n.ID, &n.ThreadID, &n.Content, &n.Color, &n.IsPinned, &n.CreatedAt, &n.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	`, content, color, pinned, noteID, userID, dbx.NowUTC()).Scan(&n.ID, &n.ThreadID, &n.Content, &n.Color, &n.IsPinned, &n.CreatedAt, &n.UpdatedAt)
+	if dbx.IsNoRows(err) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -159,11 +165,13 @@ func (s *Service) CreateTemplate(ctx context.Context, userID uuid.UUID, name, su
 	cleanSubject := sanitizeTemplateSubject(subject)
 	cleanHTML := mail.SanitizeEmailHTML(bodyHTML)
 	var t Template
+	tplID := uuid.New()
+	now := dbx.NowUTC()
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO mail_templates (user_id, name, subject, body_html)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO mail_templates (id, user_id, name, subject, body_html, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $6)
 		RETURNING id, name, subject, body_html, created_at, updated_at
-	`, userID, name, cleanSubject, cleanHTML).Scan(&t.ID, &t.Name, &t.Subject, &t.BodyHTML, &t.CreatedAt, &t.UpdatedAt)
+	`, tplID, userID, name, cleanSubject, cleanHTML, now).Scan(&t.ID, &t.Name, &t.Subject, &t.BodyHTML, &t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("extras.CreateTemplate: %w", err)
 	}
@@ -180,11 +188,11 @@ func (s *Service) UpdateTemplate(ctx context.Context, userID, tplID uuid.UUID, n
 	var t Template
 	err := s.db.QueryRow(ctx, `
 		UPDATE mail_templates
-		SET name = $1, subject = $2, body_html = $3, updated_at = now()
+		SET name = $1, subject = $2, body_html = $3, updated_at = $6
 		WHERE id = $4 AND user_id = $5
 		RETURNING id, name, subject, body_html, created_at, updated_at
-	`, name, cleanSubject, cleanHTML, tplID, userID).Scan(&t.ID, &t.Name, &t.Subject, &t.BodyHTML, &t.CreatedAt, &t.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	`, name, cleanSubject, cleanHTML, tplID, userID, dbx.NowUTC()).Scan(&t.ID, &t.Name, &t.Subject, &t.BodyHTML, &t.CreatedAt, &t.UpdatedAt)
+	if dbx.IsNoRows(err) {
 		return nil, ErrNotFound
 	}
 	if err != nil {

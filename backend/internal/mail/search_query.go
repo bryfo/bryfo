@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"bryfo/internal/dbx"
 )
 
 // ParsedSearchQuery represents structured search operators combined with free-text keywords.
@@ -146,30 +148,35 @@ func parseSearchDate(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// appendSearchSQL appends parameterized SQL predicates for ParsedSearchQuery onto conds/args.
+// appendSearchSQL appends parameterized SQL predicates for ParsedSearchQuery onto conds/args (PostgreSQL default).
 func appendSearchSQL(q ParsedSearchQuery, conds []string, args []any, argIdx int) ([]string, []any, int) {
+	return appendSearchSQLWithDialect(dbx.NewDialect(dbx.DialectPostgres), q, conds, args, argIdx)
+}
+
+// appendSearchSQLWithDialect appends dialect-portable SQL predicates for ParsedSearchQuery onto conds/args.
+func appendSearchSQLWithDialect(d dbx.Dialect, q ParsedSearchQuery, conds []string, args []any, argIdx int) ([]string, []any, int) {
 	for _, fromVal := range q.From {
 		conds = append(conds, fmt.Sprintf(`EXISTS (
 			SELECT 1 FROM messages m
-			WHERE m.thread_id = t.id AND (m.from_email ILIKE $%d OR m.from_name ILIKE $%d)
-		)`, argIdx, argIdx))
-		args = append(args, "%"+fromVal+"%")
+			WHERE m.thread_id = t.id AND (%s OR %s)
+		)`, d.ILike("m.from_email", argIdx), d.ILike("m.from_name", argIdx)))
+		args = append(args, "%"+escapeLikeValue(fromVal)+"%")
 		argIdx++
 	}
 	for _, toVal := range q.To {
 		conds = append(conds, fmt.Sprintf(`EXISTS (
 			SELECT 1 FROM messages m
-			WHERE m.thread_id = t.id AND (m.to_json::text ILIKE $%d OR m.cc_json::text ILIKE $%d)
-		)`, argIdx, argIdx))
-		args = append(args, "%"+toVal+"%")
+			WHERE m.thread_id = t.id AND (%s OR %s)
+		)`, d.ILike("CAST(m.to_json AS TEXT)", argIdx), d.ILike("CAST(m.cc_json AS TEXT)", argIdx)))
+		args = append(args, "%"+escapeLikeValue(toVal)+"%")
 		argIdx++
 	}
 	for _, subjVal := range q.Subject {
 		conds = append(conds, fmt.Sprintf(`EXISTS (
 			SELECT 1 FROM messages m
-			WHERE m.thread_id = t.id AND m.subject ILIKE $%d
-		)`, argIdx))
-		args = append(args, "%"+subjVal+"%")
+			WHERE m.thread_id = t.id AND %s
+		)`, d.ILike("m.subject", argIdx)))
+		args = append(args, "%"+escapeLikeValue(subjVal)+"%")
 		argIdx++
 	}
 	if q.HasAttachment != nil {
@@ -208,9 +215,9 @@ func appendSearchSQL(q ParsedSearchQuery, conds []string, args []any, argIdx int
 	for _, term := range q.FreeText {
 		conds = append(conds, fmt.Sprintf(`EXISTS (
 			SELECT 1 FROM messages m
-			WHERE m.thread_id = t.id AND m.search_text ILIKE $%d
-		)`, argIdx))
-		args = append(args, "%"+term+"%")
+			WHERE m.thread_id = t.id AND %s
+		)`, d.ILike("m.search_text", argIdx)))
+		args = append(args, "%"+escapeLikeValue(term)+"%")
 		argIdx++
 	}
 	return conds, args, argIdx

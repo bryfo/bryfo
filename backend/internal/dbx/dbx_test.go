@@ -1,0 +1,201 @@
+package dbx
+
+import (
+	"context"
+	"encoding/json"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+func TestDetectDialectAndDialectHelpers(t *testing.T) {
+	if got := DetectDialect("sqlite:///tmp/bryfo.db"); got != DialectSQLite {
+		t.Fatalf("expected sqlite, got %s", got)
+	}
+	if got := DetectDialect(":memory:"); got != DialectSQLite {
+		t.Fatalf("expected sqlite, got %s", got)
+	}
+	if got := DetectDialect("postgres://user:pass@127.0.0.1:5432/bryfo"); got != DialectPostgres {
+		t.Fatalf("expected postgres, got %s", got)
+	}
+
+	pgD := NewDialect(DialectPostgres)
+	slD := NewDialect(DialectSQLite)
+	if pgD.ForUpdate() != " FOR UPDATE" || slD.ForUpdate() != "" {
+		t.Fatalf("unexpected ForUpdate: pg=%q sqlite=%q", pgD.ForUpdate(), slD.ForUpdate())
+	}
+	inSQL, nextIdx := slD.InClause("id", 3, 3)
+	if inSQL != "id IN ($3, $4, $5)" || nextIdx != 6 {
+		t.Fatalf("unexpected InClause: %q next=%d", inSQL, nextIdx)
+	}
+}
+
+func TestSQLiteTypesRoundTripAndErrors(t *testing.T) {
+	db := OpenTestSQLite(t)
+	ctx := context.Background()
+
+	_, err := db.Exec(ctx, `
+		CREATE TABLE parents (
+			id TEXT PRIMARY KEY,
+			email TEXT NOT NULL UNIQUE
+		);
+		CREATE TABLE items (
+			id TEXT PRIMARY KEY,
+			parent_id TEXT NOT NULL REFERENCES parents(id) ON DELETE CASCADE,
+			tags TEXT NOT NULL DEFAULT '[]',
+			ref_ids TEXT NOT NULL DEFAULT '[]',
+			meta TEXT NOT NULL DEFAULT '{}',
+			active INTEGER NOT NULL DEFAULT 0,
+			opt_time TEXT,
+			created_at TEXT NOT NULL
+		);
+	`)
+	if err != nil {
+		t.Fatalf("create tables failed: %v", err)
+	}
+
+	parentID := uuid.New()
+	if _, err := db.Exec(ctx, `INSERT INTO parents (id, email) VALUES ($1, $2)`, parentID, "user@example.com"); err != nil {
+		t.Fatalf("insert parent failed: %v", err)
+	}
+
+	// Unique constraint normalization.
+	if _, err := db.Exec(ctx, `INSERT INTO parents (id, email) VALUES ($1, $2)`, uuid.New(), "user@example.com"); !IsUniqueViolation(err) {
+		t.Fatalf("expected IsUniqueViolation, got %v", err)
+	}
+
+	// Foreign key enforcement (PRAGMA foreign_keys = ON).
+	if _, err := db.Exec(ctx, `
+		INSERT INTO items (id, parent_id, created_at) VALUES ($1, $2, $3)
+	`, uuid.New(), uuid.New(), NowUTC()); !IsForeignKeyViolation(err) {
+		t.Fatalf("expected IsForeignKeyViolation, got %v", err)
+	}
+
+	// Full smart arg/scan roundtrip including RETURNING.
+	itemID := uuid.New()
+	refA, refB := uuid.New(), uuid.New()
+	now := NowUTC()
+	var returnedID uuid.UUID
+	err = db.QueryRow(ctx, `
+		INSERT INTO items (id, parent_id, tags, ref_ids, meta, active, opt_time, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		RETURNING id
+	`, itemID, parentID, []string{"inbox", "中文"}, []uuid.UUID{refA, refB}, json.RawMessage(`{"k":"v"}`), true, &now, now).Scan(&returnedID)
+	if err != nil || returnedID != itemID {
+		t.Fatalf("insert returning failed: id=%v err=%v", returnedID, err)
+	}
+
+	var (
+		gotID      uuid.UUID
+		gotTags    []string
+		gotRefs    []uuid.UUID
+		gotMeta    json.RawMessage
+		gotActive  bool
+		gotOptTime *time.Time
+		gotCreated time.Time
+	)
+	err = db.QueryRow(ctx, `
+		SELECT id, tags, ref_ids, meta, active, opt_time, created_at FROM items WHERE id = $1
+	`, itemID).Scan(&gotID, &gotTags, &gotRefs, &gotMeta, &gotActive, &gotOptTime, &gotCreated)
+	if err != nil {
+		t.Fatalf("select scan failed: %v", err)
+	}
+	if gotID != itemID || !gotActive || len(gotTags) != 2 || gotTags[1] != "中文" || len(gotRefs) != 2 || gotRefs[0] != refA {
+		t.Fatalf("unexpected roundtrip values: id=%v active=%v tags=%v refs=%v", gotID, gotActive, gotTags, gotRefs)
+	}
+	if gotOptTime == nil || !gotOptTime.Equal(now) || !gotCreated.Equal(now) {
+		t.Fatalf("unexpected timestamps: opt=%v created=%v want=%v", gotOptTime, gotCreated, now)
+	}
+	if string(gotMeta) != `{"k":"v"}` {
+		t.Fatalf("unexpected json meta: %s", string(gotMeta))
+	}
+
+	// Missing row returns unified ErrNoRows.
+	var dummy string
+	if err := db.QueryRow(ctx, `SELECT id FROM items WHERE id = $1`, uuid.New()).Scan(&dummy); !IsNoRows(err) {
+		t.Fatalf("expected IsNoRows, got %v", err)
+	}
+
+	// ON DELETE CASCADE works because foreign_keys=ON.
+	if _, err := db.Exec(ctx, `DELETE FROM parents WHERE id = $1`, parentID); err != nil {
+		t.Fatalf("delete parent failed: %v", err)
+	}
+	var count int
+	if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM items`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("expected cascade delete to remove child items, count=%d err=%v", count, err)
+	}
+}
+
+func TestSQLiteSavepointAndConcurrentDualPool(t *testing.T) {
+	db := OpenTestSQLite(t)
+	ctx := context.Background()
+
+	if _, err := db.Exec(ctx, `CREATE TABLE kv (k TEXT PRIMARY KEY, v INTEGER NOT NULL)`); err != nil {
+		t.Fatalf("create kv failed: %v", err)
+	}
+
+	// Nested savepoint rollback leaves outer tx intact.
+	tx, err := db.BeginWrite(ctx)
+	if err != nil {
+		t.Fatalf("begin write failed: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO kv (k, v) VALUES ($1, $2)`, "outer", 1); err != nil {
+		t.Fatalf("insert outer failed: %v", err)
+	}
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin savepoint failed: %v", err)
+	}
+	if _, err := sp.Exec(ctx, `INSERT INTO kv (k, v) VALUES ($1, $2)`, "inner", 2); err != nil {
+		t.Fatalf("insert inner failed: %v", err)
+	}
+	if err := sp.Rollback(ctx); err != nil {
+		t.Fatalf("rollback savepoint failed: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit outer failed: %v", err)
+	}
+
+	var cnt int
+	if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM kv`).Scan(&cnt); err != nil || cnt != 1 {
+		t.Fatalf("expected only outer row committed, cnt=%d err=%v", cnt, err)
+	}
+
+	// Concurrent writers + readers under -race must never deadlock or fail with SQLITE_BUSY.
+	var wg sync.WaitGroup
+	errCh := make(chan error, 32)
+	for i := 0; i < 10; i++ {
+		wg.Add(2)
+		idx := i
+		go func() {
+			defer wg.Done()
+			wtx, err := db.BeginWrite(ctx)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			if _, err := wtx.Exec(ctx, `INSERT INTO kv (k, v) VALUES ($1, $2) ON CONFLICT (k) DO UPDATE SET v = excluded.v`, uuid.New().String(), idx); err != nil {
+				_ = wtx.Rollback(ctx)
+				errCh <- err
+				return
+			}
+			if err := wtx.Commit(ctx); err != nil {
+				errCh <- err
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			var n int
+			if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM kv`).Scan(&n); err != nil {
+				errCh <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent dual-pool error: %v", err)
+	}
+}

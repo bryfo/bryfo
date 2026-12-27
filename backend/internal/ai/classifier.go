@@ -11,10 +11,10 @@ import (
 	"unicode"
 
 	"bryfo/internal/ai/catalog"
+	"bryfo/internal/dbx"
 	"bryfo/internal/mail"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/shared"
 	"github.com/redis/go-redis/v9"
@@ -239,28 +239,32 @@ func (s *Service) loadLatestThreadOTPTarget(ctx context.Context, userID, threadI
 		return nil, false
 	}
 	var m pendingOTPTarget
+	var authRaw json.RawMessage
 	err := s.db.QueryRow(ctx, `
-		SELECT m.id, left(m.subject, 1025), left(m.body_text, $3::int + 1), left(m.body_html_clean, $4::int + 1),
+		SELECT m.id, SUBSTR(m.subject, 1, 1025), SUBSTR(m.body_text, 1, $3), SUBSTR(m.body_html_clean, 1, $4),
 		       COALESCE(m.otp_hint, ''), m.otp_code, m.otp_checked,
-		       COALESCE(m.auth_results->>'spf', ''), COALESCE(m.auth_results->>'dkim', ''), COALESCE(m.auth_results->>'dmarc', ''),
+		       m.auth_results,
 		       m.sent_at, m.is_read
 		FROM messages m
 		JOIN folders f ON f.id = m.folder_id
 		WHERE m.thread_id = $1 AND m.user_id = $2 AND NOT m.is_draft
-		      AND f.role NOT IN ('sent', 'drafts', 'spam', 'trash') AND m.send_status IS DISTINCT FROM 'sent'
+		      AND f.role NOT IN ('sent', 'drafts', 'spam', 'trash') AND COALESCE(m.send_status, '') <> 'sent'
 		ORDER BY m.sent_at DESC, m.received_at DESC, m.id DESC
 		LIMIT 1
-	`, threadID, userID, mail.OTPTextLimit, mail.OTPHTMLLimit).Scan(
+	`, threadID, userID, mail.OTPTextLimit+1, mail.OTPHTMLLimit+1).Scan(
 		&m.ID, &m.Subject, &m.BodyText, &m.BodyHTML,
 		&m.Hint, &m.StoredCode, &m.Checked,
-		&m.Auth.SPF, &m.Auth.DKIM, &m.Auth.DMARC,
+		&authRaw,
 		&m.SentAt, &m.IsRead,
 	)
 	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) && s.logger != nil {
+		if !dbx.IsNoRows(err) && s.logger != nil {
 			s.logger.Warn("ai.loadLatestThreadOTPTarget: query failed", "thread_id", threadID, "user_id", userID, "err", err)
 		}
 		return nil, false
+	}
+	if len(authRaw) > 0 {
+		_ = json.Unmarshal(authRaw, &m.Auth)
 	}
 	return &m, true
 }
@@ -435,7 +439,7 @@ func (s *Service) classifyThread(ctx context.Context, userID, threadID uuid.UUID
 
 	var rescuedLiveOTP string
 	if s.db != nil {
-		_, err = s.db.Exec(ctx, `UPDATE threads SET ai_category = $1, updated_at = now() WHERE id = $2 AND user_id = $3`, cat, threadID, userID)
+		_, err = s.db.Exec(ctx, `UPDATE threads SET ai_category = $1, updated_at = $2 WHERE id = $3 AND user_id = $4`, cat, dbx.NowUTC(), threadID, userID)
 		if err != nil {
 			return "", fmt.Errorf("ai.ClassifyThread: update thread %s: %w", threadID, err)
 		}
@@ -475,7 +479,7 @@ func (s *Service) GetClassificationStats(ctx context.Context, userID uuid.UUID) 
 	if s.db != nil {
 		err := s.db.QueryRow(ctx, `
 			SELECT COUNT(*),
-			       COUNT(*) FILTER (WHERE ai_category IS NOT NULL AND ai_category <> '')
+			       COALESCE(SUM(CASE WHEN ai_category IS NOT NULL AND ai_category <> '' THEN 1 ELSE 0 END), 0)
 			FROM threads
 			WHERE user_id = $1 AND primary_role = 'inbox'
 		`, userID).Scan(&total, &classified)

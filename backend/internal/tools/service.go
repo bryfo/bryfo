@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"bryfo/internal/ai"
+	"bryfo/internal/dbx"
 	"bryfo/internal/extras"
 	"bryfo/internal/i18n"
 	"bryfo/internal/mail"
@@ -19,7 +20,6 @@ import (
 	"bryfo/internal/sse"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
@@ -297,7 +297,7 @@ type hourlyCounter struct {
 }
 
 type Service struct {
-	db      *pgxpool.Pool
+	db      dbx.DB
 	rdb     *redis.Client
 	mailSvc *mail.Service
 	extSvc  *extras.Service
@@ -315,6 +315,17 @@ type Service struct {
 
 func NewService(
 	db *pgxpool.Pool,
+	mailSvc *mail.Service,
+	extSvc *extras.Service,
+	aiSvc *ai.Service,
+	pushSvc *extras.PushService,
+	hub *sse.Hub,
+) *Service {
+	return NewServiceWithDB(dbx.WrapPG(db), mailSvc, extSvc, aiSvc, pushSvc, hub)
+}
+
+func NewServiceWithDB(
+	db dbx.DB,
 	mailSvc *mail.Service,
 	extSvc *extras.Service,
 	aiSvc *ai.Service,
@@ -954,13 +965,14 @@ func (s *Service) createPending(ctx context.Context, caller Caller, toolName str
 	if err != nil {
 		return nil, err
 	}
-	var actionID uuid.UUID
-	expiresAt := time.Now().UTC().Add(15 * time.Minute)
+	actionID := uuid.New()
+	now := dbx.NowUTC()
+	expiresAt := now.Add(15 * time.Minute)
 	err = s.db.QueryRow(ctx, `
-		INSERT INTO mcp_pending_actions (user_id, token_id, tool_name, payload_json, status, expires_at)
-		VALUES ($1, $2, $3, $4, 'pending', $5)
+		INSERT INTO mcp_pending_actions (id, user_id, token_id, tool_name, payload_json, status, expires_at, created_at)
+		VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7)
 		RETURNING id
-	`, caller.UserID, *caller.TokenID, toolName, raw, expiresAt).Scan(&actionID)
+	`, actionID, caller.UserID, *caller.TokenID, toolName, raw, expiresAt, now).Scan(&actionID)
 	if err != nil {
 		return nil, fmt.Errorf("tools.createPending: %w", err)
 	}
@@ -1002,8 +1014,8 @@ func (s *Service) ListPendingActions(ctx context.Context, userID uuid.UUID) ([]P
 	_, _ = s.db.Exec(ctx, `
 		UPDATE mcp_pending_actions
 		SET status = 'expired'
-		WHERE user_id = $1 AND status = 'pending' AND expires_at <= now()
-	`, userID)
+		WHERE user_id = $1 AND status = 'pending' AND expires_at <= $2
+	`, userID, dbx.NowUTC())
 
 	rows, err := s.db.Query(ctx, `
 		SELECT id, token_id, tool_name, payload_json, status, result_text, expires_at, decided_at, created_at
@@ -1045,13 +1057,14 @@ func (s *Service) ApprovePendingAction(ctx context.Context, userID, actionID uui
 
 	// 原子抢占：仅允许单次将 pending 且未过期条目推进为 approved，彻底消除并发双击双发竞态
 	var p PendingAction
+	nowClaim := dbx.NowUTC()
 	err := s.db.QueryRow(ctx, `
 		UPDATE mcp_pending_actions
-		SET status = 'approved', decided_at = now()
-		WHERE id = $1 AND user_id = $2 AND status = 'pending' AND expires_at > now()
+		SET status = 'approved', decided_at = $3
+		WHERE id = $1 AND user_id = $2 AND status = 'pending' AND expires_at > $3
 		RETURNING id, token_id, tool_name, payload_json, status, expires_at, decided_at, created_at
-	`, actionID, userID).Scan(&p.ID, &p.TokenID, &p.ToolName, &p.Payload, &p.Status, &p.ExpiresAt, &p.DecidedAt, &p.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	`, actionID, userID, nowClaim).Scan(&p.ID, &p.TokenID, &p.ToolName, &p.Payload, &p.Status, &p.ExpiresAt, &p.DecidedAt, &p.CreatedAt)
+	if dbx.IsNoRows(err) {
 		var curStatus string
 		var expiresAt time.Time
 		qerr := s.db.QueryRow(ctx, `
@@ -1059,7 +1072,7 @@ func (s *Service) ApprovePendingAction(ctx context.Context, userID, actionID uui
 			FROM mcp_pending_actions
 			WHERE id = $1 AND user_id = $2
 		`, actionID, userID).Scan(&curStatus, &expiresAt)
-		if errors.Is(qerr, pgx.ErrNoRows) {
+		if dbx.IsNoRows(qerr) {
 			return nil, ErrNotFound
 		}
 		if qerr != nil {
@@ -1313,9 +1326,9 @@ func (s *Service) verifyPendingActionTokenAndScope(ctx context.Context, userID, 
 func (s *Service) RejectPendingAction(ctx context.Context, userID, actionID uuid.UUID) error {
 	tag, err := s.db.Exec(ctx, `
 		UPDATE mcp_pending_actions
-		SET status = 'rejected', decided_at = now()
+		SET status = 'rejected', decided_at = $3
 		WHERE id = $1 AND user_id = $2 AND status = 'pending'
-	`, actionID, userID)
+	`, actionID, userID, dbx.NowUTC())
 	if err != nil {
 		return err
 	}
@@ -1337,9 +1350,9 @@ func (s *Service) RejectAllPendingActionsForUser(ctx context.Context, userID uui
 		UPDATE mcp_pending_actions
 		SET status = 'rejected',
 		    result_text = 'rejected: user account disabled or tokens revoked',
-		    decided_at = now()
+		    decided_at = $2
 		WHERE user_id = $1 AND status = 'pending'
-	`, userID)
+	`, userID, dbx.NowUTC())
 	if err != nil {
 		return 0, fmt.Errorf("tools.RejectAllPendingActionsForUser: %w", err)
 	}

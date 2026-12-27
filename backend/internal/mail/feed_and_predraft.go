@@ -9,8 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"bryfo/internal/dbx"
+
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -112,6 +113,37 @@ func (s *Service) ListFeed(ctx context.Context, userID uuid.UUID, f FeedFilter) 
 	}
 
 	query := fmt.Sprintf(`
+		WITH latest_msg AS (
+			SELECT
+				m.thread_id,
+				m.id,
+				m.subject,
+				m.from_name,
+				m.from_email,
+				m.sent_at,
+				m.is_read,
+				m.is_starred,
+				m.snippet,
+				m.body_html_clean,
+				m.body_text,
+				COALESCE(m.list_unsubscribe_url, '') AS list_unsubscribe_url,
+				COALESCE(m.list_unsubscribe_post, FALSE) AS list_unsubscribe_post,
+				ROW_NUMBER() OVER (PARTITION BY m.thread_id ORDER BY m.sent_at DESC, m.received_at DESC, m.id DESC) AS rn
+			FROM messages m
+			WHERE m.user_id = $1
+			  AND m.is_draft = FALSE
+		),
+		latest_unsub AS (
+			SELECT
+				mu.thread_id,
+				mu.list_unsubscribe_url,
+				COALESCE(mu.list_unsubscribe_post, FALSE) AS list_unsubscribe_post,
+				ROW_NUMBER() OVER (PARTITION BY mu.thread_id ORDER BY mu.sent_at DESC, mu.received_at DESC, mu.id DESC) AS rn
+			FROM messages mu
+			WHERE mu.user_id = $1
+			  AND mu.is_draft = FALSE
+			  AND COALESCE(mu.list_unsubscribe_url, '') != ''
+		)
 		SELECT
 			t.id,
 			lm.id,
@@ -138,39 +170,8 @@ func (s *Service) ListFeed(ctx context.Context, userID uuid.UUID, f FeedFilter) 
 			END AS list_unsubscribe_post
 		FROM threads t
 		JOIN mail_accounts a ON a.id = t.account_id
-		JOIN LATERAL (
-			SELECT
-				m.id,
-				m.subject,
-				m.from_name,
-				m.from_email,
-				m.sent_at,
-				m.is_read,
-				m.is_starred,
-				m.snippet,
-				m.body_html_clean,
-				m.body_text,
-				COALESCE(m.list_unsubscribe_url, '') AS list_unsubscribe_url,
-				COALESCE(m.list_unsubscribe_post, FALSE) AS list_unsubscribe_post
-			FROM messages m
-			WHERE m.thread_id = t.id
-			  AND m.user_id = t.user_id
-			  AND m.is_draft = FALSE
-			ORDER BY m.sent_at DESC, m.received_at DESC
-			LIMIT 1
-		) lm ON TRUE
-		LEFT JOIN LATERAL (
-			SELECT
-				mu.list_unsubscribe_url,
-				COALESCE(mu.list_unsubscribe_post, FALSE) AS list_unsubscribe_post
-			FROM messages mu
-			WHERE mu.thread_id = t.id
-			  AND mu.user_id = t.user_id
-			  AND mu.is_draft = FALSE
-			  AND COALESCE(mu.list_unsubscribe_url, '') != ''
-			ORDER BY mu.sent_at DESC, mu.received_at DESC
-			LIMIT 1
-		) fu ON lm.list_unsubscribe_url = ''
+		JOIN latest_msg lm ON lm.thread_id = t.id AND lm.rn = 1
+		LEFT JOIN latest_unsub fu ON fu.thread_id = t.id AND fu.rn = 1 AND lm.list_unsubscribe_url = ''
 		WHERE %s
 		ORDER BY t.last_message_at DESC
 		LIMIT $%d OFFSET $%d
@@ -217,12 +218,14 @@ func (s *Service) ListFeed(ctx context.Context, userID uuid.UUID, f FeedFilter) 
 	}
 
 	if len(msgIDs) > 0 {
+		inClause, idArgs, _ := inUUIDClause(s.db.Dialect(), "message_id", 2, msgIDs)
+		attArgs := append([]any{userID}, idArgs...)
 		attRows, err := s.db.Query(ctx, `
 			SELECT id, message_id, filename, content_type, size_bytes, COALESCE(content_id, ''), is_inline, COALESCE(stored_remotely, FALSE)
 			FROM attachments
-			WHERE user_id = $1 AND message_id = ANY($2)
+			WHERE user_id = $1 AND `+inClause+`
 			ORDER BY created_at ASC
-		`, userID, msgIDs)
+		`, attArgs...)
 		if err != nil {
 			return nil, fmt.Errorf("mail.ListFeed: list attachments: %w", err)
 		}
@@ -306,7 +309,7 @@ func (s *Service) SaveAIPreDraft(
 		FROM mail_accounts
 		WHERE id = $1 AND user_id = $2
 	`, accountID, userID).Scan(&fromEmail, &fromName)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -320,7 +323,7 @@ func (s *Service) SaveAIPreDraft(
 
 	toAddrs := toAddressSliceFromStrings(to)
 	toJSON, _ := json.Marshal(toAddrs)
-	emptyAddrsJSON := []byte("[]")
+	emptyAddrsJSON := json.RawMessage("[]")
 
 	rawHTML := bodyHTML
 	if strings.TrimSpace(rawHTML) == "" && strings.TrimSpace(bodyText) != "" {
@@ -343,10 +346,9 @@ func (s *Service) SaveAIPreDraft(
 	var one int
 	err = tx.QueryRow(ctx, `
 		SELECT 1 FROM threads
-		WHERE id = $1 AND user_id = $2 AND account_id = $3
-		FOR UPDATE
-	`, threadID, userID, accountID).Scan(&one)
-	if errors.Is(err, pgx.ErrNoRows) {
+		WHERE id = $1 AND user_id = $2 AND account_id = $3`+tx.Dialect().ForUpdate(),
+		threadID, userID, accountID).Scan(&one)
+	if dbx.IsNoRows(err) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -371,28 +373,29 @@ func (s *Service) SaveAIPreDraft(
 
 	var draftID uuid.UUID
 	var updatedAt time.Time
+	now := dbx.NowUTC()
 	err = tx.QueryRow(ctx, `
 		INSERT INTO messages (
-			user_id, account_id, thread_id, folder_id,
+			id, user_id, account_id, thread_id, folder_id,
 			in_reply_to, references_ids,
 			from_name, from_email, from_alias, to_json, cc_json, bcc_json,
 			subject, snippet, body_text, body_html_clean, search_text,
-			is_read, is_draft, is_ai_predraft, send_status, attachment_ids, sent_at
+			is_read, is_draft, is_ai_predraft, send_status, attachment_ids, sent_at, received_at
 		)
 		VALUES (
-			$1, $2, $3, $4,
-			$5, $6,
-			$7, $8, '', $9, $10, $11,
-			$12, $13, $14, $15, $16,
-			TRUE, TRUE, TRUE, 'draft', $17, now()
+			$1, $2, $3, $4, $5,
+			$6, $7,
+			$8, $9, '', $10, $11, $12,
+			$13, $14, $15, $16, $17,
+			TRUE, TRUE, TRUE, 'draft', $18, $19, $19
 		)
 		RETURNING id, sent_at
 	`,
-		userID, accountID, threadID, folderID,
+		uuid.New(), userID, accountID, threadID, folderID,
 		normReply, refs,
-		fromName, fromEmail, toJSON, emptyAddrsJSON, emptyAddrsJSON,
+		fromName, fromEmail, json.RawMessage(toJSON), emptyAddrsJSON, emptyAddrsJSON,
 		subject, snippet, bodyText, cleanHTML, searchText,
-		attIDs,
+		attIDs, now,
 	).Scan(&draftID, &updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("mail.SaveAIPreDraft: insert message: %w", err)

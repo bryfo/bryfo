@@ -17,6 +17,8 @@ import (
 	"bryfo/internal/billing"
 	"bryfo/internal/config"
 	"bryfo/internal/crypto"
+	"bryfo/internal/dbx"
+	"bryfo/internal/localbus"
 	"bryfo/internal/netguard"
 	"bryfo/internal/ops"
 	"bryfo/internal/settings"
@@ -26,7 +28,6 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/oauth2"
@@ -256,8 +257,9 @@ type SyncNotifier interface {
 }
 
 type Service struct {
-	db            *pgxpool.Pool
+	db            dbx.DB
 	rdb           *redis.Client
+	localKV       *localbus.KV
 	keyring       *crypto.KeyRing
 	blobs         storage.Store
 	hub           *sse.Hub
@@ -312,14 +314,33 @@ func NewService(
 	hub *sse.Hub,
 	logger *slog.Logger,
 ) *Service {
+	return NewServiceWithDB(dbx.WrapPG(db), rdb, keyring, blobs, hub, logger)
+}
+
+func NewServiceWithDB(
+	db dbx.DB,
+	rdb *redis.Client,
+	keyring *crypto.KeyRing,
+	blobs storage.Store,
+	hub *sse.Hub,
+	logger *slog.Logger,
+) *Service {
 	return &Service{
 		db:      db,
 		rdb:     rdb,
+		localKV: localbus.NewKV(),
 		keyring: keyring,
 		blobs:   blobs,
 		hub:     hub,
 		logger:  logger,
 	}
+}
+
+func (s *Service) SetLocalKV(kv *localbus.KV) {
+	if s == nil {
+		return
+	}
+	s.localKV = kv
 }
 
 func (s *Service) SetSettingsStore(st *settings.Store) {
@@ -549,7 +570,7 @@ func (s *Service) AddAccount(ctx context.Context, userID uuid.UUID, in CreateAcc
 
 	// Shared per-user serialization lock coordinating manual add, OAuth add, admin assign, and self-claim.
 	var lockUID uuid.UUID
-	if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&lockUID); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1`+tx.Dialect().ForUpdate(), userID).Scan(&lockUID); err != nil {
 		return nil, fmt.Errorf("mail.AddAccount: lock user: %w", err)
 	}
 	if err := checkManagedAddressConflictTx(ctx, tx, userID, email); err != nil {
@@ -557,11 +578,17 @@ func (s *Service) AddAccount(ctx context.Context, userID uuid.UUID, in CreateAcc
 	}
 	if maxAccounts > 0 {
 		var usedSlots int
-		if err := tx.QueryRow(ctx, `
-			SELECT (SELECT COUNT(*) FROM mail_accounts WHERE user_id = $1)
-			     + (SELECT COUNT(*) FROM managed_mailboxes WHERE user_id = $1 AND mail_account_id IS NULL AND status IN ('provisioning', 'failed'))
-		`, userID).Scan(&usedSlots); err != nil {
-			return nil, fmt.Errorf("mail.AddAccount: count quota: %w", err)
+		var qErr error
+		if tx.Dialect().IsSQLite() {
+			qErr = tx.QueryRow(ctx, `SELECT COUNT(*) FROM mail_accounts WHERE user_id = $1`, userID).Scan(&usedSlots)
+		} else {
+			qErr = tx.QueryRow(ctx, `
+				SELECT (SELECT COUNT(*) FROM mail_accounts WHERE user_id = $1)
+				     + (SELECT COUNT(*) FROM managed_mailboxes WHERE user_id = $1 AND mail_account_id IS NULL AND status IN ('provisioning', 'failed'))
+			`, userID).Scan(&usedSlots)
+		}
+		if qErr != nil {
+			return nil, fmt.Errorf("mail.AddAccount: count quota: %w", qErr)
 		}
 		if usedSlots >= maxAccounts {
 			return nil, billing.ErrAccountQuotaExceeded
@@ -574,24 +601,25 @@ func (s *Service) AddAccount(ctx context.Context, userID uuid.UUID, in CreateAcc
 
 	var acc Account
 	var aliasesRaw []byte
+	now := dbx.NowUTC()
 	err = tx.QueryRow(ctx, `
 		INSERT INTO mail_accounts (
-			user_id, email, display_name, provider_preset, auth_type,
+			id, user_id, email, display_name, provider_preset, auth_type,
 			imap_host, imap_port, imap_security,
 			smtp_host, smtp_port, smtp_security,
 			username, secret_key_version, secret_enc,
-			server_saves_sent, color_hex, sync_status, is_managed
+			server_saves_sent, color_hex, sync_status, is_managed, created_at, updated_at
 		)
-		VALUES ($1,$2,$3,$4,'password',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'idle',FALSE)
+		VALUES ($1,$2,$3,$4,$5,'password',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'idle',FALSE,$17,$17)
 		RETURNING id, user_id, email, display_name, provider_preset, auth_type,
 		          imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security,
 		          username, server_saves_sent, color_hex, sync_status, last_error, last_sync_at, created_at,
 		          signature_html, signature_text, send_as_aliases, undo_send_seconds, is_managed
-	`, userID, email, in.DisplayName, presetID,
+	`, uuid.New(), userID, email, in.DisplayName, presetID,
 		in.IMAPHost, in.IMAPPort, in.IMAPSecurity,
 		in.SMTPHost, in.SMTPPort, in.SMTPSecurity,
 		in.Username, keyVer, secretEnc,
-		serverSavesSent, in.ColorHex,
+		serverSavesSent, in.ColorHex, now,
 	).Scan(
 		&acc.ID, &acc.UserID, &acc.Email, &acc.DisplayName, &acc.ProviderPreset, &acc.AuthType,
 		&acc.IMAPHost, &acc.IMAPPort, &acc.IMAPSecurity, &acc.SMTPHost, &acc.SMTPPort, &acc.SMTPSecurity,
@@ -683,7 +711,7 @@ func (s *Service) GetThreadPushMeta(ctx context.Context, userID, threadID uuid.U
 	var accID string
 	var hasUnread bool
 	err := s.db.QueryRow(ctx, `
-		SELECT account_id::text, (unread_count > 0)
+		SELECT CAST(account_id AS TEXT), (unread_count > 0)
 		FROM threads
 		WHERE id = $1 AND user_id = $2
 	`, threadID, userID).Scan(&accID, &hasUnread)
@@ -699,7 +727,7 @@ func (s *Service) ensureUserActive(ctx context.Context, userID uuid.UUID) error 
 	}
 	var isActive bool
 	err := s.db.QueryRow(ctx, `SELECT is_active FROM users WHERE id = $1`, userID).Scan(&isActive)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return ErrNotFound
 	}
 	if err != nil {
@@ -754,32 +782,27 @@ func (s *Service) ContainmentFreezeUserMail(ctx context.Context, userID uuid.UUI
 		undoToken  string
 		schedToken string
 	}
-	mRows, err := s.db.Query(ctx, `
-		WITH target AS (
-			SELECT id, COALESCE(undo_token, '') AS prev_undo_token, COALESCE(schedule_token, '') AS prev_schedule_token
-			FROM messages
-			WHERE user_id = $1 AND send_status IN ('scheduled', 'queued')
-			FOR UPDATE
-		)
-		UPDATE messages m
-		SET send_status = 'draft',
-		    is_draft = TRUE,
-		    scheduled_send_at = NULL,
-		    undo_token = NULL,
-		    schedule_token = NULL,
-		    send_error = 'cancelled: account disabled'
-		FROM target t
-		WHERE m.id = t.id AND m.user_id = $1
-		RETURNING m.id, t.prev_undo_token, t.prev_schedule_token
-	`, userID)
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("mail.ContainmentFreezeUserMail: revert pending mail: %w", err)
+		return fmt.Errorf("mail.ContainmentFreezeUserMail: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	mRows, err := tx.Query(ctx, `
+		SELECT id, COALESCE(undo_token, ''), COALESCE(schedule_token, '')
+		FROM messages
+		WHERE user_id = $1 AND send_status IN ('scheduled', 'queued')`+tx.Dialect().ForUpdate(),
+		userID)
+	if err != nil {
+		return fmt.Errorf("mail.ContainmentFreezeUserMail: query pending mail: %w", err)
 	}
 	reverted := make([]revertedTask, 0)
+	revertedIDs := make([]uuid.UUID, 0)
 	for mRows.Next() {
 		var rt revertedTask
 		if mRows.Scan(&rt.msgID, &rt.undoToken, &rt.schedToken) == nil {
 			reverted = append(reverted, rt)
+			revertedIDs = append(revertedIDs, rt.msgID)
 		}
 	}
 	if rErr := mRows.Err(); rErr != nil {
@@ -787,6 +810,25 @@ func (s *Service) ContainmentFreezeUserMail(ctx context.Context, userID uuid.UUI
 		return fmt.Errorf("mail.ContainmentFreezeUserMail: scan reverted mail: %w", rErr)
 	}
 	mRows.Close()
+
+	if len(revertedIDs) > 0 {
+		inClause, idArgs, _ := inUUIDClause(tx.Dialect(), "id", 2, revertedIDs)
+		if _, err := tx.Exec(ctx, `
+			UPDATE messages
+			SET send_status = 'draft',
+			    is_draft = TRUE,
+			    scheduled_send_at = NULL,
+			    undo_token = NULL,
+			    schedule_token = NULL,
+			    send_error = 'cancelled: account disabled'
+			WHERE user_id = $1 AND `+inClause,
+			append([]any{userID}, idArgs...)...); err != nil {
+			return fmt.Errorf("mail.ContainmentFreezeUserMail: revert pending mail: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("mail.ContainmentFreezeUserMail: commit: %w", err)
+	}
 
 	for _, rt := range reverted {
 		if rt.undoToken != "" {
@@ -841,8 +883,8 @@ func (s *Service) DeleteAccount(ctx context.Context, userID, accountID uuid.UUID
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var isManaged bool
-	err = tx.QueryRow(ctx, `SELECT is_managed FROM mail_accounts WHERE id = $1 AND user_id = $2 FOR UPDATE`, accountID, userID).Scan(&isManaged)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err = tx.QueryRow(ctx, `SELECT is_managed FROM mail_accounts WHERE id = $1 AND user_id = $2`+tx.Dialect().ForUpdate(), accountID, userID).Scan(&isManaged)
+	if dbx.IsNoRows(err) {
 		return ErrNotFound
 	}
 	if err != nil {
@@ -863,11 +905,7 @@ func (s *Service) DeleteAccount(ctx context.Context, userID, accountID uuid.UUID
 		return ErrNotFound
 	}
 	if freedBytes > 0 {
-		_, _ = tx.Exec(ctx, `
-			UPDATE users
-			SET storage_used_bytes = GREATEST(0, COALESCE(storage_used_bytes, 0) - $2)
-			WHERE id = $1
-		`, userID, freedBytes)
+		_ = deductUserStorageTx(ctx, tx, userID, freedBytes)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("mail.DeleteAccount(%s): commit: %w", accountID, err)
@@ -902,7 +940,7 @@ func (s *Service) GetAccountWithSecret(ctx context.Context, userID, accountID uu
 		&acc.SignatureHTML, &acc.SignatureText, &aliasesRaw, &acc.UndoSendSeconds, &acc.IsManaged,
 		&keyVer, &secretEnc,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, nil, ErrNotFound
 	}
 	if err != nil {
@@ -923,13 +961,31 @@ func (s *Service) GetAccountWithSecret(ctx context.Context, userID, accountID uu
 	return &acc, &sec, nil
 }
 
-func acquireAccountSyncLock(ctx context.Context, rdb *redis.Client, accountID uuid.UUID, waitTimeout time.Duration) (func(), bool, error) {
-	if rdb == nil {
-		return func() {}, true, nil
-	}
+func acquireAccountSyncLock(ctx context.Context, rdb *redis.Client, localKV *localbus.KV, accountID uuid.UUID, waitTimeout time.Duration) (func(), bool, error) {
 	lockKey := "lock:sync:" + accountID.String()
 	token := uuid.NewString()
 	deadline := time.Now().Add(waitTimeout)
+	if rdb == nil {
+		if localKV == nil {
+			return func() {}, true, nil
+		}
+		tokBytes := []byte(token)
+		for {
+			if localKV.SetNX(lockKey, tokBytes, syncLockTTL) {
+				return func() {
+					localKV.CompareAndDelete(lockKey, tokBytes)
+				}, true, nil
+			}
+			if waitTimeout <= 0 || time.Now().After(deadline) {
+				return nil, false, nil
+			}
+			select {
+			case <-ctx.Done():
+				return nil, false, ctx.Err()
+			case <-time.After(150 * time.Millisecond):
+			}
+		}
+	}
 	for {
 		ok, err := rdb.SetNX(ctx, lockKey, token, syncLockTTL).Result()
 		if err != nil {
@@ -955,7 +1011,7 @@ func (s *Service) SyncAccount(ctx context.Context, userID, accountID uuid.UUID) 
 	if err := s.checkEmergencyReadOnly(ctx); err != nil {
 		return 0, err
 	}
-	unlock, locked, err := acquireAccountSyncLock(ctx, s.rdb, accountID, 0)
+	unlock, locked, err := acquireAccountSyncLock(ctx, s.rdb, s.localKV, accountID, 0)
 	if err != nil {
 		return 0, fmt.Errorf("mail.SyncAccount(%s): acquire lock: %w", accountID, err)
 	}
@@ -1028,15 +1084,15 @@ func (s *Service) SyncAccount(ctx context.Context, userID, accountID uuid.UUID) 
 		var fid uuid.UUID
 		var uidVal, lastUID int64
 		err := s.db.QueryRow(ctx, `
-			INSERT INTO folders (user_id, account_id, remote_path, display_name, role, delimiter, is_all_mail)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			INSERT INTO folders (id, user_id, account_id, remote_path, display_name, role, delimiter, is_all_mail)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			ON CONFLICT (account_id, remote_path) DO UPDATE
 				SET display_name = EXCLUDED.display_name,
 				    role = EXCLUDED.role,
 				    delimiter = EXCLUDED.delimiter,
 				    is_all_mail = EXCLUDED.is_all_mail
 			RETURNING id, uid_validity, last_uid
-		`, userID, accountID, mb.Mailbox, display, role, delim, isAllMail).Scan(&fid, &uidVal, &lastUID)
+		`, uuid.New(), userID, accountID, mb.Mailbox, display, role, delim, isAllMail).Scan(&fid, &uidVal, &lastUID)
 		if err != nil {
 			s.logger.Warn("upsert folder failed", "account", acc.Email, "folder", mb.Mailbox, "err", err)
 			continue
@@ -1139,9 +1195,9 @@ func (s *Service) syncSingleFolder(
 			_ = s.reconcileRecentFolderFlags(ctx, c, acc, folderID, remotePath)
 		}
 		_, _ = s.db.Exec(ctx, `
-			UPDATE folders SET uid_validity = $1, total_count = 0, unread_count = 0, synced_at = now()
-			WHERE id = $2
-		`, uidValidity, folderID)
+			UPDATE folders SET uid_validity = $1, total_count = 0, unread_count = 0, synced_at = $2
+			WHERE id = $3
+		`, uidValidity, dbx.NowUTC(), folderID)
 		return 0, nil
 	}
 
@@ -1186,9 +1242,9 @@ func (s *Service) syncSingleFolder(
 				SET uid_validity = $1,
 				    total_count = $2,
 				    unread_count = (SELECT COUNT(*) FROM messages WHERE folder_id = $3 AND NOT is_read),
-				    synced_at = now()
+				    synced_at = $4
 				WHERE id = $3
-			`, uidValidity, sel.NumMessages, folderID)
+			`, uidValidity, sel.NumMessages, folderID, dbx.NowUTC())
 			return 0, nil
 		}
 		var uidFetchSet imap.UIDSet
@@ -1250,12 +1306,12 @@ func (s *Service) syncSingleFolder(
 	_, err = s.db.Exec(ctx, `
 		UPDATE folders
 		SET uid_validity = $1,
-		    last_uid = GREATEST(last_uid, $2),
+		    last_uid = CASE WHEN last_uid > $2 THEN last_uid ELSE $2 END,
 		    total_count = $3,
 		    unread_count = (SELECT COUNT(*) FROM messages WHERE folder_id = $4 AND NOT is_read),
-		    synced_at = now()
+		    synced_at = $5
 		WHERE id = $4
-	`, uidValidity, maxUID, sel.NumMessages, folderID)
+	`, uidValidity, maxUID, sel.NumMessages, folderID, dbx.NowUTC())
 	if err != nil {
 		return ingested, fmt.Errorf("update folder cursor %q: %w", remotePath, err)
 	}
@@ -1323,7 +1379,7 @@ func (s *Service) ingestStreamedMessageWithResult(
 			}
 			return false, nil
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+		if !dbx.IsNoRows(err) {
 			return false, fmt.Errorf("check duplicate message: %w", err)
 		}
 	}
@@ -1353,29 +1409,33 @@ func (s *Service) ingestStreamedMessageWithResult(
 			var existingRawKey string
 			var existingRawRemote bool
 			uErr := tx.QueryRow(ctx, `
-				UPDATE messages
-				SET imap_uid = $1, is_read = $2, is_starred = $3, otp_hint = COALESCE(otp_hint, NULLIF($8, ''))
-				WHERE id = (
-					SELECT id FROM messages
-					WHERE user_id = $7 AND account_id = $4 AND folder_id = $5 AND rfc_message_id = $6 AND imap_uid IS NULL
-					ORDER BY received_at DESC
-					LIMIT 1
-					FOR UPDATE SKIP LOCKED
-				)
-				RETURNING id, thread_id, COALESCE(raw_blob_key, ''), COALESCE(raw_stored_remotely, FALSE)
-			`, imapUID, isRead, isStarred, acc.ID, folderID, parsed.RFCMessageID, acc.UserID, parsed.OTPHint).Scan(
+				SELECT id, thread_id, COALESCE(raw_blob_key, ''), COALESCE(raw_stored_remotely, FALSE)
+				FROM messages
+				WHERE user_id = $1 AND account_id = $2 AND folder_id = $3 AND rfc_message_id = $4 AND imap_uid IS NULL
+				ORDER BY received_at DESC
+				LIMIT 1`+tx.Dialect().ForUpdateSkipLocked(),
+				acc.UserID, acc.ID, folderID, parsed.RFCMessageID).Scan(
 				&existingID, &existingThreadID, &existingRawKey, &existingRawRemote,
 			)
 			if uErr == nil {
+				_, uErr = tx.Exec(ctx, `
+					UPDATE messages
+					SET imap_uid = $1, is_read = $2, is_starred = $3, otp_hint = COALESCE(otp_hint, NULLIF($4, ''))
+					WHERE id = $5 AND user_id = $6
+				`, imapUID, isRead, isStarred, parsed.OTPHint, existingID, acc.UserID)
+			}
+			if uErr == nil {
 				var backfillBlobs []string
 				var backfillAddedBytes int64
+				nowBF := dbx.NowUTC()
 
 				if existingRawKey == "" && !existingRawRemote && !oversized && len(raw) > 0 && s.blobs != nil {
 					rawLen := int64(len(raw))
 					if s.shouldStoreRemotely(rawLen) || (s.quotaChecker != nil && s.quotaChecker(ctx, acc.UserID, rawLen) != nil) {
 						_, _ = tx.Exec(ctx, `
 							UPDATE messages
-							SET raw_stored_remotely = TRUE, raw_size_bytes = $1, size_bytes = GREATEST(size_bytes, $1)
+							SET raw_stored_remotely = TRUE, raw_size_bytes = $1,
+							    size_bytes = CASE WHEN size_bytes > $1 THEN size_bytes ELSE $1 END
 							WHERE id = $2 AND user_id = $3
 						`, rawLen, existingID, acc.UserID)
 					} else if k, pErr := s.blobs.Put(acc.UserID.String(), "raw", raw); pErr == nil {
@@ -1384,7 +1444,8 @@ func (s *Service) ingestStreamedMessageWithResult(
 						_, _ = tx.Exec(ctx, `
 							UPDATE messages
 							SET raw_blob_key = $1, raw_blob_sha256 = $2, raw_size_bytes = $3,
-							    raw_stored_remotely = FALSE, size_bytes = GREATEST(size_bytes, $3)
+							    raw_stored_remotely = FALSE,
+							    size_bytes = CASE WHEN size_bytes > $3 THEN size_bytes ELSE $3 END
 							WHERE id = $4 AND user_id = $5
 						`, k, storage.SHA256Hex(raw), rawLen, existingID, acc.UserID)
 					}
@@ -1407,11 +1468,11 @@ func (s *Service) ingestStreamedMessageWithResult(
 							if remoteOnly {
 								_, _ = tx.Exec(ctx, `
 									INSERT INTO attachments (
-										user_id, message_id, filename, content_type, size_bytes, content_id, is_inline,
-										blob_key, stored_remotely, imap_part_spec, extracted_text
+										id, user_id, message_id, filename, content_type, size_bytes, content_id, is_inline,
+										blob_key, stored_remotely, imap_part_spec, extracted_text, created_at
 									)
-									VALUES ($1, $2, $3, $4, $5, $6, $7, '', TRUE, $8, '')
-								`, acc.UserID, existingID, att.Filename, att.ContentType, attSize, att.ContentID, att.IsInline, partSpec)
+									VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', TRUE, $9, '', $10)
+								`, uuid.New(), acc.UserID, existingID, att.Filename, att.ContentType, attSize, att.ContentID, att.IsInline, partSpec, nowBF)
 								continue
 							}
 							bKey, pErr := s.blobs.Put(acc.UserID.String(), "att", att.Content)
@@ -1430,11 +1491,11 @@ func (s *Service) ingestStreamedMessageWithResult(
 							}
 							_, _ = tx.Exec(ctx, `
 								INSERT INTO attachments (
-									user_id, message_id, filename, content_type, size_bytes, content_id, is_inline,
-									blob_key, blob_sha256, stored_remotely, imap_part_spec, extracted_text
+									id, user_id, message_id, filename, content_type, size_bytes, content_id, is_inline,
+									blob_key, blob_sha256, stored_remotely, imap_part_spec, extracted_text, created_at
 								)
-								VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, FALSE, $10, $11)
-							`, acc.UserID, existingID, att.Filename, att.ContentType, attSize, att.ContentID, att.IsInline, bKey, storage.SHA256Hex(att.Content), partSpec, extText)
+								VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, $11, $12, $13)
+							`, uuid.New(), acc.UserID, existingID, att.Filename, att.ContentType, attSize, att.ContentID, att.IsInline, bKey, storage.SHA256Hex(att.Content), partSpec, extText, nowBF)
 						}
 						if len(bfAttNames) > 0 || len(bfAttTexts) > 0 {
 							updatedSearch := BuildSearchTextWithAttachments(
@@ -1660,12 +1721,16 @@ func (s *Service) ingestStreamedMessageWithResult(
 	threadAlreadyApproved := false
 	candidateRefs := CollectCandidateRefIDs(parsed.RFCMessageID, parsed.InReplyTo, parsed.References)
 	if len(candidateRefs) > 0 {
+		refClause, refArgs, _ := inStringClause(tx.Dialect(), "rfc_message_id", 3, candidateRefs)
+		qArgs := make([]any, 0, 2+len(refArgs))
+		qArgs = append(qArgs, acc.UserID, acc.ID)
+		qArgs = append(qArgs, refArgs...)
 		err = tx.QueryRow(ctx, `
 			SELECT thread_id FROM messages
-			WHERE user_id = $1 AND account_id = $2 AND rfc_message_id = ANY($3)
+			WHERE user_id = $1 AND account_id = $2 AND `+refClause+`
 			LIMIT 1
-		`, acc.UserID, acc.ID, candidateRefs).Scan(&threadID)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		`, qArgs...).Scan(&threadID)
+		if err != nil && !dbx.IsNoRows(err) {
 			return false, fmt.Errorf("lookup thread by ref: %w", err)
 		}
 		if threadID != uuid.Nil {
@@ -1676,25 +1741,48 @@ func (s *Service) ingestStreamedMessageWithResult(
 		}
 	}
 
+	nowIngest := dbx.NowUTC()
 	threadKey := DeriveThreadKey(parsed.RFCMessageID, parsed.InReplyTo, parsed.References, parsed.Subject)
 	if threadID == uuid.Nil {
 		participantsJSON, _ := json.Marshal([]Address{parsed.From})
 		var createdThread bool
 		var curStatus string
 		err = tx.QueryRow(ctx, `
-			INSERT INTO threads (
-				user_id, account_id, thread_key, subject, snippet,
-				participants_json, primary_sender, primary_role, last_message_at
+			SELECT id, COALESCE(screener_status, 'approved')
+			FROM threads
+			WHERE account_id = $1 AND thread_key = $2
+		`, acc.ID, threadKey).Scan(&threadID, &curStatus)
+		if dbx.IsNoRows(err) {
+			newTID := uuid.New()
+			tag, iErr := tx.Exec(ctx, `
+				INSERT INTO threads (
+					id, user_id, account_id, thread_key, subject, snippet,
+					participants_json, primary_sender, primary_role, last_message_at, created_at, updated_at
+				)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+				ON CONFLICT (account_id, thread_key) DO NOTHING
+			`, newTID, acc.UserID, acc.ID, threadKey, parsed.Subject, parsed.Snippet,
+				json.RawMessage(participantsJSON), parsed.From.Email, folderRole, parsed.SentAt, nowIngest,
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-			ON CONFLICT (account_id, thread_key) DO UPDATE
-				SET thread_key = EXCLUDED.thread_key
-			RETURNING id, (xmax = 0) AS created_thread, COALESCE(screener_status, 'approved')
-		`, acc.UserID, acc.ID, threadKey, parsed.Subject, parsed.Snippet,
-			participantsJSON, parsed.From.Email, folderRole, parsed.SentAt,
-		).Scan(&threadID, &createdThread, &curStatus)
-		if err != nil {
-			return false, fmt.Errorf("upsert thread: %w", err)
+			if iErr != nil {
+				return false, fmt.Errorf("upsert thread: %w", iErr)
+			}
+			if tag.RowsAffected() > 0 {
+				threadID = newTID
+				createdThread = true
+				curStatus = "approved"
+			} else {
+				err = tx.QueryRow(ctx, `
+					SELECT id, COALESCE(screener_status, 'approved')
+					FROM threads
+					WHERE account_id = $1 AND thread_key = $2
+				`, acc.ID, threadKey).Scan(&threadID, &curStatus)
+				if err != nil {
+					return false, fmt.Errorf("upsert thread reload: %w", err)
+				}
+			}
+		} else if err != nil {
+			return false, fmt.Errorf("lookup thread: %w", err)
 		}
 		if !createdThread && curStatus == "approved" {
 			threadAlreadyApproved = true
@@ -1708,11 +1796,11 @@ func (s *Service) ingestStreamedMessageWithResult(
 	if refs == nil {
 		refs = []string{}
 	}
-	var authResultsJSON []byte
+	var authResultsJSON json.RawMessage
 	if parsed.AuthResults != nil {
 		authResultsJSON, _ = json.Marshal(parsed.AuthResults)
 	}
-	var calEventJSON []byte
+	var calEventJSON json.RawMessage
 	if parsed.CalendarEvent != nil {
 		calEventJSON, _ = json.Marshal(parsed.CalendarEvent)
 	}
@@ -1743,46 +1831,81 @@ func (s *Service) ingestStreamedMessageWithResult(
 	}
 
 	var inserted bool
-	err = tx.QueryRow(ctx, `
-		INSERT INTO messages (
-			user_id, account_id, thread_id, folder_id, imap_uid,
-			rfc_message_id, in_reply_to, references_ids,
-			from_name, from_email, to_json, cc_json, reply_to_json,
-			subject, snippet, body_text, body_html_clean, search_text,
-			raw_blob_key, raw_stored_remotely, raw_size_bytes, raw_blob_sha256,
-			size_bytes, is_read, is_starred, is_draft, sent_at,
-			list_unsubscribe_url, list_unsubscribe_post, auth_results, calendar_event_json,
-			otp_hint, otp_code, otp_checked
+	if imapUID > 0 {
+		qErr := tx.QueryRow(ctx, `SELECT id FROM messages WHERE folder_id = $1 AND imap_uid = $2`, folderID, imapUID).Scan(&msgID)
+		if qErr == nil {
+			_, uErr := tx.Exec(ctx, `
+				UPDATE messages
+				SET is_read = $1,
+				    is_starred = $2,
+				    otp_hint = COALESCE(otp_hint, NULLIF($3, '')),
+				    otp_code = CASE WHEN otp_checked THEN otp_code ELSE COALESCE(otp_code, $4) END,
+				    otp_checked = (otp_checked OR $5)
+				WHERE id = $6
+			`, isRead, isStarred, parsed.OTPHint, initialOTPCode, initialOTPChecked, msgID)
+			if uErr != nil {
+				return false, fmt.Errorf("update existing message: %w", uErr)
+			}
+			inserted = false
+		} else if !dbx.IsNoRows(qErr) {
+			return false, fmt.Errorf("lookup message by uid: %w", qErr)
+		}
+	}
+	if msgID == uuid.Nil {
+		newMID := uuid.New()
+		tag, iErr := tx.Exec(ctx, `
+			INSERT INTO messages (
+				id, user_id, account_id, thread_id, folder_id, imap_uid,
+				rfc_message_id, in_reply_to, references_ids,
+				from_name, from_email, to_json, cc_json, reply_to_json,
+				subject, snippet, body_text, body_html_clean, search_text,
+				raw_blob_key, raw_stored_remotely, raw_size_bytes, raw_blob_sha256,
+				size_bytes, is_read, is_starred, is_draft, sent_at, received_at,
+				list_unsubscribe_url, list_unsubscribe_post, auth_results, calendar_event_json,
+				otp_hint, otp_code, otp_checked
+			)
+			VALUES (
+				$1,$2,$3,$4,$5,$6,
+				$7,$8,$9,
+				$10,$11,$12,$13,$14,
+				$15,$16,$17,$18,$19,
+				$20,$21,$22,$23,
+				$24,$25,$26,$27,$28,$29,
+				$30,$31,$32,$33,
+				NULLIF($34, ''),$35,$36
+			)
+			ON CONFLICT (folder_id, imap_uid) DO NOTHING
+		`,
+			newMID, acc.UserID, acc.ID, threadID, folderID, imapUIDPtr,
+			parsed.RFCMessageID, parsed.InReplyTo, refs,
+			parsed.From.Name, parsed.From.Email, json.RawMessage(toJSON), json.RawMessage(ccJSON), json.RawMessage(replyToJSON),
+			parsed.Subject, parsed.Snippet, parsed.BodyText, parsed.BodyHTML, parsed.SearchText,
+			rawBlobKey, rawStoredRemotely, rawSizeBytes, rawBlobSHA,
+			sizeBytes, isRead, isStarred, isDraft, parsed.SentAt, nowIngest,
+			unsubURLPtr, parsed.ListUnsubscribePost, authResultsJSON, calEventJSON,
+			parsed.OTPHint, initialOTPCode, initialOTPChecked,
 		)
-		VALUES (
-			$1,$2,$3,$4,$5,
-			$6,$7,$8,
-			$9,$10,$11,$12,$13,
-			$14,$15,$16,$17,$18,
-			$19,$20,$21,$22,
-			$23,$24,$25,$26,$27,
-			$28,$29,$30,$31,
-			NULLIF($32, ''),$33,$34
-		)
-		ON CONFLICT (folder_id, imap_uid) DO UPDATE
-			SET is_read = EXCLUDED.is_read,
-			    is_starred = EXCLUDED.is_starred,
-			    otp_hint = COALESCE(messages.otp_hint, EXCLUDED.otp_hint),
-			    otp_code = CASE WHEN messages.otp_checked THEN messages.otp_code ELSE COALESCE(messages.otp_code, EXCLUDED.otp_code) END,
-			    otp_checked = messages.otp_checked OR EXCLUDED.otp_checked
-		RETURNING id, (xmax = 0) AS inserted
-	`,
-		acc.UserID, acc.ID, threadID, folderID, imapUIDPtr,
-		parsed.RFCMessageID, parsed.InReplyTo, refs,
-		parsed.From.Name, parsed.From.Email, toJSON, ccJSON, replyToJSON,
-		parsed.Subject, parsed.Snippet, parsed.BodyText, parsed.BodyHTML, parsed.SearchText,
-		rawBlobKey, rawStoredRemotely, rawSizeBytes, rawBlobSHA,
-		sizeBytes, isRead, isStarred, isDraft, parsed.SentAt,
-		unsubURLPtr, parsed.ListUnsubscribePost, authResultsJSON, calEventJSON,
-		parsed.OTPHint, initialOTPCode, initialOTPChecked,
-	).Scan(&msgID, &inserted)
-	if err != nil {
-		return false, fmt.Errorf("insert message: %w", err)
+		if iErr != nil {
+			return false, fmt.Errorf("insert message: %w", iErr)
+		}
+		if tag.RowsAffected() > 0 {
+			msgID = newMID
+			inserted = true
+		} else if imapUID > 0 {
+			if qErr := tx.QueryRow(ctx, `SELECT id FROM messages WHERE folder_id = $1 AND imap_uid = $2`, folderID, imapUID).Scan(&msgID); qErr != nil {
+				return false, fmt.Errorf("reload raced message: %w", qErr)
+			}
+			_, _ = tx.Exec(ctx, `
+				UPDATE messages
+				SET is_read = $1,
+				    is_starred = $2,
+				    otp_hint = COALESCE(otp_hint, NULLIF($3, '')),
+				    otp_code = CASE WHEN otp_checked THEN otp_code ELSE COALESCE(otp_code, $4) END,
+				    otp_checked = (otp_checked OR $5)
+				WHERE id = $6
+			`, isRead, isStarred, parsed.OTPHint, initialOTPCode, initialOTPChecked, msgID)
+			inserted = false
+		}
 	}
 
 	screenerStatus := "approved"
@@ -1790,12 +1913,12 @@ func (s *Service) ingestStreamedMessageWithResult(
 		for _, sa := range storedAtts {
 			_, err := tx.Exec(ctx, `
 				INSERT INTO attachments (
-					user_id, message_id, filename, content_type, size_bytes, content_id, is_inline,
-					blob_key, blob_sha256, stored_remotely, imap_part_spec, extracted_text
+					id, user_id, message_id, filename, content_type, size_bytes, content_id, is_inline,
+					blob_key, blob_sha256, stored_remotely, imap_part_spec, extracted_text, created_at
 				)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10, $11, $12)
-			`, acc.UserID, msgID, sa.meta.Filename, sa.meta.ContentType, int64(len(sa.meta.Content)), sa.meta.ContentID, sa.meta.IsInline,
-				sa.blobKey, sa.blobSHA, sa.storedRemotely, sa.imapPartSpec, sa.extractedText)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, ''), $11, $12, $13, $14)
+			`, uuid.New(), acc.UserID, msgID, sa.meta.Filename, sa.meta.ContentType, int64(len(sa.meta.Content)), sa.meta.ContentID, sa.meta.IsInline,
+				sa.blobKey, sa.blobSHA, sa.storedRemotely, sa.imapPartSpec, sa.extractedText, nowIngest)
 			if err != nil {
 				return false, fmt.Errorf("insert attachment: %w", err)
 			}
@@ -1843,24 +1966,24 @@ func (s *Service) ingestStreamedMessageWithResult(
 				SET screener_status = 'blocked',
 				    primary_role = 'archive',
 				    unread_count = 0,
-				    updated_at = now()
+				    updated_at = $3
 				WHERE id = $1 AND user_id = $2
-			`, threadID, acc.UserID)
+			`, threadID, acc.UserID, dbx.NowUTC())
 		case "pending":
 			_, _ = tx.Exec(ctx, `
 				UPDATE threads
 				SET screener_status = 'pending',
-				    updated_at = now()
+				    updated_at = $3
 				WHERE id = $1 AND user_id = $2
-			`, threadID, acc.UserID)
+			`, threadID, acc.UserID, dbx.NowUTC())
 		default:
 			if !isDraft {
 				_, _ = tx.Exec(ctx, `
 					UPDATE threads
 					SET screener_status = 'approved',
-					    updated_at = now()
+					    updated_at = $3
 					WHERE id = $1 AND user_id = $2 AND screener_status = 'pending'
-				`, threadID, acc.UserID)
+				`, threadID, acc.UserID, dbx.NowUTC())
 			}
 		}
 	}
@@ -1950,103 +2073,245 @@ func (s *Service) ingestStreamedMessageWithResult(
 	return true, nil
 }
 
-func recomputeThreadTx(ctx context.Context, tx pgx.Tx, threadID uuid.UUID) error {
-	var userID uuid.UUID
-	err := tx.QueryRow(ctx, `SELECT user_id FROM threads WHERE id = $1 FOR UPDATE`, threadID).Scan(&userID)
-	if errors.Is(err, pgx.ErrNoRows) {
+func recomputeThreadRoleRank(role string) int {
+	switch role {
+	case "inbox":
+		return 1
+	case "sent":
+		return 2
+	case "archive":
+		return 3
+	case "spam":
+		return 4
+	case "trash":
+		return 5
+	default:
+		return 6
+	}
+}
+
+func recomputeThreadTx(ctx context.Context, tx dbx.Tx, threadID uuid.UUID) error {
+	var (
+		userID            uuid.UUID
+		curPrimaryRole    string
+		curLastMessageAt  time.Time
+		curUpdatedAt      time.Time
+		followupTriggered bool
+		curSnippet        string
+		curPrimarySender  string
+		curParticipants   json.RawMessage
+	)
+	err := tx.QueryRow(ctx, `
+		SELECT user_id, primary_role, last_message_at, updated_at, COALESCE(followup_triggered, FALSE),
+		       snippet, COALESCE(primary_sender, ''), participants_json
+		FROM threads
+		WHERE id = $1`+tx.Dialect().ForUpdate(),
+		threadID).Scan(
+		&userID, &curPrimaryRole, &curLastMessageAt, &curUpdatedAt, &followupTriggered,
+		&curSnippet, &curPrimarySender, &curParticipants,
+	)
+	if dbx.IsNoRows(err) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("recomputeThreadTx(%s): lock thread: %w", threadID, err)
 	}
 
-	_, err = tx.Exec(ctx, `
-		UPDATE threads t
-		SET message_count = CASE WHEN sub.non_draft_cnt > 0 THEN sub.non_draft_cnt ELSE sub.total_cnt END,
-		    unread_count = sub.unread_cnt,
-		    is_starred = sub.starred,
-		    has_attachments = sub.has_att,
-		    last_message_at = CASE
-		        WHEN COALESCE(t.followup_triggered, FALSE) = TRUE
-		        THEN GREATEST(t.last_message_at, COALESCE(sub.non_draft_last_at, sub.last_at))
-		        ELSE COALESCE(sub.non_draft_last_at, sub.last_at)
-		    END,
-		    snippet = COALESCE(sub.latest_snippet, t.snippet),
-		    primary_sender = COALESCE(NULLIF(sub.latest_from, ''), t.primary_sender),
-		    primary_role = CASE
-		        WHEN COALESCE(t.followup_triggered, FALSE) = TRUE
-		         AND t.primary_role = 'inbox'
-		         AND sub.best_role IN ('sent', 'archive')
-		        THEN 'inbox'
-		        WHEN t.primary_role = 'archive'
-		         AND sub.best_role = 'inbox'
-		         AND NOT EXISTS (
-		             SELECT 1 FROM messages mn
-		             JOIN folders fn ON fn.id = mn.folder_id
-		             WHERE mn.thread_id = $1
-		               AND mn.user_id = $2
-		               AND fn.role = 'inbox'
-		               AND mn.is_draft = FALSE
-		               AND mn.received_at > t.updated_at
-		         )
-		        THEN 'archive'
-		        ELSE COALESCE(sub.best_role, t.primary_role)
-		    END,
-		    participants_json = COALESCE(sub.participants, t.participants_json),
-		    updated_at = now()
-		FROM (
-			SELECT
-				COUNT(*)::int AS total_cnt,
-				COUNT(*) FILTER (WHERE NOT m.is_draft)::int AS non_draft_cnt,
-				COUNT(*) FILTER (WHERE NOT m.is_read AND NOT m.is_draft)::int AS unread_cnt,
-				BOOL_OR(m.is_starred) AS starred,
-				EXISTS(SELECT 1 FROM attachments a JOIN messages m2 ON m2.id = a.message_id WHERE m2.thread_id = $1 AND m2.user_id = $2 AND a.user_id = $2 AND NOT a.is_inline) AS has_att,
-				MAX(m.sent_at) AS last_at,
-				MAX(m.sent_at) FILTER (WHERE NOT m.is_draft) AS non_draft_last_at,
-				COALESCE(
-					(SELECT m3.snippet FROM messages m3 WHERE m3.thread_id = $1 AND m3.user_id = $2 AND NOT m3.is_draft ORDER BY m3.sent_at DESC LIMIT 1),
-					(SELECT m3d.snippet FROM messages m3d WHERE m3d.thread_id = $1 AND m3d.user_id = $2 ORDER BY m3d.sent_at DESC LIMIT 1)
-				) AS latest_snippet,
-				COALESCE(
-					(SELECT m3.from_email FROM messages m3 WHERE m3.thread_id = $1 AND m3.user_id = $2 AND NOT m3.is_draft ORDER BY m3.sent_at DESC LIMIT 1),
-					(SELECT m3d.from_email FROM messages m3d WHERE m3d.thread_id = $1 AND m3d.user_id = $2 ORDER BY m3d.sent_at DESC LIMIT 1)
-				) AS latest_from,
-				COALESCE(
-					(
-						SELECT CASE WHEN m4.is_draft = FALSE AND f.role = 'drafts' THEN 'sent' ELSE f.role END
-						FROM messages m4
-						JOIN folders f ON f.id = m4.folder_id
-						WHERE m4.thread_id = $1 AND m4.user_id = $2 AND NOT m4.is_draft
-						ORDER BY CASE
-							WHEN m4.is_draft = FALSE AND f.role = 'drafts' THEN 2
-							WHEN f.role = 'inbox' THEN 1
-							WHEN f.role = 'sent' THEN 2
-							WHEN f.role = 'archive' THEN 3
-							WHEN f.role = 'spam' THEN 4
-							WHEN f.role = 'trash' THEN 5
-							ELSE 6
-						END, m4.sent_at DESC
-						LIMIT 1
-					),
-					(
-						SELECT f.role
-						FROM messages m4d
-						JOIN folders f ON f.id = m4d.folder_id
-						WHERE m4d.thread_id = $1 AND m4d.user_id = $2
-						ORDER BY m4d.sent_at DESC
-						LIMIT 1
-					)
-				) AS best_role,
-				(
-					SELECT jsonb_agg(DISTINCT jsonb_build_object('name', m5.from_name, 'email', m5.from_email))
-					FROM messages m5
-					WHERE m5.thread_id = $1 AND m5.user_id = $2 AND m5.from_email != ''
-				) AS participants
-			FROM messages m
-			WHERE m.thread_id = $1 AND m.user_id = $2
-		) sub
-		WHERE t.id = $1 AND t.user_id = $2 AND sub.total_cnt > 0
+	rows, err := tx.Query(ctx, `
+		SELECT m.is_draft, m.is_read, m.is_starred, m.sent_at, m.received_at,
+		       m.snippet, m.from_name, m.from_email, f.role
+		FROM messages m
+		JOIN folders f ON f.id = m.folder_id
+		WHERE m.thread_id = $1 AND m.user_id = $2
+		ORDER BY m.sent_at DESC, m.id DESC
 	`, threadID, userID)
+	if err != nil {
+		return fmt.Errorf("recomputeThreadTx(%s): query messages: %w", threadID, err)
+	}
+
+	var (
+		totalCnt       int
+		nonDraftCnt    int
+		unreadCnt      int
+		isStarred      bool
+		hasLastAt      bool
+		lastAt         time.Time
+		hasNonDraftAt  bool
+		nonDraftLastAt time.Time
+		hasNewInboxMsg bool
+
+		latestNonDraftSnippet string
+		hasNonDraftSnippet    bool
+		latestAnySnippet      string
+		hasAnySnippet         bool
+
+		latestNonDraftFrom string
+		hasNonDraftFrom    bool
+		latestAnyFrom      string
+		hasAnyFrom         bool
+
+		bestNonDraftRole string
+		bestNonDraftRank = 999
+		bestDraftRole    string
+		hasDraftRole     bool
+
+		partSeen     = make(map[string]struct{})
+		participants = make([]Address, 0, 4)
+	)
+	for rows.Next() {
+		var (
+			isDraft, isRead, starred      bool
+			sentAt, receivedAt            time.Time
+			snippet, fromName, fromEmail  string
+			role                          string
+		)
+		if err := rows.Scan(&isDraft, &isRead, &starred, &sentAt, &receivedAt, &snippet, &fromName, &fromEmail, &role); err != nil {
+			rows.Close()
+			return fmt.Errorf("recomputeThreadTx(%s): scan message: %w", threadID, err)
+		}
+		totalCnt++
+		if starred {
+			isStarred = true
+		}
+		if !hasLastAt || sentAt.After(lastAt) {
+			lastAt = sentAt
+			hasLastAt = true
+		}
+		if !hasAnySnippet {
+			latestAnySnippet = snippet
+			hasAnySnippet = true
+		}
+		if !hasAnyFrom {
+			latestAnyFrom = fromEmail
+			hasAnyFrom = true
+		}
+		if !hasDraftRole {
+			bestDraftRole = role
+			hasDraftRole = true
+		}
+		if !isDraft {
+			nonDraftCnt++
+			if !isRead {
+				unreadCnt++
+			}
+			if !hasNonDraftAt || sentAt.After(nonDraftLastAt) {
+				nonDraftLastAt = sentAt
+				hasNonDraftAt = true
+			}
+			if !hasNonDraftSnippet {
+				latestNonDraftSnippet = snippet
+				hasNonDraftSnippet = true
+			}
+			if !hasNonDraftFrom {
+				latestNonDraftFrom = fromEmail
+				hasNonDraftFrom = true
+			}
+			if role == "inbox" && receivedAt.After(curUpdatedAt) {
+				hasNewInboxMsg = true
+			}
+			effRole := role
+			if effRole == "drafts" {
+				effRole = "sent"
+			}
+			rank := recomputeThreadRoleRank(effRole)
+			if rank < bestNonDraftRank {
+				bestNonDraftRank = rank
+				bestNonDraftRole = effRole
+			}
+		}
+		if fromEmail != "" {
+			pk := fromName + "\x00" + fromEmail
+			if _, ok := partSeen[pk]; !ok {
+				partSeen[pk] = struct{}{}
+				participants = append(participants, Address{Name: fromName, Email: fromEmail})
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("recomputeThreadTx(%s): rows: %w", threadID, err)
+	}
+	rows.Close()
+
+	if totalCnt == 0 {
+		return nil
+	}
+
+	var hasAtt bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM attachments a
+			JOIN messages m2 ON m2.id = a.message_id
+			WHERE m2.thread_id = $1 AND m2.user_id = $2 AND a.user_id = $2 AND NOT a.is_inline
+		)
+	`, threadID, userID).Scan(&hasAtt); err != nil {
+		return fmt.Errorf("recomputeThreadTx(%s): check attachments: %w", threadID, err)
+	}
+
+	msgCount := totalCnt
+	if nonDraftCnt > 0 {
+		msgCount = nonDraftCnt
+	}
+
+	computedLastAt := lastAt
+	if hasNonDraftAt {
+		computedLastAt = nonDraftLastAt
+	}
+	if followupTriggered && curLastMessageAt.After(computedLastAt) {
+		computedLastAt = curLastMessageAt
+	}
+
+	newSnippet := curSnippet
+	if hasNonDraftSnippet {
+		newSnippet = latestNonDraftSnippet
+	} else if hasAnySnippet {
+		newSnippet = latestAnySnippet
+	}
+
+	newSender := curPrimarySender
+	if hasNonDraftFrom && latestNonDraftFrom != "" {
+		newSender = latestNonDraftFrom
+	} else if hasAnyFrom && latestAnyFrom != "" {
+		newSender = latestAnyFrom
+	}
+
+	bestRole := bestNonDraftRole
+	if bestRole == "" {
+		bestRole = bestDraftRole
+	}
+	newRole := curPrimaryRole
+	if bestRole != "" {
+		newRole = bestRole
+	}
+	if followupTriggered && curPrimaryRole == "inbox" && (bestRole == "sent" || bestRole == "archive") {
+		newRole = "inbox"
+	} else if curPrimaryRole == "archive" && bestRole == "inbox" && !hasNewInboxMsg {
+		newRole = "archive"
+	}
+
+	partJSON := curParticipants
+	if len(participants) > 0 {
+		if encoded, mErr := json.Marshal(participants); mErr == nil {
+			partJSON = json.RawMessage(encoded)
+		}
+	} else if len(partJSON) == 0 {
+		partJSON = json.RawMessage("[]")
+	}
+
+	_, err = tx.Exec(ctx, `
+		UPDATE threads
+		SET message_count = $1,
+		    unread_count = $2,
+		    is_starred = $3,
+		    has_attachments = $4,
+		    last_message_at = $5,
+		    snippet = $6,
+		    primary_sender = $7,
+		    primary_role = $8,
+		    participants_json = $9,
+		    updated_at = $10
+		WHERE id = $11 AND user_id = $12
+	`, msgCount, unreadCnt, isStarred, hasAtt, computedLastAt, newSnippet, newSender, newRole, partJSON, dbx.NowUTC(), threadID, userID)
 	if err != nil {
 		return fmt.Errorf("recomputeThreadTx(%s): %w", threadID, err)
 	}
@@ -2054,18 +2319,19 @@ func recomputeThreadTx(ctx context.Context, tx pgx.Tx, threadID uuid.UUID) error
 }
 
 func (s *Service) setSyncStatus(ctx context.Context, userID, accountID uuid.UUID, status string, lastErr *string) {
+	now := dbx.NowUTC()
 	if status == "idle" {
 		_, _ = s.db.Exec(ctx, `
 			UPDATE mail_accounts
-			SET sync_status = 'idle', last_error = NULL, last_sync_at = now(), updated_at = now()
+			SET sync_status = 'idle', last_error = NULL, last_sync_at = $3, updated_at = $3
 			WHERE id = $1 AND user_id = $2
-		`, accountID, userID)
+		`, accountID, userID, now)
 	} else {
 		_, _ = s.db.Exec(ctx, `
 			UPDATE mail_accounts
-			SET sync_status = $3, last_error = $4, updated_at = now()
+			SET sync_status = $3, last_error = $4, updated_at = $5
 			WHERE id = $1 AND user_id = $2
-		`, accountID, userID, status, lastErr)
+		`, accountID, userID, status, lastErr, now)
 		if status == "auth_required" {
 			s.publishIDLEControl(ctx, "stop", userID, accountID)
 		}
@@ -2081,7 +2347,7 @@ func (s *Service) setSyncStatus(ctx context.Context, userID, accountID uuid.UUID
 
 func (s *Service) ListFolders(ctx context.Context, userID uuid.UUID, accountID *uuid.UUID) ([]Folder, error) {
 	var (
-		rows pgx.Rows
+		rows dbx.Rows
 		err  error
 	)
 	if accountID != nil {
@@ -2147,21 +2413,26 @@ func (s *Service) ListThreads(ctx context.Context, userID uuid.UUID, f ThreadFil
 	}
 
 	orderByClause := "t.last_message_at DESC"
+	now := dbx.NowUTC()
 	if f.Folder != "" || f.FolderID == nil || *f.FolderID == uuid.Nil {
 		switch f.Folder {
 		case "", "inbox":
 			conds = append(conds,
 				"t.primary_role = 'inbox'",
 				"COALESCE(t.screener_status, 'approved') = 'approved'",
-				"(t.snoozed_until IS NULL OR t.snoozed_until <= now())",
+				fmt.Sprintf("(t.snoozed_until IS NULL OR t.snoozed_until <= $%d)", argIdx),
 			)
+			args = append(args, now)
+			argIdx++
 		case "awaiting":
 			conds = append(conds, "t.followup_at IS NOT NULL", "t.primary_role NOT IN ('trash', 'spam')")
 			orderByClause = "t.followup_triggered DESC, t.followup_at ASC, t.last_message_at DESC"
 		case "screener":
 			conds = append(conds, "t.screener_status = 'pending'", "t.primary_role NOT IN ('trash', 'spam')")
 		case "snoozed":
-			conds = append(conds, "t.snoozed_until IS NOT NULL AND t.snoozed_until > now()")
+			conds = append(conds, fmt.Sprintf("t.snoozed_until IS NOT NULL AND t.snoozed_until > $%d", argIdx))
+			args = append(args, now)
+			argIdx++
 		case "starred":
 			conds = append(conds, "t.is_starred = TRUE", "t.primary_role != 'trash'")
 		case "all":
@@ -2202,7 +2473,7 @@ func (s *Service) ListThreads(ctx context.Context, userID uuid.UUID, f ThreadFil
 	if q := strings.TrimSpace(f.Query); q != "" {
 		parsedQuery := ParseSearchQuery(q)
 		if !parsedQuery.IsEmpty() {
-			conds, args, argIdx = appendSearchSQL(parsedQuery, conds, args, argIdx)
+			conds, args, argIdx = appendSearchSQLWithDialect(s.db.Dialect(), parsedQuery, conds, args, argIdx)
 		}
 	}
 
@@ -2251,13 +2522,14 @@ func (s *Service) ListThreads(ctx context.Context, userID uuid.UUID, f ThreadFil
 		return nil, err
 	}
 	if len(threadIDs) > 0 {
+		lClause, lArgs, _ := inUUIDClause(s.db.Dialect(), "m.thread_id", 2, threadIDs)
 		lRows, err := s.db.Query(ctx, `
 			SELECT DISTINCT m.thread_id, l.id, l.name, l.color_hex
 			FROM messages m
 			JOIN message_labels ml ON ml.message_id = m.id
 			JOIN labels l ON l.id = ml.label_id
-			WHERE m.thread_id = ANY($1) AND l.user_id = $2
-		`, threadIDs, userID)
+			WHERE l.user_id = $1 AND `+lClause+`
+		`, append([]any{userID}, lArgs...)...)
 		if err == nil {
 			defer lRows.Close()
 			byThread := make(map[uuid.UUID][]Label)
@@ -2308,7 +2580,7 @@ func (s *Service) GetThread(ctx context.Context, userID, threadID uuid.UUID) (*T
 		&ts.FollowupAt, &ts.FollowupTriggered, &ts.ScreenerStatus,
 		&ts.LastMessageAt,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -2396,12 +2668,13 @@ func (s *Service) GetThread(ctx context.Context, userID, threadID uuid.UUID) (*T
 	}
 
 	if len(msgIDs) > 0 {
+		attClause, attArgs, _ := inUUIDClause(s.db.Dialect(), "message_id", 2, msgIDs)
 		attRows, err := s.db.Query(ctx, `
 			SELECT id, message_id, filename, content_type, size_bytes, COALESCE(content_id, ''), is_inline, COALESCE(stored_remotely, FALSE)
 			FROM attachments
-			WHERE user_id = $1 AND message_id = ANY($2)
+			WHERE user_id = $1 AND `+attClause+`
 			ORDER BY created_at ASC
-		`, userID, msgIDs)
+		`, append([]any{userID}, attArgs...)...)
 		if err != nil {
 			return nil, fmt.Errorf("mail.GetThread(%s): list attachments: %w", threadID, err)
 		}
@@ -2430,7 +2703,7 @@ func (s *Service) GetThread(ctx context.Context, userID, threadID uuid.UUID) (*T
 	return &ThreadDetail{Thread: ts, Messages: msgs, Drafts: drafts}, nil
 }
 
-func (s *Service) resolveTargetFolderIDTx(ctx context.Context, tx pgx.Tx, userID, accountID uuid.UUID, role string) uuid.UUID {
+func (s *Service) resolveTargetFolderIDTx(ctx context.Context, tx dbx.Tx, userID, accountID uuid.UUID, role string) uuid.UUID {
 	var fid uuid.UUID
 	err := tx.QueryRow(ctx, `
 		SELECT id FROM folders
@@ -2454,29 +2727,39 @@ func (s *Service) resolveTargetFolderIDTx(ctx context.Context, tx pgx.Tx, userID
 	return fid
 }
 
-func (s *Service) snapshotThreadBlobsAndBytesTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, threadIDs []uuid.UUID) ([]string, int64) {
+func (s *Service) snapshotThreadBlobsAndBytesTx(ctx context.Context, tx dbx.Tx, userID uuid.UUID, threadIDs []uuid.UUID) ([]string, int64) {
 	if len(threadIDs) == 0 {
 		return nil, 0
 	}
+	d := tx.Dialect()
 	keys := make([]string, 0, len(threadIDs)*2)
+	var candidateUploadIDs []uuid.UUID
+
+	tClause, tArgs, _ := inUUIDClause(d, "thread_id", 2, threadIDs)
 	if rows, err := tx.Query(ctx, `
-		SELECT raw_blob_key FROM messages
-		WHERE user_id = $1 AND thread_id = ANY($2) AND raw_blob_key IS NOT NULL AND raw_blob_key != ''
-	`, userID, threadIDs); err == nil {
+		SELECT COALESCE(raw_blob_key, ''), attachment_ids FROM messages
+		WHERE user_id = $1 AND `+tClause+`
+	`, append([]any{userID}, tArgs...)...); err == nil {
 		for rows.Next() {
 			var k string
-			if rows.Scan(&k) == nil && k != "" {
-				keys = append(keys, k)
+			var attIDs []uuid.UUID
+			if rows.Scan(&k, &attIDs) == nil {
+				if k != "" {
+					keys = append(keys, k)
+				}
+				candidateUploadIDs = append(candidateUploadIDs, attIDs...)
 			}
 		}
 		rows.Close()
 	}
+
+	mtClause, mtArgs, _ := inUUIDClause(d, "m.thread_id", 2, threadIDs)
 	if rows, err := tx.Query(ctx, `
 		SELECT a.blob_key
 		FROM attachments a
 		JOIN messages m ON m.id = a.message_id
-		WHERE a.user_id = $1 AND m.thread_id = ANY($2) AND a.blob_key != ''
-	`, userID, threadIDs); err == nil {
+		WHERE a.user_id = $1 AND `+mtClause+` AND a.blob_key != ''
+	`, append([]any{userID}, mtArgs...)...); err == nil {
 		for rows.Next() {
 			var k string
 			if rows.Scan(&k) == nil && k != "" {
@@ -2485,13 +2768,20 @@ func (s *Service) snapshotThreadBlobsAndBytesTx(ctx context.Context, tx pgx.Tx, 
 		}
 		rows.Close()
 	}
+
+	mClause1, mArgs1, nextIdx := inUUIDClause(d, "m.thread_id", 2, threadIDs)
+	mClause2, mArgs2, _ := inUUIDClause(d, "m.thread_id", nextIdx, threadIDs)
+	fArgs := make([]any, 0, 1+len(mArgs1)+len(mArgs2))
+	fArgs = append(fArgs, userID)
+	fArgs = append(fArgs, mArgs1...)
+	fArgs = append(fArgs, mArgs2...)
 	var freedBytes int64
 	_ = tx.QueryRow(ctx, `
 		SELECT
 			COALESCE((
 				SELECT SUM(m.raw_size_bytes)
 				FROM messages m
-				WHERE m.user_id = $1 AND m.thread_id = ANY($2)
+				WHERE m.user_id = $1 AND `+mClause1+`
 				  AND m.raw_blob_key IS NOT NULL AND m.raw_blob_key <> ''
 				  AND COALESCE(m.raw_stored_remotely, FALSE) = FALSE
 			), 0)
@@ -2499,48 +2789,38 @@ func (s *Service) snapshotThreadBlobsAndBytesTx(ctx context.Context, tx pgx.Tx, 
 				SELECT SUM(a.size_bytes)
 				FROM attachments a
 				JOIN messages m ON m.id = a.message_id
-				WHERE a.user_id = $1 AND m.thread_id = ANY($2)
+				WHERE a.user_id = $1 AND `+mClause2+`
 				  AND COALESCE(a.stored_remotely, FALSE) = FALSE
 			), 0)
-	`, userID, threadIDs).Scan(&freedBytes)
-	if uRows, uErr := tx.Query(ctx, `
-		DELETE FROM upload_blobs ub
-		WHERE ub.user_id = $1
-		  AND EXISTS (
-			SELECT 1 FROM messages m
-			WHERE m.user_id = $1 AND m.thread_id = ANY($2) AND ub.id = ANY(m.attachment_ids)
-		  )
-		  AND NOT EXISTS (
-			SELECT 1 FROM messages m2
-			WHERE m2.user_id = $1 AND NOT (m2.thread_id = ANY($2)) AND ub.id = ANY(m2.attachment_ids)
-		  )
-		RETURNING ub.blob_key, ub.size_bytes
-	`, userID, threadIDs); uErr == nil {
-		for uRows.Next() {
-			var k string
-			var sz int64
-			if uRows.Scan(&k, &sz) == nil {
-				if k != "" {
-					keys = append(keys, k)
-				}
-				freedBytes += sz
-			}
+	`, fArgs...).Scan(&freedBytes)
+
+	if len(candidateUploadIDs) > 0 {
+		exclThreads := make(map[uuid.UUID]struct{}, len(threadIDs))
+		for _, tid := range threadIDs {
+			exclThreads[tid] = struct{}{}
 		}
-		uRows.Close()
+		uKeys, uFreed := deleteUnreferencedUploadBlobsTx(ctx, tx, userID, candidateUploadIDs, nil, exclThreads, uuid.Nil)
+		keys = append(keys, uKeys...)
+		freedBytes += uFreed
 	}
 	return keys, freedBytes
 }
 
-func (s *Service) snapshotAccountBlobsAndBytesTx(ctx context.Context, tx pgx.Tx, userID, accountID uuid.UUID) ([]string, int64) {
+func (s *Service) snapshotAccountBlobsAndBytesTx(ctx context.Context, tx dbx.Tx, userID, accountID uuid.UUID) ([]string, int64) {
 	keys := make([]string, 0)
+	var candidateUploadIDs []uuid.UUID
 	if rows, err := tx.Query(ctx, `
-		SELECT raw_blob_key FROM messages
-		WHERE user_id = $1 AND account_id = $2 AND raw_blob_key IS NOT NULL AND raw_blob_key != ''
+		SELECT COALESCE(raw_blob_key, ''), attachment_ids FROM messages
+		WHERE user_id = $1 AND account_id = $2
 	`, userID, accountID); err == nil {
 		for rows.Next() {
 			var k string
-			if rows.Scan(&k) == nil && k != "" {
-				keys = append(keys, k)
+			var attIDs []uuid.UUID
+			if rows.Scan(&k, &attIDs) == nil {
+				if k != "" {
+					keys = append(keys, k)
+				}
+				candidateUploadIDs = append(candidateUploadIDs, attIDs...)
 			}
 		}
 		rows.Close()
@@ -2577,55 +2857,43 @@ func (s *Service) snapshotAccountBlobsAndBytesTx(ctx context.Context, tx pgx.Tx,
 				  AND COALESCE(a.stored_remotely, FALSE) = FALSE
 			), 0)
 	`, userID, accountID).Scan(&freedBytes)
-	if uRows, uErr := tx.Query(ctx, `
-		DELETE FROM upload_blobs ub
-		WHERE ub.user_id = $1
-		  AND EXISTS (
-			SELECT 1 FROM messages m
-			WHERE m.user_id = $1 AND m.account_id = $2 AND ub.id = ANY(m.attachment_ids)
-		  )
-		  AND NOT EXISTS (
-			SELECT 1 FROM messages m2
-			WHERE m2.user_id = $1 AND m2.account_id <> $2 AND ub.id = ANY(m2.attachment_ids)
-		  )
-		RETURNING ub.blob_key, ub.size_bytes
-	`, userID, accountID); uErr == nil {
-		for uRows.Next() {
-			var k string
-			var sz int64
-			if uRows.Scan(&k, &sz) == nil {
-				if k != "" {
-					keys = append(keys, k)
-				}
-				freedBytes += sz
-			}
-		}
-		uRows.Close()
+	if len(candidateUploadIDs) > 0 {
+		uKeys, uFreed := deleteUnreferencedUploadBlobsTx(ctx, tx, userID, candidateUploadIDs, nil, nil, accountID)
+		keys = append(keys, uKeys...)
+		freedBytes += uFreed
 	}
 	return keys, freedBytes
 }
 
-func (s *Service) snapshotMessageBlobsAndBytesTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, msgIDs []uuid.UUID) ([]string, int64) {
+func (s *Service) snapshotMessageBlobsAndBytesTx(ctx context.Context, tx dbx.Tx, userID uuid.UUID, msgIDs []uuid.UUID) ([]string, int64) {
 	if len(msgIDs) == 0 {
 		return nil, 0
 	}
+	d := tx.Dialect()
 	keys := make([]string, 0, len(msgIDs)*2)
+	var candidateUploadIDs []uuid.UUID
+	idClause, idArgs, _ := inUUIDClause(d, "id", 2, msgIDs)
 	if rows, err := tx.Query(ctx, `
-		SELECT raw_blob_key FROM messages
-		WHERE user_id = $1 AND id = ANY($2) AND raw_blob_key IS NOT NULL AND raw_blob_key != ''
-	`, userID, msgIDs); err == nil {
+		SELECT COALESCE(raw_blob_key, ''), attachment_ids FROM messages
+		WHERE user_id = $1 AND `+idClause+`
+	`, append([]any{userID}, idArgs...)...); err == nil {
 		for rows.Next() {
 			var k string
-			if rows.Scan(&k) == nil && k != "" {
-				keys = append(keys, k)
+			var attIDs []uuid.UUID
+			if rows.Scan(&k, &attIDs) == nil {
+				if k != "" {
+					keys = append(keys, k)
+				}
+				candidateUploadIDs = append(candidateUploadIDs, attIDs...)
 			}
 		}
 		rows.Close()
 	}
+	aClause, aArgs, _ := inUUIDClause(d, "message_id", 2, msgIDs)
 	if rows, err := tx.Query(ctx, `
 		SELECT blob_key FROM attachments
-		WHERE user_id = $1 AND message_id = ANY($2) AND blob_key != ''
-	`, userID, msgIDs); err == nil {
+		WHERE user_id = $1 AND `+aClause+` AND blob_key != ''
+	`, append([]any{userID}, aArgs...)...); err == nil {
 		for rows.Next() {
 			var k string
 			if rows.Scan(&k) == nil && k != "" {
@@ -2634,45 +2902,35 @@ func (s *Service) snapshotMessageBlobsAndBytesTx(ctx context.Context, tx pgx.Tx,
 		}
 		rows.Close()
 	}
+	mClause1, mArgs1, nextIdx := inUUIDClause(d, "id", 2, msgIDs)
+	aClause2, aArgs2, _ := inUUIDClause(d, "message_id", nextIdx, msgIDs)
+	fArgs := make([]any, 0, 1+len(mArgs1)+len(aArgs2))
+	fArgs = append(fArgs, userID)
+	fArgs = append(fArgs, mArgs1...)
+	fArgs = append(fArgs, aArgs2...)
 	var freedBytes int64
 	_ = tx.QueryRow(ctx, `
 		SELECT
 			COALESCE((
 				SELECT SUM(raw_size_bytes) FROM messages
-				WHERE user_id = $1 AND id = ANY($2)
+				WHERE user_id = $1 AND `+mClause1+`
 				  AND raw_blob_key IS NOT NULL AND raw_blob_key <> ''
 				  AND COALESCE(raw_stored_remotely, FALSE) = FALSE
 			), 0)
 			+ COALESCE((
 				SELECT SUM(size_bytes) FROM attachments
-				WHERE user_id = $1 AND message_id = ANY($2)
+				WHERE user_id = $1 AND `+aClause2+`
 				  AND COALESCE(stored_remotely, FALSE) = FALSE
 			), 0)
-	`, userID, msgIDs).Scan(&freedBytes)
-	if uRows, uErr := tx.Query(ctx, `
-		DELETE FROM upload_blobs ub
-		WHERE ub.user_id = $1
-		  AND EXISTS (
-			SELECT 1 FROM messages m
-			WHERE m.user_id = $1 AND m.id = ANY($2) AND ub.id = ANY(m.attachment_ids)
-		  )
-		  AND NOT EXISTS (
-			SELECT 1 FROM messages m2
-			WHERE m2.user_id = $1 AND NOT (m2.id = ANY($2)) AND ub.id = ANY(m2.attachment_ids)
-		  )
-		RETURNING ub.blob_key, ub.size_bytes
-	`, userID, msgIDs); uErr == nil {
-		for uRows.Next() {
-			var k string
-			var sz int64
-			if uRows.Scan(&k, &sz) == nil {
-				if k != "" {
-					keys = append(keys, k)
-				}
-				freedBytes += sz
-			}
+	`, fArgs...).Scan(&freedBytes)
+	if len(candidateUploadIDs) > 0 {
+		exclMsgs := make(map[uuid.UUID]struct{}, len(msgIDs))
+		for _, mid := range msgIDs {
+			exclMsgs[mid] = struct{}{}
 		}
-		uRows.Close()
+		uKeys, uFreed := deleteUnreferencedUploadBlobsTx(ctx, tx, userID, candidateUploadIDs, exclMsgs, nil, uuid.Nil)
+		keys = append(keys, uKeys...)
+		freedBytes += uFreed
 	}
 	return keys, freedBytes
 }
@@ -2729,10 +2987,12 @@ func (s *Service) BatchUpdateThreads(ctx context.Context, userID uuid.UUID, thre
 	var blobsToDelete []string
 	var freedBytes int64
 
+	d := tx.Dialect()
 	moveMessagesAndRecompute := func(targetRole string) error {
+		tIDClause, tIDArgs, _ := inUUIDClause(d, "id", 2, threadIDs)
 		accRows, qErr := tx.Query(ctx, `
-			SELECT DISTINCT account_id FROM threads WHERE user_id = $1 AND id = ANY($2)
-		`, userID, threadIDs)
+			SELECT DISTINCT account_id FROM threads WHERE user_id = $1 AND `+tIDClause+`
+		`, append([]any{userID}, tIDArgs...)...)
 		if qErr != nil {
 			return qErr
 		}
@@ -2748,11 +3008,16 @@ func (s *Service) BatchUpdateThreads(ctx context.Context, userID uuid.UUID, thre
 		for _, aid := range accIDs {
 			destFolderID := s.resolveTargetFolderIDTx(ctx, tx, userID, aid, targetRole)
 			if destFolderID != uuid.Nil {
-				if _, uErr := tx.Exec(ctx, `
+				mtClause, mtArgs, nextIdx := inUUIDClause(d, "thread_id", 3, threadIDs)
+				uArgs := make([]any, 0, 3+len(mtArgs))
+				uArgs = append(uArgs, destFolderID, userID)
+				uArgs = append(uArgs, mtArgs...)
+				uArgs = append(uArgs, aid)
+				if _, uErr := tx.Exec(ctx, fmt.Sprintf(`
 					UPDATE messages
 					SET folder_id = $1, imap_uid = NULL
-					WHERE user_id = $2 AND thread_id = ANY($3) AND account_id = $4 AND is_draft = FALSE AND folder_id <> $1
-				`, destFolderID, userID, threadIDs, aid); uErr != nil {
+					WHERE user_id = $2 AND %s AND account_id = $%d AND is_draft = FALSE AND folder_id <> $1
+				`, mtClause, nextIdx), uArgs...); uErr != nil {
 					return uErr
 				}
 			}
@@ -2763,34 +3028,43 @@ func (s *Service) BatchUpdateThreads(ctx context.Context, userID uuid.UUID, thre
 				return rErr
 			}
 		}
+		now := dbx.NowUTC()
+		uClause, uIDArgs, nextIdx := inUUIDClause(d, "id", 2, threadIDs)
 		if targetRole == "inbox" {
-			_, uErr := tx.Exec(ctx, `UPDATE threads SET primary_role = 'inbox', snoozed_until = NULL, updated_at = now() WHERE user_id = $1 AND id = ANY($2)`, userID, threadIDs)
+			uArgs := make([]any, 0, 2+len(uIDArgs))
+			uArgs = append(uArgs, userID)
+			uArgs = append(uArgs, uIDArgs...)
+			uArgs = append(uArgs, now)
+			_, uErr := tx.Exec(ctx, fmt.Sprintf(`UPDATE threads SET primary_role = 'inbox', snoozed_until = NULL, updated_at = $%d WHERE user_id = $1 AND %s`, nextIdx, uClause), uArgs...)
 			return uErr
 		}
-		_, uErr := tx.Exec(ctx, `UPDATE threads SET primary_role = $3, updated_at = now() WHERE user_id = $1 AND id = ANY($2)`, userID, threadIDs, targetRole)
+		uArgs := make([]any, 0, 3+len(uIDArgs))
+		uArgs = append(uArgs, userID)
+		uArgs = append(uArgs, uIDArgs...)
+		uArgs = append(uArgs, targetRole, now)
+		_, uErr := tx.Exec(ctx, fmt.Sprintf(`UPDATE threads SET primary_role = $%d, updated_at = $%d WHERE user_id = $1 AND %s`, nextIdx, nextIdx+1, uClause), uArgs...)
 		return uErr
 	}
 
+	mThreadClause, mThreadArgs, _ := inUUIDClause(d, "thread_id", 2, threadIDs)
+	mUpdateArgs := append([]any{userID}, mThreadArgs...)
 	switch action {
 	case "mark_read":
-		_, err = tx.Exec(ctx, `UPDATE messages SET is_read = TRUE WHERE user_id = $1 AND thread_id = ANY($2)`, userID, threadIDs)
+		_, err = tx.Exec(ctx, `UPDATE messages SET is_read = TRUE WHERE user_id = $1 AND `+mThreadClause, mUpdateArgs...)
 	case "mark_unread":
-		_, err = tx.Exec(ctx, `UPDATE messages SET is_read = FALSE WHERE user_id = $1 AND thread_id = ANY($2)`, userID, threadIDs)
+		_, err = tx.Exec(ctx, `UPDATE messages SET is_read = FALSE WHERE user_id = $1 AND `+mThreadClause, mUpdateArgs...)
 	case "star":
-		_, err = tx.Exec(ctx, `UPDATE messages SET is_starred = TRUE WHERE user_id = $1 AND thread_id = ANY($2)`, userID, threadIDs)
+		_, err = tx.Exec(ctx, `UPDATE messages SET is_starred = TRUE WHERE user_id = $1 AND `+mThreadClause, mUpdateArgs...)
 	case "unstar":
-		_, err = tx.Exec(ctx, `UPDATE messages SET is_starred = FALSE WHERE user_id = $1 AND thread_id = ANY($2)`, userID, threadIDs)
+		_, err = tx.Exec(ctx, `UPDATE messages SET is_starred = FALSE WHERE user_id = $1 AND `+mThreadClause, mUpdateArgs...)
 	case "archive", "trash", "spam", "inbox":
 		err = moveMessagesAndRecompute(action)
 	case "delete":
 		blobsToDelete, freedBytes = s.snapshotThreadBlobsAndBytesTx(ctx, tx, userID, threadIDs)
-		_, err = tx.Exec(ctx, `DELETE FROM threads WHERE user_id = $1 AND id = ANY($2)`, userID, threadIDs)
+		delClause, delArgs, _ := inUUIDClause(d, "id", 2, threadIDs)
+		_, err = tx.Exec(ctx, `DELETE FROM threads WHERE user_id = $1 AND `+delClause, append([]any{userID}, delArgs...)...)
 		if err == nil && freedBytes > 0 {
-			_, err = tx.Exec(ctx, `
-				UPDATE users
-				SET storage_used_bytes = GREATEST(0, COALESCE(storage_used_bytes, 0) - $2)
-				WHERE id = $1
-			`, userID, freedBytes)
+			err = deductUserStorageTx(ctx, tx, userID, freedBytes)
 		}
 	default:
 		return fmt.Errorf("mail.BatchUpdateThreads: unsupported action %q", action)
@@ -2850,16 +3124,16 @@ func (s *Service) effectiveMaxRecipients(ctx context.Context, userID uuid.UUID) 
 			return n
 		}
 	}
-	if s.db != nil {
+	if s.db != nil && !s.db.Dialect().IsSQLite() {
 		var planLimit int
 		err := s.db.QueryRow(ctx, `
 			SELECT p.max_recipients_per_email
 			FROM user_subscriptions us
 			JOIN plans p ON p.id = us.plan_id
 			WHERE us.user_id = $1
-			  AND (us.status = 'active' OR (us.grace_period_end IS NOT NULL AND us.grace_period_end > now()))
+			  AND (us.status = 'active' OR (us.grace_period_end IS NOT NULL AND us.grace_period_end > $2))
 			LIMIT 1
-		`, userID).Scan(&planLimit)
+		`, userID, dbx.NowUTC()).Scan(&planLimit)
 		if err == nil && planLimit > 0 {
 			return planLimit
 		}
@@ -3033,9 +3307,9 @@ func (s *Service) persistInstantSentMessage(
 			return err
 		}
 		var oldThreadID uuid.UUID
-		if qErr := tx.QueryRow(ctx, `SELECT thread_id FROM messages WHERE id = $1 AND user_id = $2 FOR UPDATE`, claimedDraftID, userID).Scan(&oldThreadID); qErr != nil {
+		if qErr := tx.QueryRow(ctx, `SELECT thread_id FROM messages WHERE id = $1 AND user_id = $2`+tx.Dialect().ForUpdate(), claimedDraftID, userID).Scan(&oldThreadID); qErr != nil {
 			_ = tx.Rollback(ctx)
-			if errors.Is(qErr, pgx.ErrNoRows) {
+			if dbx.IsNoRows(qErr) {
 				claimedDraftID = uuid.Nil
 			} else {
 				return qErr
@@ -3057,7 +3331,7 @@ func (s *Service) persistInstantSentMessage(
 			`,
 				acc.ID, targetThreadID,
 				acc.DisplayName, fromEmail, cleanAlias,
-				toJSON, ccJSON, bccJSON,
+				json.RawMessage(toJSON), json.RawMessage(ccJSON), json.RawMessage(bccJSON),
 				normReply, refs,
 				req.Subject, snippet, req.BodyText, cleanHTML, searchText,
 				attIDs,
@@ -3069,9 +3343,9 @@ func (s *Service) persistInstantSentMessage(
 			if uErr == nil && req.FollowupAt != nil && !req.FollowupAt.IsZero() && targetThreadID != uuid.Nil {
 				_, uErr = tx.Exec(ctx, `
 					UPDATE threads
-					SET followup_at = $1, followup_triggered = FALSE, updated_at = now()
-					WHERE id = $2 AND user_id = $3
-				`, req.FollowupAt.UTC(), targetThreadID, userID)
+					SET followup_at = $1, followup_triggered = FALSE, updated_at = $2
+					WHERE id = $3 AND user_id = $4
+				`, req.FollowupAt.UTC(), dbx.NowUTC(), targetThreadID, userID)
 			}
 			if cErr := tx.Commit(ctx); cErr != nil {
 				return cErr
@@ -3126,30 +3400,31 @@ func (s *Service) persistInstantSentMessage(
 	}
 
 	var msgID uuid.UUID
+	nowSent := dbx.NowUTC()
 	err = tx.QueryRow(ctx, `
 		INSERT INTO messages (
-			user_id, account_id, thread_id, folder_id,
+			id, user_id, account_id, thread_id, folder_id,
 			rfc_message_id, in_reply_to, references_ids,
 			from_name, from_email, from_alias, to_json, cc_json, bcc_json,
 			subject, snippet, body_text, body_html_clean, search_text,
 			raw_blob_key, raw_blob_sha256, raw_size_bytes, raw_stored_remotely,
-			size_bytes, is_read, is_draft, send_status, attachment_ids, sent_at
+			size_bytes, is_read, is_draft, send_status, attachment_ids, sent_at, received_at
 		)
 		VALUES (
-			$1, $2, $3, $4,
-			NULLIF($5, ''), $6, $7,
-			$8, $9, $10, $11, $12, $13,
-			$14, $15, $16, $17, $18,
-			$19, $20, $21, FALSE,
-			$21, TRUE, FALSE, 'sent', '{}', now()
+			$1, $2, $3, $4, $5,
+			NULLIF($6, ''), $7, $8,
+			$9, $10, $11, $12, $13, $14,
+			$15, $16, $17, $18, $19,
+			$20, $21, $22, FALSE,
+			$22, TRUE, FALSE, 'sent', $23, $24, $24
 		)
 		RETURNING id
 	`,
-		userID, acc.ID, threadID, sentFolderID,
+		uuid.New(), userID, acc.ID, threadID, sentFolderID,
 		res.RFCMessageID, normReply, refs,
-		acc.DisplayName, fromEmail, cleanAlias, toJSON, ccJSON, bccJSON,
+		acc.DisplayName, fromEmail, cleanAlias, json.RawMessage(toJSON), json.RawMessage(ccJSON), json.RawMessage(bccJSON),
 		req.Subject, snippet, req.BodyText, cleanHTML, searchText,
-		rawBlobKey, rawBlobSHA, rawSizeBytes,
+		rawBlobKey, rawBlobSHA, rawSizeBytes, []uuid.UUID{}, nowSent,
 	).Scan(&msgID)
 	if err != nil {
 		return err
@@ -3168,9 +3443,9 @@ func (s *Service) persistInstantSentMessage(
 	if req.FollowupAt != nil && !req.FollowupAt.IsZero() && threadID != uuid.Nil {
 		if _, err := tx.Exec(ctx, `
 			UPDATE threads
-			SET followup_at = $1, followup_triggered = FALSE, updated_at = now()
-			WHERE id = $2 AND user_id = $3
-		`, req.FollowupAt.UTC(), threadID, userID); err != nil {
+			SET followup_at = $1, followup_triggered = FALSE, updated_at = $2
+			WHERE id = $3 AND user_id = $4
+		`, req.FollowupAt.UTC(), nowSent, threadID, userID); err != nil {
 			return err
 		}
 	}
@@ -3203,27 +3478,36 @@ func (s *Service) SendEmail(ctx context.Context, userID uuid.UUID, req SendReque
 	var claimedDraftID uuid.UUID
 	if s.db != nil && req.DraftID != nil && *req.DraftID != uuid.Nil {
 		var prevUndo, prevSched string
-		err := s.db.QueryRow(ctx, `
-			WITH prev AS (
-				SELECT id, COALESCE(undo_token, '') AS prev_undo, COALESCE(schedule_token, '') AS prev_sched
+		claimErr := func() error {
+			tx, txErr := s.db.Begin(ctx)
+			if txErr != nil {
+				return txErr
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			if qErr := tx.QueryRow(ctx, `
+				SELECT id, COALESCE(undo_token, ''), COALESCE(schedule_token, '')
 				FROM messages
-				WHERE id = $1 AND user_id = $2 AND is_draft = TRUE AND COALESCE(send_status, 'draft') IN ('draft', 'failed')
-				FOR UPDATE
-			)
-			UPDATE messages m
-			SET send_status = 'sending',
-			    undo_token = NULL,
-			    schedule_token = NULL,
-			    sent_at = now()
-			FROM prev
-			WHERE m.id = prev.id AND m.user_id = $2
-			RETURNING m.id, prev.prev_undo, prev.prev_sched
-		`, *req.DraftID, userID).Scan(&claimedDraftID, &prevUndo, &prevSched)
-		if errors.Is(err, pgx.ErrNoRows) {
+				WHERE id = $1 AND user_id = $2 AND is_draft = TRUE AND COALESCE(send_status, 'draft') IN ('draft', 'failed')`+tx.Dialect().ForUpdate(),
+				*req.DraftID, userID).Scan(&claimedDraftID, &prevUndo, &prevSched); qErr != nil {
+				return qErr
+			}
+			if _, uErr := tx.Exec(ctx, `
+				UPDATE messages
+				SET send_status = 'sending',
+				    undo_token = NULL,
+				    schedule_token = NULL,
+				    sent_at = $1
+				WHERE id = $2 AND user_id = $3
+			`, dbx.NowUTC(), claimedDraftID, userID); uErr != nil {
+				return uErr
+			}
+			return tx.Commit(ctx)
+		}()
+		if dbx.IsNoRows(claimErr) {
 			return nil, ErrDraftAlreadySending
 		}
-		if err != nil {
-			return nil, fmt.Errorf("mail.SendEmail: lock draft: %w", err)
+		if claimErr != nil {
+			return nil, fmt.Errorf("mail.SendEmail: lock draft: %w", claimErr)
 		}
 		if prevUndo != "" {
 			s.cancelUndoSendTaskByToken(ctx, prevUndo)
@@ -3243,9 +3527,9 @@ func (s *Service) SendEmail(ctx context.Context, userID uuid.UUID, req SendReque
 		}
 		_, _ = s.db.Exec(ctx, `
 			UPDATE messages
-			SET send_status = 'failed', send_error = NULLIF($1, ''), sent_at = now()
+			SET send_status = 'failed', send_error = NULLIF($1, ''), sent_at = $4
 			WHERE id = $2 AND user_id = $3 AND is_draft = TRUE AND send_status = 'sending'
-		`, errText, claimedDraftID, userID)
+		`, errText, claimedDraftID, userID, dbx.NowUTC())
 	}
 
 	acc, fromEmail, token, res, err := s.deliverSMTPMessage(ctx, userID, req)
@@ -3298,7 +3582,7 @@ func (s *Service) OpenAttachment(ctx context.Context, userID, attachmentID uuid.
 		&meta.SizeBytes, &meta.ContentID, &meta.IsInline,
 		&blobKey, &meta.StoredRemotely, &partSpec, &cachedUntil,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, nil, ErrNotFound
 	}
 	if err != nil {
@@ -3335,15 +3619,16 @@ func (s *Service) GetUnreadSummary(ctx context.Context, userID uuid.UUID, scope 
 		TotalByRole: make(map[string]int),
 	}
 
+	now := dbx.NowUTC()
 	rows, err := s.db.Query(ctx, `
-		SELECT account_id::text, COUNT(*)::int
+		SELECT CAST(account_id AS TEXT), COUNT(*)
 		FROM threads
 		WHERE user_id = $1 AND primary_role = 'inbox'
 		  AND COALESCE(screener_status, 'approved') = 'approved'
 		  AND unread_count > 0
-		  AND (snoozed_until IS NULL OR snoozed_until <= now())
+		  AND (snoozed_until IS NULL OR snoozed_until <= $2)
 		GROUP BY account_id
-	`, userID)
+	`, userID, now)
 	if err != nil {
 		return nil, fmt.Errorf("mail.GetUnreadSummary(account): %w", err)
 	}
@@ -3359,13 +3644,13 @@ func (s *Service) GetUnreadSummary(ctx context.Context, userID uuid.UUID, scope 
 	}
 
 	whereClause := "user_id = $1"
-	args := []any{userID}
+	args := []any{userID, now}
 	if scope != "" && scope != "all" {
 		accID, err := uuid.Parse(scope)
 		if err != nil {
 			return nil, fmt.Errorf("mail.GetUnreadSummary: invalid scope %q", scope)
 		}
-		whereClause += " AND account_id = $2"
+		whereClause += " AND account_id = $3"
 		args = append(args, accID)
 	}
 
@@ -3377,19 +3662,19 @@ func (s *Service) GetUnreadSummary(ctx context.Context, userID uuid.UUID, scope 
 	)
 	err = s.db.QueryRow(ctx, fmt.Sprintf(`
 		SELECT
-			COUNT(*) FILTER (WHERE primary_role = 'inbox' AND COALESCE(screener_status, 'approved') = 'approved' AND unread_count > 0 AND (snoozed_until IS NULL OR snoozed_until <= now()))::int,
-			COUNT(*) FILTER (WHERE primary_role = 'spam' AND unread_count > 0)::int,
-			COUNT(*) FILTER (WHERE primary_role = 'inbox' AND COALESCE(screener_status, 'approved') = 'approved' AND (snoozed_until IS NULL OR snoozed_until <= now()))::int,
-			COUNT(*) FILTER (WHERE primary_role = 'sent')::int,
-			COUNT(*) FILTER (WHERE primary_role = 'drafts')::int,
-			COUNT(*) FILTER (WHERE primary_role = 'archive')::int,
-			COUNT(*) FILTER (WHERE primary_role = 'spam')::int,
-			COUNT(*) FILTER (WHERE primary_role = 'trash')::int,
-			COUNT(*) FILTER (WHERE snoozed_until IS NOT NULL AND snoozed_until > now())::int,
-			COUNT(*) FILTER (WHERE is_starred = TRUE AND primary_role != 'trash')::int,
-			COUNT(*) FILTER (WHERE followup_at IS NOT NULL AND primary_role NOT IN ('trash', 'spam'))::int,
-			COUNT(*) FILTER (WHERE followup_at IS NOT NULL AND (COALESCE(followup_triggered, FALSE) = TRUE OR followup_at <= now()) AND primary_role NOT IN ('trash', 'spam'))::int,
-			COUNT(*) FILTER (WHERE screener_status = 'pending' AND primary_role NOT IN ('trash', 'spam'))::int
+			COALESCE(SUM(CASE WHEN primary_role = 'inbox' AND COALESCE(screener_status, 'approved') = 'approved' AND unread_count > 0 AND (snoozed_until IS NULL OR snoozed_until <= $2) THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN primary_role = 'spam' AND unread_count > 0 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN primary_role = 'inbox' AND COALESCE(screener_status, 'approved') = 'approved' AND (snoozed_until IS NULL OR snoozed_until <= $2) THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN primary_role = 'sent' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN primary_role = 'drafts' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN primary_role = 'archive' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN primary_role = 'spam' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN primary_role = 'trash' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN snoozed_until IS NOT NULL AND snoozed_until > $2 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN is_starred = TRUE AND primary_role != 'trash' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN followup_at IS NOT NULL AND primary_role NOT IN ('trash', 'spam') THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN followup_at IS NOT NULL AND (COALESCE(followup_triggered, FALSE) = TRUE OR followup_at <= $2) AND primary_role NOT IN ('trash', 'spam') THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN screener_status = 'pending' AND primary_role NOT IN ('trash', 'spam') THEN 1 ELSE 0 END), 0)
 		FROM threads
 		WHERE %s
 	`, whereClause), args...).Scan(
@@ -3457,10 +3742,10 @@ func (s *Service) CreateLabel(ctx context.Context, userID uuid.UUID, name, color
 	}
 	var l Label
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO labels (user_id, name, color_hex)
-		VALUES ($1, $2, $3)
+		INSERT INTO labels (id, user_id, name, color_hex, created_at)
+		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id, name, color_hex, COALESCE(imap_keyword, '')
-	`, userID, name, colorHex).Scan(&l.ID, &l.Name, &l.ColorHex, &l.IMAPKeyword)
+	`, uuid.New(), userID, name, colorHex, dbx.NowUTC()).Scan(&l.ID, &l.Name, &l.ColorHex, &l.IMAPKeyword)
 	if err != nil {
 		return nil, fmt.Errorf("mail.CreateLabel(%q): %w", name, err)
 	}

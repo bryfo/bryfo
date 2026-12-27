@@ -3,6 +3,7 @@ package mail
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -842,34 +843,49 @@ func (s *Service) ThreadOTPs(ctx context.Context, userID uuid.UUID, threadIDs []
 
 func (s *Service) threadOTPs(ctx context.Context, userID uuid.UUID, threadIDs []uuid.UUID, viewFolderID *uuid.UUID) (map[uuid.UUID]ThreadOTP, error) {
 	out := make(map[uuid.UUID]ThreadOTP)
-	if len(threadIDs) == 0 {
+	if len(threadIDs) == 0 || s.db == nil {
 		return out, nil
 	}
-	rows, err := s.db.Query(ctx, `
-		SELECT t.id, t.unread_count, latest.id, latest.subject, latest.body_text, latest.body_html, latest.hint,
-		       latest.otp_code, latest.otp_checked, latest.spf, latest.dkim, latest.dmarc
-		FROM threads t
-		JOIN LATERAL (
-			SELECT m.id,
-			       CASE WHEN m.otp_code IS NOT NULL OR m.otp_checked THEN '' ELSE left(m.subject, 1025) END AS subject,
-			       CASE WHEN m.otp_code IS NOT NULL OR m.otp_checked THEN '' ELSE left(m.body_text, $3::int + 1) END AS body_text,
-			       CASE WHEN m.otp_code IS NOT NULL OR m.otp_checked THEN '' ELSE left(m.body_html_clean, $4::int + 1) END AS body_html,
+	d := s.db.Dialect()
+	inMClause, inMArgs, nextIdx := inUUIDClause(d, "m.thread_id", 2, threadIDs)
+	inTClause, inTArgs, nextIdx := inUUIDClause(d, "t.id", nextIdx, threadIDs)
+	textLimIdx := nextIdx
+	htmlLimIdx := nextIdx + 1
+	viewFolderIdx := nextIdx + 2
+
+	args := make([]any, 0, 4+len(inMArgs)+len(inTArgs))
+	args = append(args, userID)
+	args = append(args, inMArgs...)
+	args = append(args, inTArgs...)
+	args = append(args, otpTextLimit+1, otpHTMLLimit+1, viewFolderID)
+
+	query := fmt.Sprintf(`
+		WITH ranked AS (
+			SELECT m.thread_id, m.id,
+			       CASE WHEN m.otp_code IS NOT NULL OR m.otp_checked THEN '' ELSE SUBSTR(m.subject, 1, 1025) END AS subject,
+			       CASE WHEN m.otp_code IS NOT NULL OR m.otp_checked THEN '' ELSE SUBSTR(m.body_text, 1, $%d) END AS body_text,
+			       CASE WHEN m.otp_code IS NOT NULL OR m.otp_checked THEN '' ELSE SUBSTR(m.body_html_clean, 1, $%d) END AS body_html,
 			       COALESCE(m.otp_hint, '') AS hint,
 			       m.otp_code,
 			       m.otp_checked,
-			       COALESCE(m.auth_results->>'spf', '') AS spf, COALESCE(m.auth_results->>'dkim', '') AS dkim,
-			       COALESCE(m.auth_results->>'dmarc', '') AS dmarc, f.role
+			       m.auth_results,
+			       f.role,
+			       ROW_NUMBER() OVER (PARTITION BY m.thread_id ORDER BY m.sent_at DESC, m.received_at DESC, m.id DESC) AS rn
 			FROM messages m
 			JOIN folders f ON f.id = m.folder_id
-			WHERE m.thread_id = t.id AND m.user_id = t.user_id AND NOT m.is_draft
-			      AND f.role NOT IN ('sent', 'drafts') AND m.send_status IS DISTINCT FROM 'sent'
-			ORDER BY m.sent_at DESC, m.received_at DESC, m.id DESC
-			LIMIT 1
-		) latest ON latest.role NOT IN ('spam', 'trash')
-		WHERE t.user_id = $1 AND t.id = ANY($2) AND t.primary_role NOT IN ('spam', 'trash')
+			WHERE m.user_id = $1 AND %s AND NOT m.is_draft
+			      AND f.role NOT IN ('sent', 'drafts') AND COALESCE(m.send_status, '') <> 'sent'
+		)
+		SELECT t.id, t.unread_count, latest.id, latest.subject, latest.body_text, latest.body_html, latest.hint,
+		       latest.otp_code, latest.otp_checked, latest.auth_results
+		FROM threads t
+		JOIN ranked latest ON latest.thread_id = t.id AND latest.rn = 1 AND latest.role NOT IN ('spam', 'trash')
+		WHERE t.user_id = $1 AND %s AND t.primary_role NOT IN ('spam', 'trash')
 		  AND COALESCE(t.ai_category, '') NOT IN ('promotions', 'newsletters')
-		  AND NOT EXISTS (SELECT FROM folders WHERE id = $5 AND user_id = $1 AND role IN ('spam', 'trash'))
-	`, userID, threadIDs, otpTextLimit, otpHTMLLimit, viewFolderID)
+		  AND NOT EXISTS (SELECT 1 FROM folders WHERE id = $%d AND user_id = $1 AND role IN ('spam', 'trash'))
+	`, textLimIdx, htmlLimIdx, inMClause, inTClause, viewFolderIdx)
+
+	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("mail.ThreadOTPs: user %s: query latest messages: %w", userID, err)
 	}
@@ -880,9 +896,13 @@ func (s *Service) threadOTPs(ctx context.Context, userID uuid.UUID, threadIDs []
 		var subject, body, markup, hint string
 		var storedCode *string
 		var otpChecked bool
-		var auth AuthResults
-		if err := rows.Scan(&id, &otp.UnreadCount, &otp.MessageID, &subject, &body, &markup, &hint, &storedCode, &otpChecked, &auth.SPF, &auth.DKIM, &auth.DMARC); err != nil {
+		var authRaw json.RawMessage
+		if err := rows.Scan(&id, &otp.UnreadCount, &otp.MessageID, &subject, &body, &markup, &hint, &storedCode, &otpChecked, &authRaw); err != nil {
 			return nil, fmt.Errorf("mail.ThreadOTPs: user %s: scan latest messages: %w", userID, err)
+		}
+		var auth AuthResults
+		if len(authRaw) > 0 {
+			_ = json.Unmarshal(authRaw, &auth)
 		}
 		if otpAuthFailed(&auth) {
 			continue

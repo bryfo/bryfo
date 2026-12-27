@@ -3,18 +3,17 @@ package ai
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"regexp"
 	"strings"
 	"time"
 
+	"bryfo/internal/dbx"
 	"bryfo/internal/i18n"
 	"bryfo/internal/privacy"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 type usageUserIDCtxKey struct{}
@@ -129,8 +128,8 @@ func (s *Service) preparePrivacy(ctx context.Context, feature, scopeKey string) 
 		return pc
 	}
 
-	if scopeKey != "" && s.rdb != nil && s.keyring != nil {
-		store := privacy.NewSessionStore(s.rdb, s.keyring)
+	if scopeKey != "" && (s.rdb != nil || s.localKV != nil) && s.keyring != nil {
+		store := privacy.NewSessionStoreWithLocal(s.rdb, s.localKV, s.keyring)
 		pc.session = privacy.LoadOrCreateSession(ctx, eng, store, scopeKey)
 	} else {
 		pc.session = privacy.NewEphemeralSession(eng)
@@ -240,23 +239,37 @@ func (s *Service) ResolveUserLocation(ctx context.Context, userID uuid.UUID) (co
 		return ctx, loc, name
 	}
 	if s != nil && s.db != nil && userID != uuid.Nil {
-		var dbTZ string
+		var settingsRaw json.RawMessage
+		var pushTZ string
 		err := s.db.QueryRow(ctx, `
-			SELECT COALESCE(
-				NULLIF(NULLIF(btrim(p.timezone), ''), 'UTC'),
-				NULLIF(btrim(u.settings_json->>'timezone'), ''),
-				NULLIF(btrim(p.timezone), ''),
-				''
-			)
+			SELECT u.settings_json, COALESCE(p.timezone, '')
 			FROM users u
 			LEFT JOIN user_push_preferences p ON p.user_id = u.id
 			WHERE u.id = $1
-		`, userID).Scan(&dbTZ)
-		if err == nil && strings.TrimSpace(dbTZ) != "" {
-			enriched := i18n.WithTimezone(ctx, dbTZ)
-			if i18n.TimezoneFromContext(enriched) != "" {
-				loc, name := i18n.LocationFromContext(enriched)
-				return enriched, loc, name
+		`, userID).Scan(&settingsRaw, &pushTZ)
+		if err == nil {
+			var settingsMap map[string]any
+			if len(settingsRaw) > 0 {
+				_ = json.Unmarshal(settingsRaw, &settingsMap)
+			}
+			settingsTZ, _ := settingsMap["timezone"].(string)
+			pushTZ = strings.TrimSpace(pushTZ)
+			settingsTZ = strings.TrimSpace(settingsTZ)
+			var dbTZ string
+			switch {
+			case pushTZ != "" && pushTZ != "UTC":
+				dbTZ = pushTZ
+			case settingsTZ != "":
+				dbTZ = settingsTZ
+			default:
+				dbTZ = pushTZ
+			}
+			if dbTZ != "" {
+				enriched := i18n.WithTimezone(ctx, dbTZ)
+				if i18n.TimezoneFromContext(enriched) != "" {
+					loc, name := i18n.LocationFromContext(enriched)
+					return enriched, loc, name
+				}
 			}
 		}
 	}
@@ -408,27 +421,40 @@ func (s *Service) checkDailyLimitForRoute(ctx context.Context, userID uuid.UUID,
 	dayStartUTC := time.Date(nowUTC.Year(), nowUTC.Month(), nowUTC.Day(), 0, 0, 0, 0, time.UTC)
 	var userUsed, siteUsed int
 	if s.db != nil {
+		d := s.db.Dialect()
 		if userID != uuid.Nil {
+			inClause, _ := d.InClause("feature", 3, len(dbFeatures))
+			uArgs := make([]any, 0, 2+len(dbFeatures))
+			uArgs = append(uArgs, userID, dayStartUTC)
+			for _, f := range dbFeatures {
+				uArgs = append(uArgs, f)
+			}
 			if err := s.db.QueryRow(ctx, `
 				SELECT COUNT(*)
 				FROM ai_usage_logs
 				WHERE user_id = $1
 				  AND created_at >= $2
-				  AND feature = ANY($3)
+				  AND `+inClause+`
 				  AND status = 'ok'
 				  AND COALESCE(route_mode, 'site') = 'site'
-			`, userID, dayStartUTC, dbFeatures).Scan(&userUsed); err != nil {
+			`, uArgs...).Scan(&userUsed); err != nil {
 				return nil
 			}
+		}
+		siteInClause, _ := d.InClause("feature", 2, len(dbFeatures))
+		sArgs := make([]any, 0, 1+len(dbFeatures))
+		sArgs = append(sArgs, dayStartUTC)
+		for _, f := range dbFeatures {
+			sArgs = append(sArgs, f)
 		}
 		if err := s.db.QueryRow(ctx, `
 			SELECT COUNT(*)
 			FROM ai_usage_logs
 			WHERE created_at >= $1
-			  AND feature = ANY($2)
+			  AND `+siteInClause+`
 			  AND status = 'ok'
 			  AND COALESCE(route_mode, 'site') = 'site'
-		`, dayStartUTC, dbFeatures).Scan(&siteUsed); err != nil {
+		`, sArgs...).Scan(&siteUsed); err != nil {
 			return nil
 		}
 	} else {
@@ -548,25 +574,27 @@ func (s *Service) recordAIUsageTelemetryWithMode(
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
+		now := dbx.NowUTC()
 		_, err := s.db.Exec(ctx, `
 			INSERT INTO ai_usage_logs (
 				user_id, feature, model, prompt_tokens, completion_tokens, total_tokens,
-				privacy_hits, status, error_code, latency_ms, route_mode
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		`, uidCopy, feature, model, promptTokens, completionTokens, totalTokens, totalHits, status, errorCode, latencyMs, normMode)
+				privacy_hits, status, error_code, latency_ms, route_mode, created_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		`, uidCopy, feature, model, promptTokens, completionTokens, totalTokens, totalHits, status, errorCode, latencyMs, normMode, now)
 		if err != nil && s.logger != nil {
 			s.logger.Debug("ai.recordAIUsage: insert usage log failed", "feature", feature, "err", err)
 		}
 
+		statDate := now.Format("2006-01-02")
 		for kind, cnt := range hitsCopy {
 			_, statErr := s.db.Exec(ctx, `
 				INSERT INTO privacy_filter_stats (stat_date, kind, feature, hit_count, request_count, updated_at)
-				VALUES ((now() AT TIME ZONE 'UTC')::date, $1, $2, $3, 1, now())
+				VALUES ($1, $2, $3, $4, 1, $5)
 				ON CONFLICT (stat_date, kind, feature) DO UPDATE
 					SET hit_count = privacy_filter_stats.hit_count + EXCLUDED.hit_count,
 					    request_count = privacy_filter_stats.request_count + 1,
-					    updated_at = now()
-			`, kind, feature, cnt)
+					    updated_at = $5
+			`, statDate, kind, feature, cnt, now)
 			if statErr != nil && s.logger != nil {
 				s.logger.Debug("ai.recordAIUsage: upsert privacy stats failed", "kind", kind, "err", statErr)
 			}
@@ -611,12 +639,13 @@ func (s *Service) GetPrivacyStats(ctx context.Context, days int) (*PrivacyStatsR
 		return res, nil
 	}
 
+	cutoffDate := time.Now().UTC().AddDate(0, 0, -(days - 1)).Format("2006-01-02")
 	rows, err := s.db.Query(ctx, `
-		SELECT to_char(stat_date, 'YYYY-MM-DD'), kind, feature, hit_count, request_count
+		SELECT CAST(stat_date AS TEXT), kind, feature, hit_count, request_count
 		FROM privacy_filter_stats
-		WHERE stat_date >= (now() AT TIME ZONE 'UTC')::date - ($1::int - 1)
+		WHERE stat_date >= $1
 		ORDER BY stat_date DESC, hit_count DESC
-	`, days)
+	`, cutoffDate)
 	if err != nil {
 		return nil, fmt.Errorf("ai.GetPrivacyStats: %w", err)
 	}
@@ -735,11 +764,12 @@ func (s *Service) GetAIUsageStats(ctx context.Context, days int) (*AIUsageStatsR
 	cutoffUTC := time.Date(nowUTC.Year(), nowUTC.Month(), nowUTC.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -(days - 1))
 
 	// 1. 按天汇总（含失败调用计数与平均耗时，统一按 UTC 自然日分桶）
+	dayExpr := s.db.Dialect().UTCDateExpr("created_at")
 	dayRows, err := s.db.Query(ctx, `
-		SELECT to_char((created_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS d,
+		SELECT `+dayExpr+` AS d,
 		       COUNT(*),
-		       COUNT(*) FILTER (WHERE status = 'error'),
-		       COALESCE(AVG(latency_ms)::float8, 0),
+		       COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0),
+		       COALESCE(CAST(AVG(latency_ms) AS DOUBLE PRECISION), 0),
 		       COALESCE(SUM(latency_ms), 0),
 		       COALESCE(SUM(prompt_tokens), 0),
 		       COALESCE(SUM(completion_tokens), 0),
@@ -782,8 +812,8 @@ func (s *Service) GetAIUsageStats(ctx context.Context, days int) (*AIUsageStatsR
 	featRows, err := s.db.Query(ctx, `
 		SELECT feature,
 		       COUNT(*),
-		       COUNT(*) FILTER (WHERE status = 'error'),
-		       COALESCE(AVG(latency_ms)::float8, 0),
+		       COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0),
+		       COALESCE(CAST(AVG(latency_ms) AS DOUBLE PRECISION), 0),
 		       COALESCE(SUM(prompt_tokens), 0),
 		       COALESCE(SUM(completion_tokens), 0),
 		       COALESCE(SUM(total_tokens), 0),
@@ -812,8 +842,8 @@ func (s *Service) GetAIUsageStats(ctx context.Context, days int) (*AIUsageStatsR
 	modelRows, err := s.db.Query(ctx, `
 		SELECT COALESCE(NULLIF(model, ''), 'unknown') AS m,
 		       COUNT(*),
-		       COUNT(*) FILTER (WHERE status = 'error'),
-		       COALESCE(AVG(latency_ms)::float8, 0),
+		       COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0),
+		       COALESCE(CAST(AVG(latency_ms) AS DOUBLE PRECISION), 0),
 		       COALESCE(SUM(prompt_tokens), 0),
 		       COALESCE(SUM(completion_tokens), 0),
 		       COALESCE(SUM(total_tokens), 0),
@@ -844,8 +874,8 @@ func (s *Service) GetAIUsageStats(ctx context.Context, days int) (*AIUsageStatsR
 		       COALESCE(u.email, ''),
 		       COALESCE(u.display_name, ''),
 		       COUNT(*),
-		       COUNT(*) FILTER (WHERE l.status = 'error'),
-		       COALESCE(AVG(l.latency_ms)::float8, 0),
+		       COALESCE(SUM(CASE WHEN l.status = 'error' THEN 1 ELSE 0 END), 0),
+		       COALESCE(CAST(AVG(l.latency_ms) AS DOUBLE PRECISION), 0),
 		       COALESCE(SUM(l.prompt_tokens), 0),
 		       COALESCE(SUM(l.completion_tokens), 0),
 		       COALESCE(SUM(l.total_tokens), 0),
@@ -904,13 +934,13 @@ func (s *Service) GetUserPrivacyOverlay(ctx context.Context, userID uuid.UUID) (
 	if s.db == nil || userID == uuid.Nil {
 		return out, nil
 	}
-	var allowRaw, rulesRaw []byte
+	var allowRaw, rulesRaw json.RawMessage
 	err := s.db.QueryRow(ctx, `
 		SELECT enabled, mode, allowlist_json, custom_rules_json
 		FROM user_privacy_configs
 		WHERE user_id = $1
 	`, userID).Scan(&out.Enabled, &out.Mode, &allowRaw, &rulesRaw)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return out, nil
 	}
 	if err != nil {
@@ -938,17 +968,18 @@ func (s *Service) SaveUserPrivacyOverlay(ctx context.Context, userID uuid.UUID, 
 	}
 	allowRaw, _ := json.Marshal(validated.Allowlist)
 	rulesRaw, _ := json.Marshal(validated.CustomRules)
+	now := dbx.NowUTC()
 
 	_, err = s.db.Exec(ctx, `
 		INSERT INTO user_privacy_configs (user_id, enabled, mode, allowlist_json, custom_rules_json, updated_at)
-		VALUES ($1, $2, $3, $4, $5, now())
+		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (user_id) DO UPDATE SET
 			enabled = EXCLUDED.enabled,
 			mode = EXCLUDED.mode,
 			allowlist_json = EXCLUDED.allowlist_json,
 			custom_rules_json = EXCLUDED.custom_rules_json,
-			updated_at = now()
-	`, userID, validated.Enabled, validated.Mode, allowRaw, rulesRaw)
+			updated_at = $6
+	`, userID, validated.Enabled, validated.Mode, json.RawMessage(allowRaw), json.RawMessage(rulesRaw), now)
 	if err != nil {
 		return nil, err
 	}

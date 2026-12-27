@@ -13,11 +13,11 @@ import (
 
 	"bryfo/internal/ai/catalog"
 	"bryfo/internal/billing"
+	"bryfo/internal/dbx"
 	"bryfo/internal/mail"
 	"bryfo/internal/privacy"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/shared"
 )
@@ -283,16 +283,17 @@ func (s *Service) saveLearnedWritingStyle(ctx context.Context, userID uuid.UUID,
 	if s.db == nil || userID == uuid.Nil {
 		return nil
 	}
+	now := dbx.NowUTC()
 	_, err := s.db.Exec(ctx, `
 		INSERT INTO user_ai_configs (
 			user_id, writing_style_enabled, writing_style_profile, writing_style_updated_at, updated_at
-		) VALUES ($1, TRUE, $2, now(), now())
+		) VALUES ($1, TRUE, $2, $3, $3)
 		ON CONFLICT (user_id) DO UPDATE SET
 			writing_style_enabled = TRUE,
 			writing_style_profile = EXCLUDED.writing_style_profile,
-			writing_style_updated_at = now(),
-			updated_at = now()
-	`, userID, profile)
+			writing_style_updated_at = $3,
+			updated_at = $3
+	`, userID, profile, now)
 	if err != nil {
 		return fmt.Errorf("ai.LearnWritingStyle: save profile: %w", err)
 	}
@@ -324,7 +325,7 @@ func (s *Service) loadActiveWritingStyle(ctx context.Context, userID uuid.UUID) 
 		FROM user_ai_configs
 		WHERE user_id = $1
 	`, userID).Scan(&enabled, &profile)
-	if errors.Is(err, pgx.ErrNoRows) || err != nil || !enabled {
+	if dbx.IsNoRows(err) || err != nil || !enabled {
 		return ""
 	}
 	return billing.SanitizeWritingStyleProfile(writingStyleCloseRe.ReplaceAllString(profile, ""))

@@ -3,7 +3,6 @@ package extras
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -13,11 +12,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"bryfo/internal/dbx"
 	"bryfo/internal/mail"
 	"bryfo/internal/netguard"
 	"bryfo/internal/storage"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
@@ -35,7 +34,7 @@ type BIMIEnqueuer interface {
 }
 
 type BIMIService struct {
-	db       *pgxpool.Pool
+	db       dbx.DB
 	rdb      *redis.Client
 	blobs    storage.Store
 	enqueuer BIMIEnqueuer
@@ -43,6 +42,10 @@ type BIMIService struct {
 }
 
 func NewBIMIService(db *pgxpool.Pool, rdb *redis.Client, blobs storage.Store, enqueuer BIMIEnqueuer) *BIMIService {
+	return NewBIMIServiceWithDB(dbx.WrapPG(db), rdb, blobs, enqueuer)
+}
+
+func NewBIMIServiceWithDB(db dbx.DB, rdb *redis.Client, blobs storage.Store, enqueuer BIMIEnqueuer) *BIMIService {
 	return &BIMIService{
 		db:       db,
 		rdb:      rdb,
@@ -71,15 +74,17 @@ func (b *BIMIService) GetLogo(ctx context.Context, rawDomain string) (string, io
 	}
 
 	cacheKey := "cache:bimi:" + domain
-	if raw, err := b.rdb.Get(ctx, cacheKey).Bytes(); err == nil {
-		var entry bimiRedisEntry
-		if json.Unmarshal(raw, &entry) == nil {
-			if entry.Status == "none" || entry.BlobKey == "" {
-				return "", nil, ErrNotFound
-			}
-			rc, err := b.blobs.Open(entry.BlobKey)
-			if err == nil {
-				return entry.ContentType, rc, nil
+	if b.rdb != nil {
+		if raw, err := b.rdb.Get(ctx, cacheKey).Bytes(); err == nil {
+			var entry bimiRedisEntry
+			if json.Unmarshal(raw, &entry) == nil {
+				if entry.Status == "none" || entry.BlobKey == "" {
+					return "", nil, ErrNotFound
+				}
+				rc, err := b.blobs.Open(entry.BlobKey)
+				if err == nil {
+					return entry.ContentType, rc, nil
+				}
 			}
 		}
 	}
@@ -100,8 +105,10 @@ func (b *BIMIService) GetLogo(ctx context.Context, rawDomain string) (string, io
 		if contentType != nil {
 			entry.ContentType = *contentType
 		}
-		raw, _ := json.Marshal(entry)
-		_ = b.rdb.Set(ctx, cacheKey, raw, 12*time.Hour).Err()
+		if b.rdb != nil {
+			raw, _ := json.Marshal(entry)
+			_ = b.rdb.Set(ctx, cacheKey, raw, 12*time.Hour).Err()
+		}
 
 		if status != "none" && entry.BlobKey != "" {
 			rc, err := b.blobs.Open(entry.BlobKey)
@@ -111,7 +118,7 @@ func (b *BIMIService) GetLogo(ctx context.Context, rawDomain string) (string, io
 		}
 		return "", nil, ErrNotFound
 	}
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err != nil && !dbx.IsNoRows(err) {
 		return "", nil, err
 	}
 
@@ -167,20 +174,21 @@ func (b *BIMIService) saveCache(ctx context.Context, domain, status string, data
 		entry.ContentType = contentType
 	}
 
-	expiresAt := time.Now().UTC().Add(ttl)
+	now := dbx.NowUTC()
+	expiresAt := now.Add(ttl)
 	var oldBlobKey string
 	_ = b.db.QueryRow(ctx, `SELECT COALESCE(blob_key, '') FROM bimi_cache WHERE domain = $1`, domain).Scan(&oldBlobKey)
 
 	_, err := b.db.Exec(ctx, `
 		INSERT INTO bimi_cache (domain, status, blob_key, content_type, expires_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, now())
+		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (domain) DO UPDATE
 			SET status = EXCLUDED.status,
 			    blob_key = EXCLUDED.blob_key,
 			    content_type = EXCLUDED.content_type,
 			    expires_at = EXCLUDED.expires_at,
-			    updated_at = now()
-	`, domain, status, blobKey, ctypePtr, expiresAt)
+			    updated_at = $6
+	`, domain, status, blobKey, ctypePtr, expiresAt, now)
 	if err != nil {
 		if entry.BlobKey != "" && b.blobs != nil {
 			_ = b.blobs.Delete(entry.BlobKey)
@@ -191,8 +199,10 @@ func (b *BIMIService) saveCache(ctx context.Context, domain, status string, data
 		_ = b.blobs.Delete(oldBlobKey)
 	}
 
-	raw, _ := json.Marshal(entry)
-	_ = b.rdb.Set(ctx, "cache:bimi:"+domain, raw, 12*time.Hour).Err()
+	if b.rdb != nil {
+		raw, _ := json.Marshal(entry)
+		_ = b.rdb.Set(ctx, "cache:bimi:"+domain, raw, 12*time.Hour).Err()
+	}
 	return nil
 }
 

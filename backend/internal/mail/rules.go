@@ -3,15 +3,15 @@ package mail
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"bryfo/internal/dbx"
+
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 type RuleCondition struct {
@@ -348,12 +348,13 @@ func (s *Service) CreateMailRule(ctx context.Context, userID uuid.UUID, in MailR
 	actJSON, _ := json.Marshal(in.Actions)
 
 	var r MailRule
-	var condRaw, actRaw []byte
+	var condRaw, actRaw json.RawMessage
+	now := dbx.NowUTC()
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO mail_rules (user_id, name, priority, enabled, match_mode, conditions, actions)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO mail_rules (id, user_id, name, priority, enabled, match_mode, conditions, actions, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
 		RETURNING id, user_id, name, priority, enabled, match_mode, conditions, actions, created_at, updated_at
-	`, userID, in.Name, priority, enabled, in.MatchMode, condJSON, actJSON).Scan(
+	`, uuid.New(), userID, in.Name, priority, enabled, in.MatchMode, json.RawMessage(condJSON), json.RawMessage(actJSON), now).Scan(
 		&r.ID, &r.UserID, &r.Name, &r.Priority, &r.Enabled, &r.MatchMode,
 		&condRaw, &actRaw, &r.CreatedAt, &r.UpdatedAt,
 	)
@@ -376,7 +377,7 @@ func (s *Service) UpdateMailRule(ctx context.Context, userID, ruleID uuid.UUID, 
 		&existing.ID, &existing.UserID, &existing.Name, &existing.Priority, &existing.Enabled,
 		&existing.MatchMode, &condRaw, &actRaw, &existing.CreatedAt, &existing.UpdatedAt,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -419,14 +420,14 @@ func (s *Service) UpdateMailRule(ctx context.Context, userID, ruleID uuid.UUID, 
 	newActJSON, _ := json.Marshal(merged.Actions)
 
 	var updated MailRule
-	var uCondRaw, uActRaw []byte
+	var uCondRaw, uActRaw json.RawMessage
 	err = s.db.QueryRow(ctx, `
 		UPDATE mail_rules
 		SET name = $1, priority = $2, enabled = $3, match_mode = $4,
-		    conditions = $5, actions = $6, updated_at = now()
-		WHERE id = $7 AND user_id = $8
+		    conditions = $5, actions = $6, updated_at = $7
+		WHERE id = $8 AND user_id = $9
 		RETURNING id, user_id, name, priority, enabled, match_mode, conditions, actions, created_at, updated_at
-	`, merged.Name, *merged.Priority, *merged.Enabled, merged.MatchMode, newCondJSON, newActJSON, ruleID, userID).Scan(
+	`, merged.Name, *merged.Priority, *merged.Enabled, merged.MatchMode, json.RawMessage(newCondJSON), json.RawMessage(newActJSON), dbx.NowUTC(), ruleID, userID).Scan(
 		&updated.ID, &updated.UserID, &updated.Name, &updated.Priority, &updated.Enabled,
 		&updated.MatchMode, &uCondRaw, &uActRaw, &updated.CreatedAt, &updated.UpdatedAt,
 	)

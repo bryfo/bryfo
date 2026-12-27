@@ -3,7 +3,6 @@ package extras
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,12 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"bryfo/internal/dbx"
 	"bryfo/internal/netguard"
 	"bryfo/internal/settings"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -55,13 +54,17 @@ type PushPreferences struct {
 }
 
 type PushService struct {
-	db         *pgxpool.Pool
+	db         dbx.DB
 	settings   *settings.Store
 	logger     *slog.Logger
 	httpClient *http.Client
 }
 
 func NewPushService(db *pgxpool.Pool, settingsStore *settings.Store, logger *slog.Logger) *PushService {
+	return NewPushServiceWithDB(dbx.WrapPG(db), settingsStore, logger)
+}
+
+func NewPushServiceWithDB(db dbx.DB, settingsStore *settings.Store, logger *slog.Logger) *PushService {
 	return &PushService{
 		db:         db,
 		settings:   settingsStore,
@@ -87,14 +90,14 @@ func (p *PushService) Subscribe(ctx context.Context, userID uuid.UUID, endpoint,
 		return fmt.Errorf("extras.PushSubscribe: invalid endpoint: %w", err)
 	}
 	_, err := p.db.Exec(ctx, `
-		INSERT INTO push_subscriptions (user_id, endpoint, p256dh_key, auth_key, user_agent)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh_key, auth_key, user_agent, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (endpoint) DO UPDATE
 			SET user_id = EXCLUDED.user_id,
 			    p256dh_key = EXCLUDED.p256dh_key,
 			    auth_key = EXCLUDED.auth_key,
 			    user_agent = EXCLUDED.user_agent
-	`, userID, endpoint, p256dh, authKey, ua)
+	`, uuid.New(), userID, endpoint, p256dh, authKey, ua, dbx.NowUTC())
 	if err != nil {
 		return fmt.Errorf("extras.PushSubscribe: %w", err)
 	}
@@ -199,7 +202,7 @@ func (p *PushService) GetPushPreferences(ctx context.Context, userID uuid.UUID) 
 		&disabledRaw,
 		&updatedAt,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return prefs, nil
 	}
 	if err != nil {
@@ -274,11 +277,12 @@ func (p *PushService) SavePushPreferences(ctx context.Context, userID uuid.UUID,
 	var out PushPreferences
 	var disabledRaw []byte
 	var updatedAt time.Time
+	now := dbx.NowUTC()
 	err := p.db.QueryRow(ctx, `
 		INSERT INTO user_push_preferences (
 			user_id, enabled, primary_only, hide_preview, quiet_hours_start, quiet_hours_end, timezone, locale, disabled_account_ids, updated_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $11)
 		ON CONFLICT (user_id) DO UPDATE SET
 			enabled = EXCLUDED.enabled,
 			primary_only = EXCLUDED.primary_only,
@@ -288,9 +292,9 @@ func (p *PushService) SavePushPreferences(ctx context.Context, userID uuid.UUID,
 			timezone = CASE WHEN $10 = '' THEN COALESCE(NULLIF(user_push_preferences.timezone, ''), 'UTC') ELSE EXCLUDED.timezone END,
 			locale = CASE WHEN $8 = '' THEN COALESCE(user_push_preferences.locale, '') ELSE EXCLUDED.locale END,
 			disabled_account_ids = EXCLUDED.disabled_account_ids,
-			updated_at = now()
+			updated_at = $11
 		RETURNING enabled, primary_only, hide_preview, quiet_hours_start, quiet_hours_end, timezone, COALESCE(locale, ''), disabled_account_ids, updated_at
-	`, userID, in.Enabled, in.PrimaryOnly, in.HidePreview, start, end, insertTZ, normLocale, disabledJSON, rawTZ).Scan(
+	`, userID, in.Enabled, in.PrimaryOnly, in.HidePreview, start, end, insertTZ, normLocale, string(disabledJSON), rawTZ, now).Scan(
 		&out.Enabled,
 		&out.PrimaryOnly,
 		&out.HidePreview,
@@ -396,7 +400,7 @@ func (p *PushService) SendToUser(ctx context.Context, userID uuid.UUID, payload 
 	}
 	var isActive bool
 	if err := p.db.QueryRow(ctx, `SELECT is_active FROM users WHERE id = $1`, userID).Scan(&isActive); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if dbx.IsNoRows(err) {
 			return nil
 		}
 		return fmt.Errorf("extras.PushSendToUser: check user active: %w", err)

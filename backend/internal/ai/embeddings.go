@@ -12,15 +12,15 @@ import (
 
 	"bryfo/internal/billing"
 	"bryfo/internal/crypto"
+	"bryfo/internal/dbx"
+	"bryfo/internal/localbus"
 	"bryfo/internal/ops"
 	"bryfo/internal/settings"
 	"bryfo/internal/sse"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/openai/openai-go/v3"
-	"github.com/pgvector/pgvector-go"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -59,8 +59,10 @@ type ClassifyEnqueuer interface {
 }
 
 type Service struct {
-	db                    *pgxpool.Pool
+	db                    dbx.DB
+	search                SearchStore
 	rdb                   *redis.Client
+	localKV               *localbus.KV
 	keyring               *crypto.KeyRing
 	settings              *settings.Store
 	billing               *billing.Service
@@ -93,8 +95,14 @@ type Service struct {
 }
 
 func NewService(db *pgxpool.Pool, settingsStore *settings.Store, hub *sse.Hub, logger *slog.Logger) *Service {
+	return NewServiceWithDB(dbx.WrapPG(db), settingsStore, hub, logger)
+}
+
+func NewServiceWithDB(db dbx.DB, settingsStore *settings.Store, hub *sse.Hub, logger *slog.Logger) *Service {
 	return &Service{
 		db:                    db,
+		search:                newSearchStore(db),
+		localKV:               localbus.NewKV(),
 		settings:              settingsStore,
 		hub:                   hub,
 		logger:                logger,
@@ -105,6 +113,13 @@ func NewService(db *pgxpool.Pool, settingsStore *settings.Store, hub *sse.Hub, l
 
 func (s *Service) SetRedis(rdb *redis.Client) {
 	s.rdb = rdb
+}
+
+func (s *Service) SetLocalKV(kv *localbus.KV) {
+	if s == nil {
+		return
+	}
+	s.localKV = kv
 }
 
 func (s *Service) SetKeyRing(kr *crypto.KeyRing) {
@@ -243,7 +258,8 @@ func (s *Service) RecoverStaleReindexJobs(ctx context.Context, staleAfter time.D
 	if staleAfter <= 0 {
 		staleAfter = defaultStaleReindexAfter
 	}
-	cutoff := time.Now().Add(-staleAfter)
+	now := dbx.NowUTC()
+	cutoff := now.Add(-staleAfter)
 	errMsg := fmt.Sprintf("Embedding reindex job timed out after %d minutes without progress and was automatically marked as failed. Please trigger reindexing again.", int(staleAfter.Minutes()))
 	if isZH(ctx) {
 		errMsg = fmt.Sprintf("向量重建任务中断超时（超过 %d 分钟未更新进度），已自动标记为失败，请重新触发重建", int(staleAfter.Minutes()))
@@ -252,11 +268,11 @@ func (s *Service) RecoverStaleReindexJobs(ctx context.Context, staleAfter time.D
 		UPDATE embedding_models
 		SET status = 'failed',
 		    last_error = $1,
-		    updated_at = now()
+		    updated_at = $2
 		WHERE status = 'building'
-		  AND COALESCE(updated_at, created_at) < $2
+		  AND COALESCE(updated_at, created_at) < $3
 		RETURNING id
-	`, errMsg, cutoff)
+	`, errMsg, now, cutoff)
 	if err != nil {
 		return 0, fmt.Errorf("ai.RecoverStaleReindexJobs: %w", err)
 	}
@@ -273,29 +289,6 @@ func (s *Service) RecoverStaleReindexJobs(ctx context.Context, staleAfter time.D
 		s.broadcastReindexProgress(ctx, id, "failed", 0, 0)
 	}
 	return len(ids), rows.Err()
-}
-
-// buildHNSWIndexSQL 按维度生成部分表达式 HNSW 索引 DDL：
-// - 1..2000 维：vector(dim) + vector_cosine_ops
-// - 2001..4000 维：halfvec(dim) + halfvec_cosine_ops（pgvector >= 0.7）
-// - >4000 维：不支持 HNSW，返回 false 回退精确扫描
-func buildHNSWIndexSQL(indexName string, dim, modelID int) (string, bool) {
-	if dim <= 0 || indexName == "" {
-		return "", false
-	}
-	if dim <= maxVectorHNSWDim {
-		return fmt.Sprintf(
-			`CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON message_embeddings USING hnsw ((embedding::vector(%d)) vector_cosine_ops) WHERE (model_id = %d)`,
-			indexName, dim, modelID,
-		), true
-	}
-	if dim <= maxHalfvecHNSWDim {
-		return fmt.Sprintf(
-			`CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON message_embeddings USING hnsw ((embedding::halfvec(%d)) halfvec_cosine_ops) WHERE (model_id = %d)`,
-			indexName, dim, modelID,
-		), true
-	}
-	return "", false
 }
 
 func (s *Service) EmbedTexts(ctx context.Context, baseURL, apiKey, userAgent, model string, texts []string) ([][]float32, error) {
@@ -461,13 +454,18 @@ func (s *Service) loadAttachmentTextsForMessages(ctx context.Context, msgIDs []u
 	if s == nil || s.db == nil || len(msgIDs) == 0 {
 		return nil
 	}
+	inClause, _ := s.db.Dialect().InClause("message_id", 1, len(msgIDs))
+	args := make([]any, len(msgIDs))
+	for i, id := range msgIDs {
+		args[i] = id
+	}
 	rows, err := s.db.Query(ctx, `
 		SELECT message_id, COALESCE(filename, ''), COALESCE(extracted_text, '')
 		FROM attachments
-		WHERE message_id = ANY($1)
+		WHERE `+inClause+`
 		  AND extracted_text <> ''
 		ORDER BY created_at ASC, id ASC
-	`, msgIDs)
+	`, args...)
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Debug("ai.loadAttachmentTextsForMessages: query skipped", "err", err)
@@ -532,7 +530,7 @@ func (s *Service) GetActiveEmbeddingModel(ctx context.Context) (*EmbeddingModelR
 		&r.ID, &r.BaseURL, &r.ModelName, &r.Dimensions, &r.IndexName, &r.Status,
 		&r.TotalMessages, &r.DoneMessages, &r.LastError, &r.ActivatedAt, &r.CreatedAt,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -628,17 +626,18 @@ func (s *Service) StartEmbeddingReindex(ctx context.Context, modelOverride, base
 
 	// 2. 原子插入新模型记录（若并发已有 building 任务则返回冲突错误）
 	var rec EmbeddingModelRecord
+	now := dbx.NowUTC()
 	tmpIndexName := fmt.Sprintf("idx_msg_emb_hnsw_tmp_%d", time.Now().UnixNano())
 	err = s.db.QueryRow(ctx, `
-		INSERT INTO embedding_models (base_url, model_name, dimensions, index_name, status, total_messages, done_messages, updated_at)
-		SELECT $1, $2, $3, $4, 'building', $5, 0, now()
+		INSERT INTO embedding_models (base_url, model_name, dimensions, index_name, status, total_messages, done_messages, created_at, updated_at)
+		SELECT $1, $2, $3, $4, 'building', $5, 0, $6, $6
 		WHERE NOT EXISTS (SELECT 1 FROM embedding_models WHERE status = 'building')
 		RETURNING id, base_url, model_name, dimensions, index_name, status, total_messages, done_messages, created_at
-	`, baseURL, modelName, dim, tmpIndexName, totalMsgs).Scan(
+	`, baseURL, modelName, dim, tmpIndexName, totalMsgs, now).Scan(
 		&rec.ID, &rec.BaseURL, &rec.ModelName, &rec.Dimensions, &rec.IndexName, &rec.Status,
 		&rec.TotalMessages, &rec.DoneMessages, &rec.CreatedAt,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, ErrReindexAlreadyRunning
 	}
 	if err != nil {
@@ -646,11 +645,11 @@ func (s *Service) StartEmbeddingReindex(ctx context.Context, modelOverride, base
 	}
 
 	rec.IndexName = fmt.Sprintf("idx_msg_emb_hnsw_m%d", rec.ID)
-	_, _ = s.db.Exec(ctx, `UPDATE embedding_models SET index_name = $1, updated_at = now() WHERE id = $2`, rec.IndexName, rec.ID)
+	_, _ = s.db.Exec(ctx, `UPDATE embedding_models SET index_name = $1, updated_at = $2 WHERE id = $3`, rec.IndexName, dbx.NowUTC(), rec.ID)
 
-	// 3. 动态创建该维度的部分表达式 HNSW 索引（<=2000 走 vector，2001..4000 走 halfvec，>4000 回退精确扫描）
-	if createIdxSQL, ok := buildHNSWIndexSQL(rec.IndexName, dim, rec.ID); ok {
-		if _, err := s.db.Exec(ctx, createIdxSQL); err != nil {
+	// 3. 动态创建该维度的向量索引（PostgreSQL 创建部分表达式 HNSW；SQLite 无须额外索引）
+	if s.search != nil {
+		if err := s.search.EnsureModelIndex(ctx, rec.IndexName, dim, rec.ID); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("create partial HNSW index failed, will fallback to seq scan",
 					"index", rec.IndexName, "dimensions", dim, "err", err)
@@ -734,12 +733,10 @@ func (s *Service) RunReindexJob(ctx context.Context, modelID int) error {
 			if pc.ArchiveAsSurrogate() && i < len(maskedInputs) {
 				storedText = maskedInputs[i]
 			}
-			_, err := s.db.Exec(ctx, `
-				INSERT INTO message_embeddings (user_id, account_id, message_id, model_id, chunk_index, chunk_text, embedding)
-				VALUES ($1, $2, $3, $4, $5, $6, $7)
-				ON CONFLICT (message_id, chunk_index, model_id) DO UPDATE
-					SET chunk_text = EXCLUDED.chunk_text, embedding = EXCLUDED.embedding
-			`, ref.msg.userID, ref.msg.accountID, ref.msg.id, modelID, ref.chunkIdx, storedText, pgvector.NewVector(vecs[i]))
+			if s.search == nil {
+				continue
+			}
+			err := s.search.UpsertEmbedding(ctx, ref.msg.userID, ref.msg.accountID, ref.msg.id, modelID, ref.chunkIdx, storedText, vecs[i])
 			if err != nil {
 				if s.logger != nil {
 					s.logger.Warn("upsert message embedding failed", "msg_id", ref.msg.id, "err", err)
@@ -840,7 +837,7 @@ func (s *Service) RunReindexJob(ctx context.Context, modelID int) error {
 	var done int
 	_ = s.db.QueryRow(ctx, `SELECT COUNT(DISTINCT message_id) FROM message_embeddings WHERE model_id = $1`, modelID).Scan(&done)
 	if done > 0 {
-		_, _ = s.db.Exec(ctx, `UPDATE embedding_models SET done_messages = $1, updated_at = now() WHERE id = $2`, done, modelID)
+		_, _ = s.db.Exec(ctx, `UPDATE embedding_models SET done_messages = $1, updated_at = $2 WHERE id = $3`, done, dbx.NowUTC(), modelID)
 	}
 	var lastID uuid.UUID
 
@@ -854,7 +851,7 @@ func (s *Service) RunReindexJob(ctx context.Context, modelID int) error {
 			return ErrAIDisabled
 		}
 		var curModelStatus string
-		if err := s.db.QueryRow(ctx, `SELECT status FROM embedding_models WHERE id = $1`, modelID).Scan(&curModelStatus); errors.Is(err, pgx.ErrNoRows) || (err == nil && curModelStatus != "building") {
+		if err := s.db.QueryRow(ctx, `SELECT status FROM embedding_models WHERE id = $1`, modelID).Scan(&curModelStatus); dbx.IsNoRows(err) || (err == nil && curModelStatus != "building") {
 			return nil
 		}
 
@@ -912,7 +909,7 @@ func (s *Service) RunReindexJob(ctx context.Context, modelID int) error {
 		}
 
 		done += len(batch)
-		_, _ = s.db.Exec(ctx, `UPDATE embedding_models SET done_messages = $1, updated_at = now() WHERE id = $2`, done, modelID)
+		_, _ = s.db.Exec(ctx, `UPDATE embedding_models SET done_messages = $1, updated_at = $2 WHERE id = $3`, done, dbx.NowUTC(), modelID)
 		s.broadcastReindexProgress(ctx, modelID, "building", done, rec.TotalMessages)
 	}
 
@@ -927,7 +924,7 @@ func (s *Service) RunReindexJob(ctx context.Context, modelID int) error {
 		}
 		var curModelStatus string
 		if err := s.db.QueryRow(ctx, `SELECT status FROM embedding_models WHERE id = $1`, modelID).Scan(&curModelStatus); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if dbx.IsNoRows(err) {
 				return fmt.Errorf("reindex aborted: embedding model %d was deleted", modelID)
 			}
 			return s.markReindexFailed(ctx, modelID, err)
@@ -985,7 +982,13 @@ func (s *Service) RunReindexJob(ctx context.Context, modelID int) error {
 		if done > rec.TotalMessages {
 			rec.TotalMessages = done
 		}
-		_, _ = s.db.Exec(ctx, `UPDATE embedding_models SET done_messages = $1, total_messages = GREATEST(total_messages, $1), updated_at = now() WHERE id = $2`, done, modelID)
+		_, _ = s.db.Exec(ctx, `
+			UPDATE embedding_models
+			SET done_messages = $1,
+			    total_messages = CASE WHEN total_messages > $1 THEN total_messages ELSE $1 END,
+			    updated_at = $2
+			WHERE id = $3
+		`, done, dbx.NowUTC(), modelID)
 	}
 
 	if err := s.activateModel(ctx, modelID); err != nil {
@@ -1002,17 +1005,18 @@ func (s *Service) activateModel(ctx context.Context, modelID int) error {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	_, err = tx.Exec(ctx, `UPDATE embedding_models SET status = 'deprecated', updated_at = now() WHERE status = 'active' AND id != $1`, modelID)
+	now := dbx.NowUTC()
+	_, err = tx.Exec(ctx, `UPDATE embedding_models SET status = 'deprecated', updated_at = $1 WHERE status = 'active' AND id != $2`, now, modelID)
 	if err != nil {
 		return err
 	}
 	var activatedModelName string
 	err = tx.QueryRow(ctx, `
 		UPDATE embedding_models
-		SET status = 'active', activated_at = now(), last_error = NULL, updated_at = now()
-		WHERE id = $1
+		SET status = 'active', activated_at = $1, last_error = NULL, updated_at = $1
+		WHERE id = $2
 		RETURNING model_name
-	`, modelID).Scan(&activatedModelName)
+	`, now, modelID).Scan(&activatedModelName)
 	if err != nil {
 		return err
 	}
@@ -1026,7 +1030,7 @@ func (s *Service) activateModel(ctx context.Context, modelID int) error {
 }
 
 func (s *Service) markReindexFailed(ctx context.Context, modelID int, cause error) error {
-	_, _ = s.db.Exec(ctx, `UPDATE embedding_models SET status = 'failed', last_error = $1, updated_at = now() WHERE id = $2`, cause.Error(), modelID)
+	_, _ = s.db.Exec(ctx, `UPDATE embedding_models SET status = 'failed', last_error = $1, updated_at = $2 WHERE id = $3`, cause.Error(), dbx.NowUTC(), modelID)
 	s.broadcastReindexProgress(ctx, modelID, "failed", 0, 0)
 	return cause
 }
@@ -1056,7 +1060,7 @@ func (s *Service) broadcastReindexProgress(ctx context.Context, modelID int, sta
 func (s *Service) DeleteEmbeddingModel(ctx context.Context, modelID int) error {
 	var indexName, status string
 	err := s.db.QueryRow(ctx, `SELECT index_name, status FROM embedding_models WHERE id = $1`, modelID).Scan(&indexName, &status)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil
 	}
 	if err != nil {
@@ -1068,8 +1072,8 @@ func (s *Service) DeleteEmbeddingModel(ctx context.Context, modelID int) error {
 	if status == "building" {
 		return fmt.Errorf("%w: cannot delete model while reindex is in progress", ErrReindexAlreadyRunning)
 	}
-	if strings.HasPrefix(indexName, "idx_msg_emb_hnsw_m") {
-		_, _ = s.db.Exec(ctx, fmt.Sprintf(`DROP INDEX CONCURRENTLY IF EXISTS %s`, indexName))
+	if s.search != nil {
+		_ = s.search.DropModelIndex(ctx, indexName)
 	}
 	_, err = s.db.Exec(ctx, `DELETE FROM embedding_models WHERE id = $1`, modelID)
 	return err
@@ -1115,19 +1119,14 @@ func (s *Service) EmbedSingleMessage(ctx context.Context, messageID uuid.UUID) e
 		return err
 	}
 	for idx, vec := range vecs {
-		if len(vec) != active.Dimensions {
+		if len(vec) != active.Dimensions || s.search == nil {
 			continue
 		}
 		storedText := chunks[idx]
 		if pc.ArchiveAsSurrogate() && idx < len(maskedChunks) {
 			storedText = maskedChunks[idx]
 		}
-		_, _ = s.db.Exec(ctx, `
-			INSERT INTO message_embeddings (user_id, account_id, message_id, model_id, chunk_index, chunk_text, embedding)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
-			ON CONFLICT (message_id, chunk_index, model_id) DO UPDATE
-				SET chunk_text = EXCLUDED.chunk_text, embedding = EXCLUDED.embedding
-		`, userID, accountID, messageID, active.ID, idx, storedText, pgvector.NewVector(vec))
+		_ = s.search.UpsertEmbedding(ctx, userID, accountID, messageID, active.ID, idx, storedText, vec)
 	}
 	return nil
 }

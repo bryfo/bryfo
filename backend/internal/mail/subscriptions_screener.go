@@ -2,6 +2,7 @@ package mail
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,8 +11,9 @@ import (
 	"sync"
 	"time"
 
+	"bryfo/internal/dbx"
+
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -267,12 +269,13 @@ func (s *Service) ListSubscriptions(ctx context.Context, userID uuid.UUID) ([]Su
 	}
 	rows, err := s.db.Query(ctx, `
 		WITH latest_per_sender AS (
-			SELECT DISTINCT ON (LOWER(TRIM(m.from_email)))
+			SELECT
 				LOWER(TRIM(m.from_email)) AS sender_email,
 				m.from_name,
 				m.thread_id,
 				m.list_unsubscribe_url,
-				m.list_unsubscribe_post
+				m.list_unsubscribe_post,
+				ROW_NUMBER() OVER (PARTITION BY LOWER(TRIM(m.from_email)) ORDER BY m.sent_at DESC, m.id DESC) AS rn
 			FROM messages m
 			JOIN folders f ON f.id = m.folder_id
 			JOIN threads t ON t.id = m.thread_id
@@ -283,13 +286,12 @@ func (s *Service) ListSubscriptions(ctx context.Context, userID uuid.UUID) ([]Su
 			  AND m.list_unsubscribe_url <> ''
 			  AND f.role NOT IN ('trash', 'spam', 'drafts', 'sent')
 			  AND t.primary_role NOT IN ('trash', 'spam')
-			ORDER BY LOWER(TRIM(m.from_email)), m.sent_at DESC
 		),
 		counts_per_sender AS (
 			SELECT
 				LOWER(TRIM(m.from_email)) AS sender_email,
-				COUNT(*)::int AS total_messages,
-				COUNT(*) FILTER (WHERE NOT m.is_read)::int AS unread_messages,
+				COUNT(*) AS total_messages,
+				COALESCE(SUM(CASE WHEN NOT m.is_read THEN 1 ELSE 0 END), 0) AS unread_messages,
 				MAX(m.sent_at) AS latest_sent_at
 			FROM messages m
 			JOIN folders f ON f.id = m.folder_id
@@ -314,10 +316,10 @@ func (s *Service) ListSubscriptions(ctx context.Context, userID uuid.UUID) ([]Su
 			COALESCE(l.list_unsubscribe_post, FALSE),
 			(us.sender_email IS NOT NULL) AS already_unsubscribed
 		FROM counts_per_sender c
-		JOIN latest_per_sender l ON l.sender_email = c.sender_email
+		JOIN latest_per_sender l ON l.sender_email = c.sender_email AND l.rn = 1
 		LEFT JOIN unsubscribed_senders us
 			ON us.user_id = $1 AND us.sender_email = c.sender_email
-		ORDER BY (us.sender_email IS NOT NULL) ASC, c.total_messages DESC, c.latest_sent_at DESC
+		ORDER BY CASE WHEN us.sender_email IS NOT NULL THEN 1 ELSE 0 END ASC, c.total_messages DESC, c.latest_sent_at DESC
 		LIMIT 200
 	`, userID)
 	if err != nil {
@@ -366,18 +368,25 @@ func (s *Service) BulkUnsubscribe(ctx context.Context, userID uuid.UUID, in Bulk
 		return nil, fmt.Errorf("mail.BulkUnsubscribe: database unavailable")
 	}
 
+	inSenderClause, senderArgs, _ := inStringClause(s.db.Dialect(), "LOWER(TRIM(from_email))", 2, cleanedEmails)
+	qArgs := append([]any{userID}, senderArgs...)
 	rows, err := s.db.Query(ctx, `
-		SELECT DISTINCT ON (LOWER(TRIM(from_email)))
-			LOWER(TRIM(from_email)) AS sender_email,
-			COALESCE(list_unsubscribe_url, ''),
-			COALESCE(list_unsubscribe_post, FALSE)
-		FROM messages
-		WHERE user_id = $1
-		  AND is_draft = FALSE
-		  AND LOWER(TRIM(from_email)) = ANY($2)
-		  AND COALESCE(list_unsubscribe_url, '') <> ''
-		ORDER BY LOWER(TRIM(from_email)), sent_at DESC
-	`, userID, cleanedEmails)
+		WITH ranked AS (
+			SELECT
+				LOWER(TRIM(from_email)) AS sender_email,
+				COALESCE(list_unsubscribe_url, '') AS unsub_url,
+				COALESCE(list_unsubscribe_post, FALSE) AS unsub_post,
+				ROW_NUMBER() OVER (PARTITION BY LOWER(TRIM(from_email)) ORDER BY sent_at DESC, id DESC) AS rn
+			FROM messages
+			WHERE user_id = $1
+			  AND is_draft = FALSE
+			  AND `+inSenderClause+`
+			  AND COALESCE(list_unsubscribe_url, '') <> ''
+		)
+		SELECT sender_email, unsub_url, unsub_post
+		FROM ranked
+		WHERE rn = 1
+	`, qArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("mail.BulkUnsubscribe: query senders: %w", err)
 	}
@@ -406,18 +415,21 @@ func (s *Service) BulkUnsubscribe(ctx context.Context, userID uuid.UUID, in Bulk
 	}
 
 	succeeded, failed, manual := executeBulkUnsubscribeTargets(ctx, s.proxyHTTPClient, targets)
+	now := dbx.NowUTC()
 	for _, se := range succeeded {
 		_, _ = s.db.Exec(ctx, `
 			INSERT INTO unsubscribed_senders (user_id, sender_email, method, unsubscribed_at)
-			VALUES ($1, $2, 'one_click_post', now())
+			VALUES ($1, $2, 'one_click_post', $3)
 			ON CONFLICT (user_id, sender_email) DO UPDATE
 				SET method = EXCLUDED.method,
-				    unsubscribed_at = now()
-		`, userID, se)
+				    unsubscribed_at = $3
+		`, userID, se, now)
 	}
 
 	archivedThreads := 0
 	if in.ArchiveExisting {
+		mInClause, mSenderArgs, _ := inStringClause(s.db.Dialect(), "LOWER(TRIM(m.from_email))", 2, cleanedEmails)
+		tArgs := append([]any{userID}, mSenderArgs...)
 		tRows, tErr := s.db.Query(ctx, `
 			SELECT DISTINCT t.id
 			FROM threads t
@@ -426,8 +438,8 @@ func (s *Service) BulkUnsubscribe(ctx context.Context, userID uuid.UUID, in Bulk
 			  AND t.primary_role = 'inbox'
 			  AND m.user_id = $1
 			  AND m.is_draft = FALSE
-			  AND LOWER(TRIM(m.from_email)) = ANY($2)
-		`, userID, cleanedEmails)
+			  AND `+mInClause+`
+		`, tArgs...)
 		if tErr == nil {
 			threadIDs := make([]uuid.UUID, 0)
 			for tRows.Next() {
@@ -542,7 +554,7 @@ func (s *Service) GetScreenerOverview(ctx context.Context, userID uuid.UUID) (*S
 		return out, nil
 	}
 	err := s.db.QueryRow(ctx, `SELECT COALESCE(screener_enabled, FALSE) FROM users WHERE id = $1`, userID).Scan(&out.Enabled)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -550,7 +562,16 @@ func (s *Service) GetScreenerOverview(ctx context.Context, userID uuid.UUID) (*S
 	}
 
 	pRows, err := s.db.Query(ctx, `
-		WITH pending_threads AS (
+		WITH latest_msg AS (
+			SELECT
+				m.thread_id,
+				m.from_email,
+				m.from_name,
+				ROW_NUMBER() OVER (PARTITION BY m.thread_id ORDER BY m.sent_at DESC, m.id DESC) AS rn
+			FROM messages m
+			WHERE m.user_id = $1 AND m.is_draft = FALSE
+		),
+		pending_threads AS (
 			SELECT
 				t.id AS thread_id,
 				COALESCE(NULLIF(LOWER(TRIM(lm.from_email)), ''), LOWER(TRIM(t.primary_sender))) AS sender_email,
@@ -559,31 +580,25 @@ func (s *Service) GetScreenerOverview(ctx context.Context, userID uuid.UUID) (*S
 				t.snippet,
 				t.last_message_at
 			FROM threads t
-			LEFT JOIN LATERAL (
-				SELECT m.from_email, m.from_name
-				FROM messages m
-				WHERE m.thread_id = t.id AND m.user_id = $1 AND m.is_draft = FALSE
-				ORDER BY m.sent_at DESC
-				LIMIT 1
-			) lm ON TRUE
+			LEFT JOIN latest_msg lm ON lm.thread_id = t.id AND lm.rn = 1
 			WHERE t.user_id = $1
 			  AND t.screener_status = 'pending'
 			  AND t.primary_role NOT IN ('trash', 'spam')
 		),
 		latest_per_sender AS (
-			SELECT DISTINCT ON (sender_email)
+			SELECT
 				sender_email,
 				sender_name,
 				subject,
 				snippet,
 				last_message_at,
-				thread_id
+				thread_id,
+				ROW_NUMBER() OVER (PARTITION BY sender_email ORDER BY last_message_at DESC, thread_id DESC) AS rn
 			FROM pending_threads
 			WHERE sender_email <> ''
-			ORDER BY sender_email, last_message_at DESC
 		),
 		counts_per_sender AS (
-			SELECT sender_email, COUNT(*)::int AS thread_count, MAX(last_message_at) AS latest_at
+			SELECT sender_email, COUNT(*) AS thread_count, MAX(last_message_at) AS latest_at
 			FROM pending_threads
 			WHERE sender_email <> ''
 			GROUP BY sender_email
@@ -597,7 +612,7 @@ func (s *Service) GetScreenerOverview(ctx context.Context, userID uuid.UUID) (*S
 			c.latest_at,
 			l.thread_id
 		FROM counts_per_sender c
-		JOIN latest_per_sender l ON l.sender_email = c.sender_email
+		JOIN latest_per_sender l ON l.sender_email = c.sender_email AND l.rn = 1
 		ORDER BY c.latest_at DESC
 		LIMIT 200
 	`, userID)
@@ -659,9 +674,9 @@ func (s *Service) SetScreenerEnabled(ctx context.Context, userID uuid.UUID, enab
 	}
 	tag, err := s.db.Exec(ctx, `
 		UPDATE users
-		SET screener_enabled = $1, updated_at = now()
-		WHERE id = $2
-	`, enabled, userID)
+		SET screener_enabled = $1, updated_at = $2
+		WHERE id = $3
+	`, enabled, dbx.NowUTC(), userID)
 	if err != nil {
 		return false, fmt.Errorf("mail.SetScreenerEnabled: %w", err)
 	}
@@ -690,55 +705,60 @@ func (s *Service) DecideScreenerSender(ctx context.Context, userID uuid.UUID, ra
 		return 0, fmt.Errorf("mail.DecideScreenerSender: database unavailable")
 	}
 
+	matchArg := senderMatch
+	matchCond := func(col string, argIdx int) string {
+		if isDomain {
+			return fmt.Sprintf(`LOWER(TRIM(%s)) LIKE $%d ESCAPE '\'`, col, argIdx)
+		}
+		return fmt.Sprintf(`LOWER(TRIM(%s)) = $%d`, col, argIdx)
+	}
+	if isDomain {
+		matchArg = "%" + escapeLikeValue(senderMatch)
+	}
+
 	var displayName, sampleSubj string
 	_ = s.db.QueryRow(ctx, `
 		SELECT COALESCE(from_name, ''), COALESCE(subject, '')
 		FROM messages
 		WHERE user_id = $1
 		  AND is_draft = FALSE
-		  AND (
-		      ($3 = FALSE AND LOWER(TRIM(from_email)) = $2)
-		      OR ($3 = TRUE AND RIGHT(LOWER(TRIM(from_email)), LENGTH($2)) = $2)
-		  )
+		  AND `+matchCond("from_email", 2)+`
 		ORDER BY sent_at DESC
 		LIMIT 1
-	`, userID, senderMatch, isDomain).Scan(&displayName, &sampleSubj)
+	`, userID, matchArg).Scan(&displayName, &sampleSubj)
 
+	now := dbx.NowUTC()
 	_, err = s.db.Exec(ctx, `
-		INSERT INTO screener_senders (user_id, sender_match, decision, display_name, sample_subj, updated_at)
-		VALUES ($1, $2, $3, $4, $5, now())
+		INSERT INTO screener_senders (id, user_id, sender_match, decision, display_name, sample_subj, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
 		ON CONFLICT (user_id, sender_match) DO UPDATE SET
 			decision = EXCLUDED.decision,
 			display_name = CASE WHEN EXCLUDED.display_name <> '' THEN EXCLUDED.display_name ELSE screener_senders.display_name END,
 			sample_subj = CASE WHEN EXCLUDED.sample_subj <> '' THEN EXCLUDED.sample_subj ELSE screener_senders.sample_subj END,
-			updated_at = now()
-	`, userID, senderMatch, decision, sanitizeUTF8(strings.TrimSpace(displayName)), sanitizeUTF8(strings.TrimSpace(sampleSubj)))
+			updated_at = $7
+	`, uuid.New(), userID, senderMatch, decision, sanitizeUTF8(strings.TrimSpace(displayName)), sanitizeUTF8(strings.TrimSpace(sampleSubj)), now)
 	if err != nil {
 		return 0, fmt.Errorf("mail.DecideScreenerSender: upsert rule: %w", err)
 	}
 
 	if decision == "allow" {
 		rows, err := s.db.Query(ctx, `
-			UPDATE threads t
+			UPDATE threads
 			SET screener_status = 'approved',
-			    updated_at = now()
-			WHERE t.user_id = $1
-			  AND t.screener_status = 'pending'
-			  AND t.primary_role NOT IN ('trash', 'spam')
+			    updated_at = $3
+			WHERE user_id = $1
+			  AND screener_status = 'pending'
+			  AND primary_role NOT IN ('trash', 'spam')
 			  AND (
-			      ($3 = FALSE AND LOWER(TRIM(t.primary_sender)) = $2)
-			      OR ($3 = TRUE AND RIGHT(LOWER(TRIM(t.primary_sender)), LENGTH($2)) = $2)
+			      `+matchCond("primary_sender", 2)+`
 			      OR EXISTS (
 			          SELECT 1 FROM messages m
-			          WHERE m.thread_id = t.id AND m.user_id = $1 AND m.is_draft = FALSE
-			            AND (
-			                ($3 = FALSE AND LOWER(TRIM(m.from_email)) = $2)
-			                OR ($3 = TRUE AND RIGHT(LOWER(TRIM(m.from_email)), LENGTH($2)) = $2)
-			            )
+			          WHERE m.thread_id = threads.id AND m.user_id = $1 AND m.is_draft = FALSE
+			            AND `+matchCond("m.from_email", 2)+`
 			      )
 			  )
-			RETURNING t.id
-		`, userID, senderMatch, isDomain)
+			RETURNING id
+		`, userID, matchArg, now)
 		if err != nil {
 			return 0, fmt.Errorf("mail.DecideScreenerSender(allow): %w", err)
 		}
@@ -768,18 +788,14 @@ func (s *Service) DecideScreenerSender(ctx context.Context, userID uuid.UUID, ra
 		  AND t.primary_role NOT IN ('trash', 'spam')
 		  AND (t.screener_status = 'pending' OR t.primary_role = 'inbox')
 		  AND (
-		      ($3 = FALSE AND LOWER(TRIM(t.primary_sender)) = $2)
-		      OR ($3 = TRUE AND RIGHT(LOWER(TRIM(t.primary_sender)), LENGTH($2)) = $2)
+		      `+matchCond("t.primary_sender", 2)+`
 		      OR EXISTS (
 		          SELECT 1 FROM messages m
 		          WHERE m.thread_id = t.id AND m.user_id = $1 AND m.is_draft = FALSE
-		            AND (
-		                ($3 = FALSE AND LOWER(TRIM(m.from_email)) = $2)
-		                OR ($3 = TRUE AND RIGHT(LOWER(TRIM(m.from_email)), LENGTH($2)) = $2)
-		            )
+		            AND `+matchCond("m.from_email", 2)+`
 		      )
 		  )
-	`, userID, senderMatch, isDomain)
+	`, userID, matchArg)
 	if err != nil {
 		return 0, fmt.Errorf("mail.DecideScreenerSender(block lookup): %w", err)
 	}
@@ -803,11 +819,14 @@ func (s *Service) DecideScreenerSender(ctx context.Context, userID uuid.UUID, ra
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, `UPDATE messages SET is_read = TRUE WHERE user_id = $1 AND thread_id = ANY($2)`, userID, threadIDs); err != nil {
+	d := tx.Dialect()
+	mThreadClause, tArgs, _ := inUUIDClause(d, "thread_id", 2, threadIDs)
+	if _, err := tx.Exec(ctx, `UPDATE messages SET is_read = TRUE WHERE user_id = $1 AND `+mThreadClause, append([]any{userID}, tArgs...)...); err != nil {
 		return 0, err
 	}
 
-	accRows, err := tx.Query(ctx, `SELECT DISTINCT account_id FROM threads WHERE user_id = $1 AND id = ANY($2)`, userID, threadIDs)
+	tIDClause, tIDArgs, _ := inUUIDClause(d, "id", 2, threadIDs)
+	accRows, err := tx.Query(ctx, `SELECT DISTINCT account_id FROM threads WHERE user_id = $1 AND `+tIDClause, append([]any{userID}, tIDArgs...)...)
 	if err != nil {
 		return 0, err
 	}
@@ -823,11 +842,16 @@ func (s *Service) DecideScreenerSender(ctx context.Context, userID uuid.UUID, ra
 	for _, aid := range accIDs {
 		destFolderID := s.resolveTargetFolderIDTx(ctx, tx, userID, aid, "archive")
 		if destFolderID != uuid.Nil {
-			if _, err := tx.Exec(ctx, `
+			mtClause, mtArgs, nextIdx := inUUIDClause(d, "thread_id", 3, threadIDs)
+			uArgs := make([]any, 0, 3+len(mtArgs))
+			uArgs = append(uArgs, destFolderID, userID)
+			uArgs = append(uArgs, mtArgs...)
+			uArgs = append(uArgs, aid)
+			if _, err := tx.Exec(ctx, fmt.Sprintf(`
 				UPDATE messages
 				SET folder_id = $1, imap_uid = NULL
-				WHERE user_id = $2 AND thread_id = ANY($3) AND account_id = $4 AND is_draft = FALSE AND folder_id <> $1
-			`, destFolderID, userID, threadIDs, aid); err != nil {
+				WHERE user_id = $2 AND %s AND account_id = $%d AND is_draft = FALSE AND folder_id <> $1
+			`, mtClause, nextIdx), uArgs...); err != nil {
 				return 0, err
 			}
 		}
@@ -838,14 +862,19 @@ func (s *Service) DecideScreenerSender(ctx context.Context, userID uuid.UUID, ra
 			return 0, err
 		}
 	}
-	if _, err := tx.Exec(ctx, `
+	blkIDClause, blkIDArgs, nextIdx := inUUIDClause(d, "id", 2, threadIDs)
+	blkArgs := make([]any, 0, 2+len(blkIDArgs))
+	blkArgs = append(blkArgs, userID)
+	blkArgs = append(blkArgs, blkIDArgs...)
+	blkArgs = append(blkArgs, dbx.NowUTC())
+	if _, err := tx.Exec(ctx, fmt.Sprintf(`
 		UPDATE threads
 		SET screener_status = 'blocked',
 		    primary_role = 'archive',
 		    unread_count = 0,
-		    updated_at = now()
-		WHERE user_id = $1 AND id = ANY($2)
-	`, userID, threadIDs); err != nil {
+		    updated_at = $%d
+		WHERE user_id = $1 AND %s
+	`, nextIdx, blkIDClause), blkArgs...); err != nil {
 		return 0, err
 	}
 
@@ -883,8 +912,32 @@ func (s *Service) DeleteScreenerSender(ctx context.Context, userID, ruleID uuid.
 	return nil
 }
 
+func loadUserOwnAddressesTx(ctx context.Context, tx dbx.Tx, userID uuid.UUID) map[string]struct{} {
+	own := make(map[string]struct{})
+	rows, err := tx.Query(ctx, `SELECT email, send_as_aliases FROM mail_accounts WHERE user_id = $1`, userID)
+	if err != nil {
+		return own
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var em string
+		var aliasesRaw []byte
+		if rows.Scan(&em, &aliasesRaw) == nil {
+			if clean := strings.ToLower(strings.TrimSpace(em)); clean != "" {
+				own[clean] = struct{}{}
+			}
+			for _, a := range decodeStringSliceJSON(aliasesRaw) {
+				if clean := strings.ToLower(strings.TrimSpace(a)); clean != "" {
+					own[clean] = struct{}{}
+				}
+			}
+		}
+	}
+	return own
+}
+
 // isOwnSenderAddressTx reports whether rawFromEmail belongs to acc or any mail account / send_as_alias of acc.UserID.
-func isOwnSenderAddressTx(ctx context.Context, tx pgx.Tx, acc *Account, rawFromEmail string) bool {
+func isOwnSenderAddressTx(ctx context.Context, tx dbx.Tx, acc *Account, rawFromEmail string) bool {
 	sender := strings.ToLower(strings.TrimSpace(rawFromEmail))
 	if sender == "" || acc == nil {
 		return false
@@ -897,22 +950,32 @@ func isOwnSenderAddressTx(ctx context.Context, tx pgx.Tx, acc *Account, rawFromE
 			return true
 		}
 	}
-	var matched bool
-	_ = tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM mail_accounts
-			WHERE user_id = $1
-			  AND (LOWER(TRIM(email)) = $2 OR send_as_aliases @> to_jsonb($2::text))
-		)
-	`, acc.UserID, sender).Scan(&matched)
+	own := loadUserOwnAddressesTx(ctx, tx, acc.UserID)
+	_, matched := own[sender]
 	return matched
+}
+
+func jsonAddressesContainEmail(raw []byte, target string) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var addrs []Address
+	if json.Unmarshal(raw, &addrs) != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if strings.ToLower(strings.TrimSpace(a.Email)) == target {
+			return true
+		}
+	}
+	return false
 }
 
 // evaluateScreenerOnIngestTx computes the Screener verdict ('approved', 'pending', or 'blocked')
 // inside the message ingest transaction.
 func (s *Service) evaluateScreenerOnIngestTx(
 	ctx context.Context,
-	tx pgx.Tx,
+	tx dbx.Tx,
 	acc *Account,
 	currentMsgID uuid.UUID,
 	folderRole string,
@@ -965,29 +1028,41 @@ func (s *Service) evaluateScreenerOnIngestTx(
 
 	isKnown := isTrusted
 	if !isKnown {
-		_ = tx.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1
-				FROM messages ms
-				JOIN folders fs ON fs.id = ms.folder_id
-				WHERE ms.user_id = $1
-				  AND ms.is_draft = FALSE
-				  AND ms.id <> $2
-				  AND (
-				      fs.role = 'sent'
-				      OR EXISTS (
-				          SELECT 1 FROM mail_accounts ma
-				          WHERE ma.user_id = $1
-				            AND (LOWER(TRIM(ma.email)) = LOWER(TRIM(ms.from_email)) OR ma.send_as_aliases @> to_jsonb(LOWER(TRIM(ms.from_email))))
-				      )
-				  )
-				  AND (
-				      EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(ms.to_json, '[]'::jsonb)) elem WHERE LOWER(TRIM(elem->>'email')) = $3)
-				      OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(ms.cc_json, '[]'::jsonb)) elem WHERE LOWER(TRIM(elem->>'email')) = $3)
-				      OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(ms.bcc_json, '[]'::jsonb)) elem WHERE LOWER(TRIM(elem->>'email')) = $3)
-				  )
-			)
-		`, acc.UserID, currentMsgID, senderEmail).Scan(&isKnown)
+		ownAddrs := loadUserOwnAddressesTx(ctx, tx, acc.UserID)
+		needle := "%" + escapeLikeValue(senderEmail) + "%"
+		d := tx.Dialect()
+		mRows, mErr := tx.Query(ctx, fmt.Sprintf(`
+			SELECT fs.role, ms.from_email, ms.to_json, ms.cc_json, ms.bcc_json
+			FROM messages ms
+			JOIN folders fs ON fs.id = ms.folder_id
+			WHERE ms.user_id = $1
+			  AND ms.is_draft = FALSE
+			  AND ms.id <> $2
+			  AND (%s OR %s OR %s)
+		`, d.ILike("CAST(ms.to_json AS TEXT)", 3), d.ILike("CAST(ms.cc_json AS TEXT)", 3), d.ILike("CAST(ms.bcc_json AS TEXT)", 3)),
+			acc.UserID, currentMsgID, needle)
+		if mErr == nil {
+			for mRows.Next() {
+				var role, fromEm string
+				var toRaw, ccRaw, bccRaw []byte
+				if mRows.Scan(&role, &fromEm, &toRaw, &ccRaw, &bccRaw) != nil {
+					continue
+				}
+				fromNorm := strings.ToLower(strings.TrimSpace(fromEm))
+				if role != "sent" {
+					if _, isOwn := ownAddrs[fromNorm]; !isOwn {
+						continue
+					}
+				}
+				if jsonAddressesContainEmail(toRaw, senderEmail) ||
+					jsonAddressesContainEmail(ccRaw, senderEmail) ||
+					jsonAddressesContainEmail(bccRaw, senderEmail) {
+					isKnown = true
+					break
+				}
+			}
+			mRows.Close()
+		}
 	}
 
 	return resolveScreenerDecision(screenerEnabled, folderRole, isDraft, isOwnSender, senderEmail, "", isKnown, threadAlreadyApproved)

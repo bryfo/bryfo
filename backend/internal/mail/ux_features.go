@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"bryfo/internal/crypto"
+	"bryfo/internal/dbx"
 	"bryfo/internal/i18n"
 	"bryfo/internal/netguard"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -91,12 +91,12 @@ func (s *Service) AddTrustedSender(ctx context.Context, userID uuid.UUID, rawPat
 	}
 	var ts TrustedSender
 	err = s.db.QueryRow(ctx, `
-		INSERT INTO trusted_senders (user_id, sender_pattern)
-		VALUES ($1, $2)
+		INSERT INTO trusted_senders (id, user_id, sender_pattern, created_at)
+		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (user_id, sender_pattern) DO UPDATE
 			SET sender_pattern = EXCLUDED.sender_pattern
 		RETURNING id, sender_pattern, created_at
-	`, userID, pattern).Scan(&ts.ID, &ts.SenderPattern, &ts.CreatedAt)
+	`, uuid.New(), userID, pattern, dbx.NowUTC()).Scan(&ts.ID, &ts.SenderPattern, &ts.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("mail.AddTrustedSender: %w", err)
 	}
@@ -257,7 +257,7 @@ func (s *Service) UnsubscribeThread(ctx context.Context, userID, threadID uuid.U
 		ORDER BY sent_at DESC
 		LIMIT 1
 	`, threadID, userID).Scan(&rawURL, &oneClick, &senderEmail)
-	if errors.Is(err, pgx.ErrNoRows) || rawURL == "" {
+	if dbx.IsNoRows(err) || rawURL == "" {
 		return nil, fmt.Errorf("no List-Unsubscribe header found for this thread")
 	}
 	if err != nil {
@@ -303,13 +303,14 @@ func (s *Service) UnsubscribeThread(ctx context.Context, userID, threadID uuid.U
 			return nil, fmt.Errorf("unsubscribe endpoint returned HTTP %d", resp.StatusCode)
 		}
 		if senderEmail != "" {
+			now := dbx.NowUTC()
 			_, _ = s.db.Exec(ctx, `
 				INSERT INTO unsubscribed_senders (user_id, sender_email, method, unsubscribed_at)
-				VALUES ($1, $2, 'one_click_post', now())
+				VALUES ($1, $2, 'one_click_post', $3)
 				ON CONFLICT (user_id, sender_email) DO UPDATE
 					SET method = EXCLUDED.method,
-					    unsubscribed_at = now()
-			`, userID, senderEmail)
+					    unsubscribed_at = $3
+			`, userID, senderEmail, now)
 		}
 		msg := "Unsubscribe request completed via RFC 8058 One-Click."
 		if useZH {
@@ -403,15 +404,15 @@ func (s *Service) QueueUndoSend(ctx context.Context, userID uuid.UUID, req SendR
 
 	var msgID, resolvedThreadID uuid.UUID
 	var prevSchedToken string
+	now := dbx.NowUTC()
 	if req.DraftID != nil && *req.DraftID != uuid.Nil {
 		var oldThreadID uuid.UUID
 		err = tx.QueryRow(ctx, `
 			SELECT thread_id, COALESCE(schedule_token, '')
 			FROM messages
-			WHERE id = $1 AND user_id = $2 AND is_draft = TRUE AND COALESCE(send_status, 'draft') IN ('draft', 'failed')
-			FOR UPDATE
-		`, *req.DraftID, userID).Scan(&oldThreadID, &prevSchedToken)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			WHERE id = $1 AND user_id = $2 AND is_draft = TRUE AND COALESCE(send_status, 'draft') IN ('draft', 'failed')`+tx.Dialect().ForUpdate(),
+			*req.DraftID, userID).Scan(&oldThreadID, &prevSchedToken)
+		if err != nil && !dbx.IsNoRows(err) {
 			return nil, fmt.Errorf("mail.QueueUndoSend: lookup draft: %w", err)
 		}
 		if oldThreadID != uuid.Nil {
@@ -427,18 +428,18 @@ func (s *Service) QueueUndoSend(ctx context.Context, userID uuid.UUID, req SendR
 				    in_reply_to = $10, references_ids = $11,
 				    subject = $12, snippet = $13, body_text = $14, body_html_clean = $15, search_text = $16,
 				    attachment_ids = $17, is_draft = TRUE, send_status = 'queued',
-				    scheduled_send_at = $18, undo_token = $19, schedule_token = NULL, send_error = NULL, sent_at = now()
+				    scheduled_send_at = $18, undo_token = $19, schedule_token = NULL, send_error = NULL, sent_at = $22
 				WHERE id = $20 AND user_id = $21 AND is_draft = TRUE AND COALESCE(send_status, 'draft') IN ('draft', 'failed')
 				RETURNING id
 			`,
 				acc.ID, targetThreadID, folderID,
 				acc.DisplayName, fromEmail, cleanAlias,
-				toJSON, ccJSON, bccJSON,
+				json.RawMessage(toJSON), json.RawMessage(ccJSON), json.RawMessage(bccJSON),
 				normReply, refs,
 				req.Subject, snippet, req.BodyText, cleanHTML, searchText,
-				attIDs, expiresAt, token, *req.DraftID, userID,
+				attIDs, expiresAt, token, *req.DraftID, userID, now,
 			).Scan(&msgID)
-			if errors.Is(err, pgx.ErrNoRows) {
+			if dbx.IsNoRows(err) {
 				msgID = uuid.Nil
 			} else if err != nil {
 				return nil, fmt.Errorf("mail.QueueUndoSend: update draft: %w", err)
@@ -466,26 +467,26 @@ func (s *Service) QueueUndoSend(ctx context.Context, userID uuid.UUID, req SendR
 
 		err = tx.QueryRow(ctx, `
 			INSERT INTO messages (
-				user_id, account_id, thread_id, folder_id,
+				id, user_id, account_id, thread_id, folder_id,
 				in_reply_to, references_ids,
 				from_name, from_email, from_alias, to_json, cc_json, bcc_json,
 				subject, snippet, body_text, body_html_clean, search_text,
-				is_read, is_draft, send_status, scheduled_send_at, undo_token, schedule_token, attachment_ids, sent_at
+				is_read, is_draft, send_status, scheduled_send_at, undo_token, schedule_token, attachment_ids, sent_at, received_at
 			)
 			VALUES (
-				$1,$2,$3,$4,
-				$5,$6,
-				$7,$8,$9,$10,$11,$12,
-				$13,$14,$15,$16,$17,
-				TRUE, TRUE, 'queued', $18, $19, NULL, $20, now()
+				$1,$2,$3,$4,$5,
+				$6,$7,
+				$8,$9,$10,$11,$12,$13,
+				$14,$15,$16,$17,$18,
+				TRUE, TRUE, 'queued', $19, $20, NULL, $21, $22, $22
 			)
 			RETURNING id
 		`,
-			userID, acc.ID, threadID, folderID,
+			uuid.New(), userID, acc.ID, threadID, folderID,
 			normReply, refs,
-			acc.DisplayName, fromEmail, cleanAlias, toJSON, ccJSON, bccJSON,
+			acc.DisplayName, fromEmail, cleanAlias, json.RawMessage(toJSON), json.RawMessage(ccJSON), json.RawMessage(bccJSON),
 			req.Subject, snippet, req.BodyText, cleanHTML, searchText,
-			expiresAt, token, attIDs,
+			expiresAt, token, attIDs, now,
 		).Scan(&msgID)
 		if err != nil {
 			return nil, fmt.Errorf("mail.QueueUndoSend: insert message: %w", err)
@@ -498,9 +499,9 @@ func (s *Service) QueueUndoSend(ctx context.Context, userID uuid.UUID, req SendR
 	if req.FollowupAt != nil && !req.FollowupAt.IsZero() && resolvedThreadID != uuid.Nil {
 		if _, err := tx.Exec(ctx, `
 			UPDATE threads
-			SET followup_at = $1, followup_triggered = FALSE, updated_at = now()
-			WHERE id = $2 AND user_id = $3
-		`, req.FollowupAt.UTC(), resolvedThreadID, userID); err != nil {
+			SET followup_at = $1, followup_triggered = FALSE, updated_at = $2
+			WHERE id = $3 AND user_id = $4
+		`, req.FollowupAt.UTC(), now, resolvedThreadID, userID); err != nil {
 			return nil, fmt.Errorf("mail.QueueUndoSend: set followup: %w", err)
 		}
 	}
@@ -556,7 +557,7 @@ func (s *Service) CancelUndoSend(ctx context.Context, userID uuid.UUID, token st
 		WHERE user_id = $1 AND undo_token = $2 AND send_status = 'queued'
 		RETURNING id, thread_id
 	`, userID, token).Scan(&draftID, &threadID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return uuid.Nil, ErrAlreadySentOrGone
 	}
 	if err != nil {
@@ -571,14 +572,14 @@ func (s *Service) CancelUndoSend(ctx context.Context, userID uuid.UUID, token st
 	}
 	if threadID != uuid.Nil {
 		_, _ = s.db.Exec(ctx, `
-			UPDATE threads t
-			SET followup_at = NULL, followup_triggered = FALSE, updated_at = now()
-			WHERE t.id = $1 AND t.user_id = $2
-			  AND t.followup_at IS NOT NULL
+			UPDATE threads
+			SET followup_at = NULL, followup_triggered = FALSE, updated_at = $3
+			WHERE id = $1 AND user_id = $2
+			  AND followup_at IS NOT NULL
 			  AND NOT EXISTS (
-			      SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.user_id = $2 AND m.is_draft = FALSE
+			      SELECT 1 FROM messages m WHERE m.thread_id = threads.id AND m.user_id = $2 AND m.is_draft = FALSE
 			  )
-		`, threadID, userID)
+		`, threadID, userID, dbx.NowUTC())
 	}
 	if s.hub != nil {
 		_ = s.hub.Publish(ctx, userID, "thread.updated", map[string]any{
@@ -597,30 +598,32 @@ func (s *Service) ExecuteUndoSend(ctx context.Context, userID, messageID uuid.UU
 	var refs []string
 	var attIDs []uuid.UUID
 
+	now := dbx.NowUTC()
+	staleSendingCutoff := now.Add(-2 * time.Minute)
 	// Atomically claim into 'sending' and clear undo_token so CancelUndoSend cannot race,
 	// while allowing Asynq retries on 'failed' (with undo_token cleared) or stale 'sending' (> 2m).
 	err := s.db.QueryRow(ctx, `
 		UPDATE messages
 		SET send_status = 'sending',
 		    undo_token = NULL,
-		    sent_at = now()
+		    sent_at = $4
 		WHERE id = $1
 		  AND user_id = $2
 		  AND is_draft = TRUE
 		  AND (
 		      (send_status = 'queued' AND (undo_token = $3 OR $3 = ''))
 		      OR (send_status = 'failed' AND undo_token IS NULL)
-		      OR (send_status = 'sending' AND sent_at < now() - interval '2 minutes')
+		      OR (send_status = 'sending' AND sent_at < $5)
 		  )
 		RETURNING account_id, thread_id, to_json, cc_json, bcc_json,
 		          subject, body_html_clean, body_text, COALESCE(in_reply_to, ''), references_ids,
 		          attachment_ids, COALESCE(from_alias, '')
-	`, messageID, userID, undoToken).Scan(
+	`, messageID, userID, undoToken, now, staleSendingCutoff).Scan(
 		&accID, &threadID, &toRaw, &ccRaw, &bccRaw,
 		&subject, &bodyHTML, &bodyText, &inReplyTo, &refs,
 		&attIDs, &fromAlias,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil // Already cancelled, currently being edited as draft, or already sent
 	}
 	if err != nil {
@@ -752,9 +755,9 @@ func (s *Service) UpdateAccountProfile(ctx context.Context, userID, accountID uu
 	aliasesJSON, _ := json.Marshal(acc.SendAsAliases)
 	_, err = s.db.Exec(ctx, `
 		UPDATE mail_accounts
-		SET signature_html = $1, signature_text = $2, send_as_aliases = $3, undo_send_seconds = $4, updated_at = now()
-		WHERE id = $5 AND user_id = $6
-	`, acc.SignatureHTML, acc.SignatureText, aliasesJSON, acc.UndoSendSeconds, accountID, userID)
+		SET signature_html = $1, signature_text = $2, send_as_aliases = $3, undo_send_seconds = $4, updated_at = $5
+		WHERE id = $6 AND user_id = $7
+	`, acc.SignatureHTML, acc.SignatureText, json.RawMessage(aliasesJSON), acc.UndoSendSeconds, dbx.NowUTC(), accountID, userID)
 	if err != nil {
 		return nil, fmt.Errorf("mail.UpdateAccountProfile: %w", err)
 	}
@@ -774,7 +777,7 @@ func (s *Service) OpenRawMessage(ctx context.Context, userID, messageID uuid.UUI
 		FROM messages
 		WHERE id = $1 AND user_id = $2
 	`, messageID, userID).Scan(&rawKey, &rawStoredRemotely, &rawCachedUntil)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -875,7 +878,7 @@ func (s *Service) GetPrivacyAliasProvider(ctx context.Context, userID uuid.UUID)
 		FROM privacy_alias_configs
 		WHERE user_id = $1
 	`, userID).Scan(&provider, &endpoint, &enc, &updatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return &PrivacyAliasProviderView{Configured: false}, nil
 	}
 	if err != nil {
@@ -928,7 +931,7 @@ func (s *Service) SavePrivacyAliasProvider(ctx context.Context, userID uuid.UUID
 			FROM privacy_alias_configs
 			WHERE user_id = $1
 		`, userID).Scan(&existingProvider, &existingEndpoint, &existingVer, &existingEnc)
-		if errors.Is(err, pgx.ErrNoRows) || len(existingEnc) == 0 {
+		if dbx.IsNoRows(err) || len(existingEnc) == 0 {
 			return nil, fmt.Errorf("api_key is required")
 		}
 		if err != nil {
@@ -941,10 +944,10 @@ func (s *Service) SavePrivacyAliasProvider(ctx context.Context, userID uuid.UUID
 		var updatedAt time.Time
 		err = s.db.QueryRow(ctx, `
 			UPDATE privacy_alias_configs
-			SET provider = $1, endpoint = $2, updated_at = now()
-			WHERE user_id = $3
+			SET provider = $1, endpoint = $2, updated_at = $3
+			WHERE user_id = $4
 			RETURNING updated_at
-		`, provider, endpoint, userID).Scan(&updatedAt)
+		`, provider, endpoint, dbx.NowUTC(), userID).Scan(&updatedAt)
 		if err != nil {
 			return nil, err
 		}
@@ -962,17 +965,18 @@ func (s *Service) SavePrivacyAliasProvider(ctx context.Context, userID uuid.UUID
 		return nil, fmt.Errorf("mail.SavePrivacyAliasProvider: encrypt: %w", err)
 	}
 	var updatedAt time.Time
+	now := dbx.NowUTC()
 	err = s.db.QueryRow(ctx, `
 		INSERT INTO privacy_alias_configs (user_id, provider, endpoint, api_key_version, api_key_enc, updated_at)
-		VALUES ($1, $2, $3, $4, $5, now())
+		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (user_id) DO UPDATE
 			SET provider = EXCLUDED.provider,
 			    endpoint = EXCLUDED.endpoint,
 			    api_key_version = EXCLUDED.api_key_version,
 			    api_key_enc = EXCLUDED.api_key_enc,
-			    updated_at = now()
+			    updated_at = $6
 		RETURNING updated_at
-	`, userID, provider, endpoint, keyVer, enc).Scan(&updatedAt)
+	`, userID, provider, endpoint, keyVer, enc, now).Scan(&updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("mail.SavePrivacyAliasProvider: %w", err)
 	}
@@ -994,7 +998,7 @@ func (s *Service) loadPrivacyAliasCreds(ctx context.Context, userID uuid.UUID) (
 		FROM privacy_alias_configs
 		WHERE user_id = $1
 	`, userID).Scan(&provider, &endpoint, &keyVer, &enc)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, fmt.Errorf("privacy alias provider is not configured")
 	}
 	if err != nil {

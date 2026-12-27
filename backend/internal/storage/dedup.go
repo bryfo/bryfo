@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,7 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"bryfo/internal/dbx"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -75,15 +75,19 @@ type BackendDirectDeleteStore interface {
 	DeleteDirectFromBackend(backend, key string) error
 }
 
-// DedupStore 在任意底层 Store（LocalStore / S3Store）之上提供基于 PostgreSQL blob_objects 的
-// SHA-256 跨邮件内容去重与引用计数管理。
+// DedupStore 在任意底层 Store（LocalStore / S3Store）之上提供基于 blob_objects 的
+// SHA-256 跨邮件内容去重与引用计数管理（兼容 PostgreSQL 与 SQLite）。
 type DedupStore struct {
 	inner      FixedKeyStore
-	db         *pgxpool.Pool
+	db         dbx.DB
 	onDedupHit func()
 }
 
 func NewDedupStore(inner FixedKeyStore, db *pgxpool.Pool, onDedupHit func()) *DedupStore {
+	return NewDedupStoreWithDB(inner, dbx.WrapPG(db), onDedupHit)
+}
+
+func NewDedupStoreWithDB(inner FixedKeyStore, db dbx.DB, onDedupHit func()) *DedupStore {
 	return &DedupStore{
 		inner:      inner,
 		db:         db,
@@ -140,6 +144,8 @@ func (d *DedupStore) putWithMode(userID, category string, data []byte, ephemeral
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
+	now := dbx.NowUTC()
+
 	// 先尝试命中已存在且 ref_count > 0 的对象，命中即可直接跳过底层上传实现零冗余 I/O
 	var existingKey string
 	err := d.db.QueryRow(ctx, `
@@ -147,10 +153,10 @@ func (d *DedupStore) putWithMode(userID, category string, data []byte, ephemeral
 		SET ref_count = ref_count + 1,
 		    zeroed_at = NULL,
 		    is_ephemeral_cache = CASE WHEN $2 = FALSE THEN FALSE ELSE is_ephemeral_cache END,
-		    last_accessed_at = now()
+		    last_accessed_at = $3
 		WHERE sha256 = $1 AND ref_count > 0
 		RETURNING storage_key
-	`, sha, ephemeral).Scan(&existingKey)
+	`, sha, ephemeral, now).Scan(&existingKey)
 	if err == nil && existingKey != "" {
 		if d.onDedupHit != nil {
 			d.onDedupHit()
@@ -159,7 +165,7 @@ func (d *DedupStore) putWithMode(userID, category string, data []byte, ephemeral
 	}
 
 	// 未命中（或已处于 ref_count = 0 墓碑状态）：在事务内先锁定/复活行，再确保底层对象落盘，避免与 GC 竞态
-	tx, err := d.db.Begin(ctx)
+	tx, err := d.db.BeginWrite(ctx)
 	if err != nil {
 		return "", fmt.Errorf("storage.DedupStore.Put: begin tx: %w", err)
 	}
@@ -171,29 +177,27 @@ func (d *DedupStore) putWithMode(userID, category string, data []byte, ephemeral
 	if err := tx.QueryRow(ctx, `
 		SELECT storage_backend, ref_count
 		FROM blob_objects
-		WHERE sha256 = $1
-		FOR UPDATE
-	`, sha).Scan(&prevBackend, &prevRefCount); err == nil {
+		WHERE sha256 = $1`+tx.Dialect().ForUpdate(), sha).Scan(&prevBackend, &prevRefCount); err == nil {
 		hasPrev = true
-	} else if !errors.Is(err, pgx.ErrNoRows) {
+	} else if !dbx.IsNoRows(err) {
 		return "", fmt.Errorf("storage.DedupStore.Put: lock blob_objects: %w", err)
 	}
 
 	targetBackend := d.inner.BackendName()
 	var storedKey string
-	var inserted bool
 	var refCount int
+	inserted := !hasPrev
 	err = tx.QueryRow(ctx, `
-		INSERT INTO blob_objects (sha256, storage_backend, storage_key, size_bytes, ref_count, zeroed_at, is_ephemeral_cache, last_accessed_at)
-		VALUES ($1, $2, $3, $4, 1, NULL, $5, now())
+		INSERT INTO blob_objects (sha256, storage_backend, storage_key, size_bytes, ref_count, zeroed_at, is_ephemeral_cache, last_accessed_at, created_at)
+		VALUES ($1, $2, $3, $4, 1, NULL, $5, $6, $6)
 		ON CONFLICT (sha256) DO UPDATE SET
 			storage_backend = CASE WHEN blob_objects.ref_count <= 0 THEN EXCLUDED.storage_backend ELSE blob_objects.storage_backend END,
 			ref_count = blob_objects.ref_count + 1,
 			zeroed_at = NULL,
 			is_ephemeral_cache = CASE WHEN EXCLUDED.is_ephemeral_cache = FALSE THEN FALSE ELSE blob_objects.is_ephemeral_cache END,
-			last_accessed_at = now()
-		RETURNING storage_key, (xmax = 0) AS inserted, ref_count
-	`, sha, targetBackend, key, int64(len(data)), ephemeral).Scan(&storedKey, &inserted, &refCount)
+			last_accessed_at = $6
+		RETURNING storage_key, ref_count
+	`, sha, targetBackend, key, int64(len(data)), ephemeral, now).Scan(&storedKey, &refCount)
 	if err != nil {
 		return "", fmt.Errorf("storage.DedupStore.Put: upsert blob_objects: %w", err)
 	}
@@ -222,10 +226,10 @@ func (d *DedupStore) Open(key string) (io.ReadCloser, error) {
 		var backend string
 		err := d.db.QueryRow(ctx, `
 			UPDATE blob_objects
-			SET last_accessed_at = now()
+			SET last_accessed_at = $2
 			WHERE storage_key = $1
 			RETURNING storage_backend
-		`, key).Scan(&backend)
+		`, key, dbx.NowUTC()).Scan(&backend)
 		cancel()
 		if err == nil && backend != "" {
 			if ba, ok := d.inner.(BackendAwareStore); ok {
@@ -247,14 +251,15 @@ func (d *DedupStore) Delete(key string) error {
 	defer cancel()
 
 	var remaining int
+	now := dbx.NowUTC()
 	err := d.db.QueryRow(ctx, `
 		UPDATE blob_objects
-		SET ref_count = GREATEST(ref_count - 1, 0),
-		    zeroed_at = CASE WHEN ref_count - 1 <= 0 THEN now() ELSE NULL END
+		SET ref_count = CASE WHEN ref_count > 1 THEN ref_count - 1 ELSE 0 END,
+		    zeroed_at = CASE WHEN ref_count <= 1 THEN $2 ELSE NULL END
 		WHERE storage_key = $1
 		RETURNING ref_count
-	`, key).Scan(&remaining)
-	if errors.Is(err, pgx.ErrNoRows) {
+	`, key, now).Scan(&remaining)
+	if dbx.IsNoRows(err) {
 		// 兼容旧版非去重 key 直接删除
 		return d.inner.Delete(key)
 	}
@@ -346,7 +351,7 @@ func (d *DedupStore) Stats(ctx context.Context) (*DedupStats, error) {
 		       COALESCE(SUM(ref_count), 0),
 		       COALESCE(SUM(size_bytes), 0),
 		       COALESCE(SUM(size_bytes * ref_count), 0),
-		       COUNT(*) FILTER (WHERE is_ephemeral_cache = TRUE)
+		       COALESCE(SUM(CASE WHEN is_ephemeral_cache = TRUE THEN 1 ELSE 0 END), 0)
 		FROM blob_objects
 		WHERE ref_count > 0
 	`).Scan(&st.UniqueObjects, &st.TotalReferences, &st.StoredBytes, &st.LogicalBytes, &st.EphemeralObjects)

@@ -1,0 +1,607 @@
+package dbx
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
+	_ "modernc.org/sqlite"
+)
+
+var sqliteMemSeq atomic.Uint64
+
+type sqliteDB struct {
+	writer   *sql.DB
+	reader   *sql.DB
+	isMemory bool
+}
+
+// OpenSQLite opens a zero-CGO SQLite database via modernc.org/sqlite with WAL mode,
+// foreign keys enabled, busy_timeout, and a serialized single-writer + concurrent-reader pool.
+func OpenSQLite(ctx context.Context, rawDSN string) (DB, error) {
+	dsn, isMemory, filePath, err := normalizeSQLiteDSN(rawDSN)
+	if err != nil {
+		return nil, err
+	}
+	if !isMemory && filePath != "" {
+		if dir := filepath.Dir(filePath); dir != "" && dir != "." {
+			if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
+				return nil, fmt.Errorf("dbx.OpenSQLite: mkdir %s: %w", dir, mkErr)
+			}
+		}
+	}
+
+	writer, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("dbx.OpenSQLite: open writer: %w", err)
+	}
+	writer.SetMaxOpenConns(1)
+	writer.SetMaxIdleConns(1)
+	writer.SetConnMaxLifetime(0)
+
+	if err := writer.PingContext(ctx); err != nil {
+		_ = writer.Close()
+		return nil, fmt.Errorf("dbx.OpenSQLite: ping writer: %w", err)
+	}
+
+	// For in-memory databases, share the single serialized connection so tables are always visible
+	// across transactions without shared-cache lock contention.
+	if isMemory {
+		return &sqliteDB{writer: writer, reader: writer, isMemory: true}, nil
+	}
+
+	reader, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		_ = writer.Close()
+		return nil, fmt.Errorf("dbx.OpenSQLite: open reader: %w", err)
+	}
+	reader.SetMaxOpenConns(4)
+	reader.SetMaxIdleConns(4)
+	reader.SetConnMaxLifetime(0)
+
+	if err := reader.PingContext(ctx); err != nil {
+		_ = reader.Close()
+		_ = writer.Close()
+		return nil, fmt.Errorf("dbx.OpenSQLite: ping reader: %w", err)
+	}
+
+	return &sqliteDB{writer: writer, reader: reader, isMemory: false}, nil
+}
+
+func normalizeSQLiteDSN(raw string) (dsn string, isMemory bool, filePath string, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false, "", fmt.Errorf("dbx.OpenSQLite: empty DSN")
+	}
+
+	lower := strings.ToLower(trimmed)
+	if lower == ":memory:" || lower == "sqlite://:memory:" || lower == "sqlite3://:memory:" {
+		id := sqliteMemSeq.Add(1)
+		memDSN := fmt.Sprintf(
+			"file:bryfo_mem_%d?mode=memory&cache=shared&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)",
+			id,
+		)
+		return memDSN, true, "", nil
+	}
+
+	if strings.HasPrefix(lower, "file:") {
+		sep := "?"
+		if strings.Contains(trimmed, "?") {
+			sep = "&"
+		}
+		out := trimmed
+		if !strings.Contains(lower, "foreign_keys") {
+			out += sep + "_pragma=foreign_keys(1)"
+			sep = "&"
+		}
+		if !strings.Contains(lower, "busy_timeout") {
+			out += sep + "_pragma=busy_timeout(5000)"
+			sep = "&"
+		}
+		return out, strings.Contains(lower, "mode=memory"), "", nil
+	}
+
+	if strings.HasPrefix(lower, "sqlite://") {
+		filePath = trimmed[len("sqlite://"):]
+	} else if strings.HasPrefix(lower, "sqlite3://") {
+		filePath = trimmed[len("sqlite3://"):]
+	} else {
+		filePath = trimmed
+	}
+
+	// Strip optional query portion if user passed sqlite:///path/db?foo=bar
+	extraQuery := ""
+	if qIdx := strings.IndexByte(filePath, '?'); qIdx >= 0 {
+		extraQuery = filePath[qIdx+1:]
+		filePath = filePath[:qIdx]
+	}
+	if filePath == "" {
+		return "", false, "", fmt.Errorf("dbx.OpenSQLite: missing file path in %q", raw)
+	}
+
+	q := url.Values{}
+	if extraQuery != "" {
+		if parsed, pErr := url.ParseQuery(extraQuery); pErr == nil {
+			q = parsed
+		}
+	}
+	pragmas := []string{
+		"foreign_keys(1)",
+		"busy_timeout(5000)",
+		"journal_mode(WAL)",
+		"synchronous(NORMAL)",
+		"temp_store(MEMORY)",
+		"cache_size(-32000)",
+	}
+	for _, p := range pragmas {
+		q.Add("_pragma", p)
+	}
+	return "file:" + filePath + "?" + q.Encode(), false, filePath, nil
+}
+
+func (s *sqliteDB) Dialect() Dialect  { return NewDialect(DialectSQLite) }
+func (s *sqliteDB) UnderlyingPG() any { return nil }
+
+func (s *sqliteDB) Ping(ctx context.Context) error {
+	return s.writer.PingContext(ctx)
+}
+
+func (s *sqliteDB) Close() error {
+	var firstErr error
+	if !s.isMemory && s.reader != nil && s.reader != s.writer {
+		if err := s.reader.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if s.writer != nil {
+		if err := s.writer.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// isMutatingSQL ensures `INSERT/UPDATE/DELETE ... RETURNING` queries execute on the serialized writer pool.
+func isMutatingSQL(query string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(query))
+	for _, prefix := range []string{"INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER", "DROP", "PRAGMA", "VACUUM", "REINDEX"} {
+		if strings.HasPrefix(upper, prefix) {
+			return true
+		}
+	}
+	if strings.HasPrefix(upper, "WITH") {
+		return strings.Contains(upper, "INSERT ") || strings.Contains(upper, "UPDATE ") || strings.Contains(upper, "DELETE ")
+	}
+	return false
+}
+
+func (s *sqliteDB) Exec(ctx context.Context, query string, args ...any) (CommandTag, error) {
+	res, err := s.writer.ExecContext(ctx, query, encodeSQLiteArgs(args)...)
+	if err != nil {
+		return simpleCommandTag(0), normalizeErr(err)
+	}
+	n, _ := res.RowsAffected()
+	return simpleCommandTag(n), nil
+}
+
+func (s *sqliteDB) Query(ctx context.Context, query string, args ...any) (Rows, error) {
+	target := s.reader
+	if isMutatingSQL(query) {
+		target = s.writer
+	}
+	rows, err := target.QueryContext(ctx, query, encodeSQLiteArgs(args)...)
+	if err != nil {
+		return nil, normalizeErr(err)
+	}
+	return &sqliteRows{rows: rows}, nil
+}
+
+func (s *sqliteDB) QueryRow(ctx context.Context, query string, args ...any) Row {
+	target := s.reader
+	if isMutatingSQL(query) {
+		target = s.writer
+	}
+	rows, err := target.QueryContext(ctx, query, encodeSQLiteArgs(args)...)
+	if err != nil {
+		return &sqliteSingleRow{err: normalizeErr(err)}
+	}
+	return &sqliteSingleRow{rows: rows}
+}
+
+func (s *sqliteDB) Begin(ctx context.Context) (Tx, error) {
+	return s.beginSQLite(ctx, true)
+}
+
+func (s *sqliteDB) BeginWrite(ctx context.Context) (Tx, error) {
+	return s.beginSQLite(ctx, true)
+}
+
+func (s *sqliteDB) beginSQLite(ctx context.Context, immediate bool) (Tx, error) {
+	conn, err := s.writer.Conn(ctx)
+	if err != nil {
+		return nil, normalizeErr(err)
+	}
+	stmt := "BEGIN IMMEDIATE"
+	if !immediate {
+		stmt = "BEGIN DEFERRED"
+	}
+	if _, err := conn.ExecContext(ctx, stmt); err != nil {
+		_ = conn.Close()
+		return nil, normalizeErr(err)
+	}
+	return &sqliteTx{
+		conn: conn,
+		spSeq: &atomic.Int64{},
+	}, nil
+}
+
+type sqliteTx struct {
+	conn      *sql.Conn
+	spName    string // empty for root tx, non-empty for nested savepoint tx
+	spSeq     *atomic.Int64
+	mu        sync.Mutex
+	closed    bool
+}
+
+func (t *sqliteTx) Dialect() Dialect { return NewDialect(DialectSQLite) }
+
+func (t *sqliteTx) Exec(ctx context.Context, query string, args ...any) (CommandTag, error) {
+	res, err := t.conn.ExecContext(ctx, query, encodeSQLiteArgs(args)...)
+	if err != nil {
+		return simpleCommandTag(0), normalizeErr(err)
+	}
+	n, _ := res.RowsAffected()
+	return simpleCommandTag(n), nil
+}
+
+func (t *sqliteTx) Query(ctx context.Context, query string, args ...any) (Rows, error) {
+	rows, err := t.conn.QueryContext(ctx, query, encodeSQLiteArgs(args)...)
+	if err != nil {
+		return nil, normalizeErr(err)
+	}
+	return &sqliteRows{rows: rows}, nil
+}
+
+func (t *sqliteTx) QueryRow(ctx context.Context, query string, args ...any) Row {
+	rows, err := t.conn.QueryContext(ctx, query, encodeSQLiteArgs(args)...)
+	if err != nil {
+		return &sqliteSingleRow{err: normalizeErr(err)}
+	}
+	return &sqliteSingleRow{rows: rows}
+}
+
+func (t *sqliteTx) Begin(ctx context.Context) (Tx, error) {
+	sp := fmt.Sprintf("dbx_sp_%d", t.spSeq.Add(1))
+	if _, err := t.conn.ExecContext(ctx, "SAVEPOINT "+sp); err != nil {
+		return nil, normalizeErr(err)
+	}
+	return &sqliteTx{
+		conn:   t.conn,
+		spName: sp,
+		spSeq:  t.spSeq,
+	}, nil
+}
+
+func (t *sqliteTx) Commit(ctx context.Context) error {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return nil
+	}
+	t.closed = true
+	t.mu.Unlock()
+
+	if t.spName != "" {
+		_, err := t.conn.ExecContext(ctx, "RELEASE SAVEPOINT "+t.spName)
+		return normalizeErr(err)
+	}
+	_, err := t.conn.ExecContext(ctx, "COMMIT")
+	closeErr := t.conn.Close()
+	if err != nil {
+		return normalizeErr(err)
+	}
+	return normalizeErr(closeErr)
+}
+
+func (t *sqliteTx) Rollback(ctx context.Context) error {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return nil
+	}
+	t.closed = true
+	t.mu.Unlock()
+
+	if t.spName != "" {
+		_, rErr := t.conn.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+t.spName)
+		_, relErr := t.conn.ExecContext(ctx, "RELEASE SAVEPOINT "+t.spName)
+		if rErr != nil {
+			return normalizeErr(rErr)
+		}
+		return normalizeErr(relErr)
+	}
+	_, err := t.conn.ExecContext(ctx, "ROLLBACK")
+	closeErr := t.conn.Close()
+	if err != nil && !errors.Is(err, sql.ErrTxDone) {
+		return normalizeErr(err)
+	}
+	return normalizeErr(closeErr)
+}
+
+// ============================================================
+// Transparent SQLite Arg Encoding & Row Scanning Adapter
+// ============================================================
+
+func encodeSQLiteArgs(args []any) []any {
+	if len(args) == 0 {
+		return nil
+	}
+	out := make([]any, len(args))
+	for i, a := range args {
+		out[i] = encodeSQLiteArg(a)
+	}
+	return out
+}
+
+func encodeSQLiteArg(arg any) any {
+	if arg == nil {
+		return nil
+	}
+	switch v := arg.(type) {
+	case time.Time:
+		return FormatTimeUTC(v)
+	case *time.Time:
+		if v == nil {
+			return nil
+		}
+		return FormatTimeUTC(*v)
+	case uuid.UUID:
+		return v.String()
+	case *uuid.UUID:
+		if v == nil {
+			return nil
+		}
+		return v.String()
+	case json.RawMessage:
+		if len(v) == 0 {
+			return nil
+		}
+		return string(v)
+	case *json.RawMessage:
+		if v == nil || len(*v) == 0 {
+			return nil
+		}
+		return string(*v)
+	case []string:
+		if len(v) == 0 {
+			return "[]"
+		}
+		raw, _ := json.Marshal(v)
+		return string(raw)
+	case []uuid.UUID:
+		if len(v) == 0 {
+			return "[]"
+		}
+		strs := make([]string, len(v))
+		for i, id := range v {
+			strs[i] = id.String()
+		}
+		raw, _ := json.Marshal(strs)
+		return string(raw)
+	case bool:
+		if v {
+			return int64(1)
+		}
+		return int64(0)
+	case *bool:
+		if v == nil {
+			return nil
+		}
+		if *v {
+			return int64(1)
+		}
+		return int64(0)
+	default:
+		return arg
+	}
+}
+
+type sqliteRows struct {
+	rows *sql.Rows
+}
+
+func (r *sqliteRows) Close()     { _ = r.rows.Close() }
+func (r *sqliteRows) Err() error { return normalizeErr(r.rows.Err()) }
+func (r *sqliteRows) Next() bool { return r.rows.Next() }
+
+func (r *sqliteRows) Scan(dest ...any) error {
+	return scanWithSQLiteAdapter(r.rows.Scan, dest...)
+}
+
+type sqliteSingleRow struct {
+	rows *sql.Rows
+	err  error
+}
+
+func (r *sqliteSingleRow) Scan(dest ...any) error {
+	if r.err != nil {
+		return r.err
+	}
+	if r.rows == nil {
+		return ErrNoRows
+	}
+	defer func() { _ = r.rows.Close() }()
+	if !r.rows.Next() {
+		if err := r.rows.Err(); err != nil {
+			return normalizeErr(err)
+		}
+		return ErrNoRows
+	}
+	return scanWithSQLiteAdapter(r.rows.Scan, dest...)
+}
+
+func scanWithSQLiteAdapter(scanFn func(dest ...any) error, dest ...any) error {
+	if len(dest) == 0 {
+		return nil
+	}
+	needsAdapter := false
+	for _, d := range dest {
+		switch d.(type) {
+		case *time.Time, **time.Time, *uuid.UUID, **uuid.UUID, *json.RawMessage, *[]string, *[]uuid.UUID, *bool, **bool:
+			needsAdapter = true
+		}
+	}
+	if !needsAdapter {
+		return normalizeErr(scanFn(dest...))
+	}
+
+	rawHolders := make([]any, len(dest))
+	scanTargets := make([]any, len(dest))
+	adapted := make([]bool, len(dest))
+	for i, d := range dest {
+		switch d.(type) {
+		case *time.Time, **time.Time, *uuid.UUID, **uuid.UUID, *json.RawMessage, *[]string, *[]uuid.UUID, *bool, **bool:
+			adapted[i] = true
+			scanTargets[i] = &rawHolders[i]
+		default:
+			scanTargets[i] = d
+		}
+	}
+	if err := scanFn(scanTargets...); err != nil {
+		return normalizeErr(err)
+	}
+
+	for i, d := range dest {
+		if !adapted[i] {
+			continue
+		}
+		val := rawHolders[i]
+		switch target := d.(type) {
+		case *time.Time:
+			if val == nil {
+				*target = time.Time{}
+				continue
+			}
+			parsed, err := ParseTimeUTC(val)
+			if err != nil {
+				return err
+			}
+			*target = parsed
+
+		case **time.Time:
+			if val == nil {
+				*target = nil
+				continue
+			}
+			parsed, err := ParseTimeUTC(val)
+			if err != nil {
+				return err
+			}
+			*target = &parsed
+
+		case *uuid.UUID:
+			if val == nil {
+				*target = uuid.Nil
+				continue
+			}
+			var u UUID
+			if err := u.Scan(val); err != nil {
+				return err
+			}
+			*target = u.UUID
+
+		case **uuid.UUID:
+			if val == nil {
+				*target = nil
+				continue
+			}
+			var u UUID
+			if err := u.Scan(val); err != nil {
+				return err
+			}
+			parsed := u.UUID
+			*target = &parsed
+
+		case *json.RawMessage:
+			if val == nil {
+				*target = nil
+				continue
+			}
+			switch b := val.(type) {
+			case []byte:
+				cp := make([]byte, len(b))
+				copy(cp, b)
+				*target = cp
+			case string:
+				*target = json.RawMessage(b)
+			default:
+				return fmt.Errorf("dbx: cannot scan %T into json.RawMessage", val)
+			}
+
+		case *[]string:
+			out, err := decodeStringSlice(val)
+			if err != nil {
+				return err
+			}
+			*target = out
+
+		case *[]uuid.UUID:
+			out, err := decodeUUIDSlice(val)
+			if err != nil {
+				return err
+			}
+			*target = out
+
+		case *bool:
+			b, err := decodeSQLiteBool(val)
+			if err != nil {
+				return err
+			}
+			*target = b
+
+		case **bool:
+			if val == nil {
+				*target = nil
+				continue
+			}
+			b, err := decodeSQLiteBool(val)
+			if err != nil {
+				return err
+			}
+			*target = &b
+		}
+	}
+	return nil
+}
+
+func decodeSQLiteBool(val any) (bool, error) {
+	if val == nil {
+		return false, nil
+	}
+	switch v := val.(type) {
+	case bool:
+		return v, nil
+	case int64:
+		return v != 0, nil
+	case int:
+		return v != 0, nil
+	case string:
+		lower := strings.ToLower(strings.TrimSpace(v))
+		return lower == "1" || lower == "true" || lower == "t", nil
+	case []byte:
+		lower := strings.ToLower(strings.TrimSpace(string(v)))
+		return lower == "1" || lower == "true" || lower == "t", nil
+	default:
+		return false, fmt.Errorf("dbx: cannot scan %T into bool", val)
+	}
+}

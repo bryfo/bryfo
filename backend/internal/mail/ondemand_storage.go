@@ -3,7 +3,6 @@ package mail
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -11,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"bryfo/internal/dbx"
 	"bryfo/internal/ops"
 	"bryfo/internal/settings"
 	"bryfo/internal/storage"
@@ -18,7 +18,6 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -158,7 +157,7 @@ func (s *Service) PresignAttachmentURL(ctx context.Context, userID, attachmentID
 		FROM attachments
 		WHERE id = $1 AND user_id = $2
 	`, attachmentID, userID).Scan(&blobKey, &storedRemotely, &cachedUntil, &filename, &contentType)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return "", ErrNotFound
 	}
 	if err != nil {
@@ -182,7 +181,10 @@ func (s *Service) addUserStorageBytes(ctx context.Context, userID uuid.UUID, del
 	}
 	_, _ = s.db.Exec(ctx, `
 		UPDATE users
-		SET storage_used_bytes = GREATEST(COALESCE(storage_used_bytes, 0) + $2, 0)
+		SET storage_used_bytes = CASE
+			WHEN COALESCE(storage_used_bytes, 0) + $2 > 0 THEN COALESCE(storage_used_bytes, 0) + $2
+			ELSE 0
+		END
 		WHERE id = $1
 	`, userID, delta)
 }
@@ -232,22 +234,31 @@ func (s *Service) fetchRawFromIMAP(ctx context.Context, userID, messageID uuid.U
 			if cacheKey != "" {
 				until := time.Now().UTC().Add(ephemeralCacheTTL)
 				var oldKey string
-				uErr := s.db.QueryRow(fCtx, `
-					WITH prev AS (
-						SELECT COALESCE(raw_blob_key, '') AS old_key
+				uErr := func() error {
+					tx, txErr := s.db.Begin(fCtx)
+					if txErr != nil {
+						return txErr
+					}
+					defer func() { _ = tx.Rollback(fCtx) }()
+					if qErr := tx.QueryRow(fCtx, `
+						SELECT COALESCE(raw_blob_key, '')
 						FROM messages
+						WHERE id = $1 AND user_id = $2`+tx.Dialect().ForUpdate(),
+						messageID, userID).Scan(&oldKey); qErr != nil {
+						return qErr
+					}
+					if _, eErr := tx.Exec(fCtx, `
+						UPDATE messages
+						SET raw_blob_key = $1,
+						    raw_blob_sha256 = $2,
+						    raw_cached_until = $3,
+						    raw_stored_remotely = TRUE
 						WHERE id = $4 AND user_id = $5
-						FOR UPDATE
-					)
-					UPDATE messages m
-					SET raw_blob_key = $1,
-					    raw_blob_sha256 = $2,
-					    raw_cached_until = $3,
-					    raw_stored_remotely = TRUE
-					FROM prev
-					WHERE m.id = $4 AND m.user_id = $5
-					RETURNING prev.old_key
-				`, cacheKey, storage.SHA256Hex(raw), until, messageID, userID).Scan(&oldKey)
+					`, cacheKey, storage.SHA256Hex(raw), until, messageID, userID); eErr != nil {
+						return eErr
+					}
+					return tx.Commit(fCtx)
+				}()
 				if uErr != nil {
 					_ = s.blobs.Delete(cacheKey)
 				} else if oldKey != "" {
@@ -334,7 +345,7 @@ func (s *Service) fetchRawFromIMAPUncached(ctx context.Context, userID, messageI
 		JOIN folders f ON f.id = m.folder_id
 		WHERE m.id = $1 AND m.user_id = $2
 	`, messageID, userID).Scan(&accountID, &folderID, &remotePath, &imapUID, &rfcMsgID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -537,19 +548,28 @@ func (s *Service) fetchAttachmentOnDemand(
 			if s.db != nil {
 				until := time.Now().UTC().Add(ephemeralCacheTTL)
 				var oldKey string
-				uErr := s.db.QueryRow(fCtx, `
-					WITH prev AS (
-						SELECT COALESCE(blob_key, '') AS old_key
+				uErr := func() error {
+					tx, txErr := s.db.Begin(fCtx)
+					if txErr != nil {
+						return txErr
+					}
+					defer func() { _ = tx.Rollback(fCtx) }()
+					if qErr := tx.QueryRow(fCtx, `
+						SELECT COALESCE(blob_key, '')
 						FROM attachments
+						WHERE id = $1 AND user_id = $2`+tx.Dialect().ForUpdate(),
+						attachmentID, userID).Scan(&oldKey); qErr != nil {
+						return qErr
+					}
+					if _, eErr := tx.Exec(fCtx, `
+						UPDATE attachments
+						SET blob_key = $1, blob_sha256 = $2, cached_until = $3
 						WHERE id = $4 AND user_id = $5
-						FOR UPDATE
-					)
-					UPDATE attachments a
-					SET blob_key = $1, blob_sha256 = $2, cached_until = $3
-					FROM prev
-					WHERE a.id = $4 AND a.user_id = $5
-					RETURNING prev.old_key
-				`, cacheKey, storage.SHA256Hex(att.Content), until, attachmentID, userID).Scan(&oldKey)
+					`, cacheKey, storage.SHA256Hex(att.Content), until, attachmentID, userID); eErr != nil {
+						return eErr
+					}
+					return tx.Commit(fCtx)
+				}()
 				if uErr != nil {
 					// Attachment row was deleted concurrently; release the newly written cache blob immediately.
 					if s.blobs != nil {

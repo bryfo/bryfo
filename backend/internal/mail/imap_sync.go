@@ -296,7 +296,9 @@ func (s *Service) reconcileRecentFolderFlags(
 	if len(deletedMsgIDs) > 0 {
 		blobsToDelete := s.collectMessageBlobKeys(ctx, acc.UserID, deletedMsgIDs)
 		freedBytes := s.collectMessageLocalBytes(ctx, acc.UserID, deletedMsgIDs)
-		if tag, err := s.db.Exec(ctx, `DELETE FROM messages WHERE id = ANY($1) AND user_id = $2`, deletedMsgIDs, acc.UserID); err == nil {
+		inClause, idArgs, _ := inUUIDClause(s.db.Dialect(), "id", 2, deletedMsgIDs)
+		delArgs := append([]any{acc.UserID}, idArgs...)
+		if tag, err := s.db.Exec(ctx, `DELETE FROM messages WHERE user_id = $1 AND `+inClause, delArgs...); err == nil {
 			s.deleteBlobKeys(blobsToDelete)
 			if tag.RowsAffected() > 0 && freedBytes > 0 {
 				s.addUserStorageBytes(ctx, acc.UserID, -freedBytes)
@@ -338,15 +340,17 @@ type IMAPWritebackEnqueuer interface {
 }
 
 func (s *Service) snapshotThreadIMAPTargets(ctx context.Context, userID uuid.UUID, threadIDs []uuid.UUID) []IMAPSyncTarget {
-	if len(threadIDs) == 0 {
+	if len(threadIDs) == 0 || s.db == nil {
 		return nil
 	}
+	inClause, idArgs, _ := inUUIDClause(s.db.Dialect(), "m.thread_id", 2, threadIDs)
+	args := append([]any{userID}, idArgs...)
 	rows, err := s.db.Query(ctx, `
 		SELECT m.account_id, f.remote_path, f.role, m.imap_uid, m.id
 		FROM messages m
 		JOIN folders f ON f.id = m.folder_id
-		WHERE m.user_id = $1 AND m.thread_id = ANY($2) AND m.imap_uid IS NOT NULL
-	`, userID, threadIDs)
+		WHERE m.user_id = $1 AND `+inClause+` AND m.imap_uid IS NOT NULL
+	`, args...)
 	if err != nil {
 		return nil
 	}
@@ -414,20 +418,20 @@ func (s *Service) ensureRemoteArchiveFolder(ctx context.Context, c *imapclient.C
 		_ = c.Subscribe(foundPath).Wait()
 		if s.db != nil {
 			_, _ = s.db.Exec(ctx, `
-				INSERT INTO folders (user_id, account_id, remote_path, display_name, role)
-				VALUES ($1, $2, $3, $4, 'archive')
+				INSERT INTO folders (id, user_id, account_id, remote_path, display_name, role)
+				VALUES ($1, $2, $3, $4, $5, 'archive')
 				ON CONFLICT (account_id, remote_path) DO UPDATE SET role = 'archive'
-			`, userID, accountID, foundPath, foundPath)
+			`, uuid.New(), userID, accountID, foundPath, foundPath)
 		}
 		return foundPath
 	}
 	_ = c.Subscribe(archiveName).Wait()
 	if s.db != nil {
 		_, _ = s.db.Exec(ctx, `
-			INSERT INTO folders (user_id, account_id, remote_path, display_name, role)
-			VALUES ($1, $2, 'Archive', 'Archive', 'archive')
+			INSERT INTO folders (id, user_id, account_id, remote_path, display_name, role)
+			VALUES ($1, $2, $3, 'Archive', 'Archive', 'archive')
 			ON CONFLICT (account_id, remote_path) DO UPDATE SET role = 'archive'
-		`, userID, accountID)
+		`, uuid.New(), userID, accountID)
 	}
 	return archiveName
 }
@@ -764,45 +768,56 @@ func (s *Service) appendToSentFolderSync(ctx context.Context, userID uuid.UUID, 
 }
 
 func (s *Service) clearMovedMessageUIDs(ctx context.Context, userID uuid.UUID, msgIDs []uuid.UUID) {
-	if len(msgIDs) == 0 {
+	if len(msgIDs) == 0 || s.db == nil {
 		return
 	}
-	_, _ = s.db.Exec(ctx, `UPDATE messages SET imap_uid = NULL WHERE id = ANY($1) AND user_id = $2`, msgIDs, userID)
+	inClause, idArgs, _ := inUUIDClause(s.db.Dialect(), "id", 2, msgIDs)
+	args := append([]any{userID}, idArgs...)
+	_, _ = s.db.Exec(ctx, `UPDATE messages SET imap_uid = NULL WHERE user_id = $1 AND `+inClause, args...)
 }
 
 func (s *Service) collectMessageLocalBytes(ctx context.Context, userID uuid.UUID, msgIDs []uuid.UUID) int64 {
 	if s.db == nil || len(msgIDs) == 0 {
 		return 0
 	}
+	d := s.db.Dialect()
+	mClause, mArgs, nextIdx := inUUIDClause(d, "m.id", 2, msgIDs)
+	aClause, aArgs, _ := inUUIDClause(d, "a.message_id", nextIdx, msgIDs)
+	args := make([]any, 0, 1+len(mArgs)+len(aArgs))
+	args = append(args, userID)
+	args = append(args, mArgs...)
+	args = append(args, aArgs...)
 	var freedBytes int64
 	_ = s.db.QueryRow(ctx, `
 		SELECT
 			COALESCE((
 				SELECT SUM(m.raw_size_bytes)
 				FROM messages m
-				WHERE m.user_id = $1 AND m.id = ANY($2)
+				WHERE m.user_id = $1 AND `+mClause+`
 				  AND m.raw_blob_key IS NOT NULL AND m.raw_blob_key <> ''
 				  AND COALESCE(m.raw_stored_remotely, FALSE) = FALSE
 			), 0)
 			+ COALESCE((
 				SELECT SUM(a.size_bytes)
 				FROM attachments a
-				WHERE a.user_id = $1 AND a.message_id = ANY($2)
+				WHERE a.user_id = $1 AND `+aClause+`
 				  AND COALESCE(a.stored_remotely, FALSE) = FALSE
 			), 0)
-	`, userID, msgIDs).Scan(&freedBytes)
+	`, args...).Scan(&freedBytes)
 	return freedBytes
 }
 
 func (s *Service) collectMessageBlobKeys(ctx context.Context, userID uuid.UUID, msgIDs []uuid.UUID) []string {
-	if len(msgIDs) == 0 {
+	if len(msgIDs) == 0 || s.db == nil {
 		return nil
 	}
+	d := s.db.Dialect()
 	keys := make([]string, 0, len(msgIDs)*2)
+	mClause, mArgs, _ := inUUIDClause(d, "id", 2, msgIDs)
 	if rows, err := s.db.Query(ctx, `
 		SELECT raw_blob_key FROM messages
-		WHERE user_id = $1 AND id = ANY($2) AND raw_blob_key IS NOT NULL AND raw_blob_key != ''
-	`, userID, msgIDs); err == nil {
+		WHERE user_id = $1 AND `+mClause+` AND raw_blob_key IS NOT NULL AND raw_blob_key != ''
+	`, append([]any{userID}, mArgs...)...); err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var k string
@@ -811,10 +826,11 @@ func (s *Service) collectMessageBlobKeys(ctx context.Context, userID uuid.UUID, 
 			}
 		}
 	}
+	aClause, aArgs, _ := inUUIDClause(d, "message_id", 2, msgIDs)
 	if rows, err := s.db.Query(ctx, `
 		SELECT blob_key FROM attachments
-		WHERE user_id = $1 AND message_id = ANY($2) AND blob_key != ''
-	`, userID, msgIDs); err == nil {
+		WHERE user_id = $1 AND `+aClause+` AND blob_key != ''
+	`, append([]any{userID}, aArgs...)...); err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var k string
@@ -827,14 +843,16 @@ func (s *Service) collectMessageBlobKeys(ctx context.Context, userID uuid.UUID, 
 }
 
 func (s *Service) collectThreadBlobKeys(ctx context.Context, userID uuid.UUID, threadIDs []uuid.UUID) []string {
-	if len(threadIDs) == 0 {
+	if len(threadIDs) == 0 || s.db == nil {
 		return nil
 	}
+	d := s.db.Dialect()
 	keys := make([]string, 0, len(threadIDs)*2)
+	tClause, tArgs, _ := inUUIDClause(d, "thread_id", 2, threadIDs)
 	if rows, err := s.db.Query(ctx, `
 		SELECT raw_blob_key FROM messages
-		WHERE user_id = $1 AND thread_id = ANY($2) AND raw_blob_key IS NOT NULL AND raw_blob_key != ''
-	`, userID, threadIDs); err == nil {
+		WHERE user_id = $1 AND `+tClause+` AND raw_blob_key IS NOT NULL AND raw_blob_key != ''
+	`, append([]any{userID}, tArgs...)...); err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var k string
@@ -843,12 +861,13 @@ func (s *Service) collectThreadBlobKeys(ctx context.Context, userID uuid.UUID, t
 			}
 		}
 	}
+	mtClause, mtArgs, _ := inUUIDClause(d, "m.thread_id", 2, threadIDs)
 	if rows, err := s.db.Query(ctx, `
 		SELECT a.blob_key
 		FROM attachments a
 		JOIN messages m ON m.id = a.message_id
-		WHERE a.user_id = $1 AND m.thread_id = ANY($2) AND a.blob_key != ''
-	`, userID, threadIDs); err == nil {
+		WHERE a.user_id = $1 AND `+mtClause+` AND a.blob_key != ''
+	`, append([]any{userID}, mtArgs...)...); err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var k string
