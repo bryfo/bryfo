@@ -199,6 +199,15 @@ jobs:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: |
+          # Unset empty signing/notarization secrets so electron-builder does not
+          # resolve CSC_LINK="" to the current working directory on macOS.
+          [ -n "${CSC_LINK:-}" ] || unset CSC_LINK
+          [ -n "${CSC_KEY_PASSWORD:-}" ] || unset CSC_KEY_PASSWORD
+          [ -n "${APPLE_ID:-}" ] || unset APPLE_ID
+          [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] || unset APPLE_APP_SPECIFIC_PASSWORD
+          [ -n "${APPLE_TEAM_ID:-}" ] || unset APPLE_TEAM_ID
+          [ -n "${WIN_CSC_LINK:-}" ] || unset WIN_CSC_LINK
+          [ -n "${WIN_CSC_KEY_PASSWORD:-}" ] || unset WIN_CSC_KEY_PASSWORD
           if [ -z "${CSC_LINK:-}" ] && [ -z "${WIN_CSC_LINK:-}" ]; then
             export CSC_IDENTITY_AUTO_DISCOVERY=false
           fi
