@@ -166,6 +166,12 @@ function buildPreviewSnapshot(overrides: ReturnType<typeof getPreviewOverrides>)
     onboardingCompleted: !overrides.onboarding,
     railVisible: !overrides.onboarding && !overrides.railHidden,
     windowMaximized: false,
+    windowFullScreen: false,
+    updateState: {
+      status: 'idle',
+      canAutoInstall: false,
+      releaseUrl: 'https://github.com/bryfo/bryfo/releases/latest',
+    },
     workspaces,
     activeWorkspaceId: workspaces[0]?.id ?? '',
     settings: {
@@ -589,9 +595,18 @@ export function ShellApp() {
   const activeIndex = workspaces.findIndex((w) => w.id === activeId);
   const activeWorkspace = activeIndex >= 0 ? workspaces[activeIndex] : null;
   const localEngine = snapshot?.localEngine ?? { state: 'stopped' as const };
+  const updateState = snapshot?.updateState ?? { status: 'idle' as const };
   const hasLocalWorkspace = workspaces.some((w) => w.kind === 'local');
   const hasCloudWorkspace = workspaces.some((w) => w.kind === 'cloud');
   const remoteWorkspaces = workspaces.filter((w) => w.kind === 'cloud' || w.kind === 'self_hosted');
+  const parsedLocalPort = Number.parseInt(localPortInput, 10);
+  const localPortDirty =
+    Number.isFinite(parsedLocalPort) &&
+    snapshot &&
+    (parsedLocalPort !== snapshot.settings.localPort ||
+      (localEngine.state === 'running' &&
+        typeof localEngine.port === 'number' &&
+        parsedLocalPort !== localEngine.port));
 
   const engineBadgeClass =
     localEngine.state === 'running'
@@ -607,6 +622,7 @@ export function ShellApp() {
         platform={snapshot?.platform ?? 'linux'}
         lang={appearance.lang}
         isMaximized={Boolean(snapshot?.windowMaximized)}
+        isFullScreen={Boolean(snapshot?.windowFullScreen)}
         onboardingActive={onboardingActive}
         activeWorkspace={
           activeWorkspace
@@ -614,6 +630,7 @@ export function ShellApp() {
             : null
         }
         localEngineRunning={localEngine.state === 'running'}
+        updateState={updateState}
         showUtilityActions={Boolean(snapshot?.onboardingCompleted && !onboardingActive)}
         onOpenSwitcher={() => {
           setSettingsOpen(false);
@@ -627,6 +644,12 @@ export function ShellApp() {
           setMigrationOpen(false);
           setReopenedOnboarding(false);
           setSettingsOpen((v) => !v);
+        }}
+        onOpenUpdate={() => {
+          setSwitcherOpen(false);
+          setMigrationOpen(false);
+          setReopenedOnboarding(false);
+          setSettingsOpen(true);
         }}
         onMinimize={() => void shellApi?.windowMinimize()}
         onToggleMaximize={() => {
@@ -1201,6 +1224,11 @@ export function ShellApp() {
                 </div>
               </div>
               <p className="-mt-1.5 text-[11px] leading-relaxed text-[var(--muted)]">{t.localPortDesc}</p>
+              {localPortDirty && (
+                <p className="shell-status-warning -mt-2 rounded-lg px-2.5 py-1.5 text-[11px] leading-relaxed">
+                  {t.localPortRestartHint}
+                </p>
+              )}
 
               <label className="flex cursor-pointer items-center gap-2.5 text-[12px] text-[var(--foreground)]">
                 <input
@@ -1292,6 +1320,79 @@ export function ShellApp() {
                       <span>{t.migrateEntrySettings}</span>
                     </button>
                   )}
+                </div>
+              </div>
+
+              {/* App Auto-Updater Section */}
+              <div className="shell-surface-secondary rounded-xl p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground)]">
+                      <span>{t.updateSectionTitle}</span>
+                      <span className="font-mono text-[11px] font-normal text-[var(--muted)] tabular-nums">
+                        v{snapshot?.appVersion || '0.1.0'}
+                      </span>
+                    </div>
+                    {updateState.status !== 'idle' && (
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)] tabular-nums">
+                        {updateState.status === 'checking'
+                          ? t.updateChecking
+                          : updateState.status === 'available'
+                            ? `${t.updateAvailable}${updateState.version ? ` (v${updateState.version})` : ''}`
+                            : updateState.status === 'downloading'
+                              ? `${t.updateDownloading}${typeof updateState.percent === 'number' ? ` ${updateState.percent}%` : ''}`
+                              : updateState.status === 'downloaded'
+                                ? `${t.updateReady}${updateState.version ? ` (v${updateState.version})` : ''}`
+                                : updateState.status === 'not-available'
+                                  ? t.updateUpToDate
+                                  : `${t.updateError}${updateState.message ? `: ${updateState.message}` : ''}`}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {(updateState.status === 'idle' ||
+                      updateState.status === 'not-available' ||
+                      updateState.status === 'error') && (
+                      <button
+                        type="button"
+                        onClick={() => void shellApi?.checkForUpdates()}
+                        className="shell-btn-secondary cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-medium"
+                      >
+                        {t.updateCheckBtn}
+                      </button>
+                    )}
+
+                    {updateState.status === 'available' && updateState.canAutoInstall !== false && (
+                      <button
+                        type="button"
+                        onClick={() => void shellApi?.downloadUpdate()}
+                        className="shell-btn-primary cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-semibold"
+                      >
+                        {t.updateDownloadBtn}
+                      </button>
+                    )}
+
+                    {updateState.status === 'downloaded' && (
+                      <button
+                        type="button"
+                        onClick={() => void shellApi?.quitAndInstallUpdate()}
+                        className="shell-btn-primary cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-semibold"
+                      >
+                        {t.updateInstallBtn}
+                      </button>
+                    )}
+
+                    {(updateState.status === 'available' || updateState.status === 'error') && (
+                      <button
+                        type="button"
+                        onClick={() => void shellApi?.openReleasePage(updateState.releaseUrl)}
+                        className="shell-btn-secondary cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-medium"
+                      >
+                        {t.updateOpenReleaseBtn}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 

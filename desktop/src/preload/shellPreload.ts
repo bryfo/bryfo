@@ -47,11 +47,16 @@ const shellBridge: BryfoShellBridge = {
     ipcRenderer.invoke('bryfo:shell:inspect-migration-source', workspaceId),
   startWorkspaceMigration: (req: DesktopMigrationRequest) =>
     ipcRenderer.invoke('bryfo:shell:start-migration', req),
+  cancelMigration: () => ipcRenderer.invoke('bryfo:shell:cancel-migration'),
   onMigrationProgress: (cb: (progress: MigrationProgress) => void) => {
     const listener = (_evt: Electron.IpcRendererEvent, progress: MigrationProgress) => cb(progress);
     ipcRenderer.on('bryfo:shell:migration-progress', listener);
     return () => ipcRenderer.removeListener('bryfo:shell:migration-progress', listener);
   },
+  checkForUpdates: () => ipcRenderer.invoke('bryfo:shell:check-updates'),
+  downloadUpdate: () => ipcRenderer.invoke('bryfo:shell:download-update'),
+  quitAndInstallUpdate: () => ipcRenderer.invoke('bryfo:shell:install-update'),
+  openReleasePage: (url?: string) => ipcRenderer.invoke('bryfo:shell:open-release-page', url),
   windowMinimize: () => ipcRenderer.invoke('bryfo:window:minimize'),
   windowToggleMaximize: () => ipcRenderer.invoke('bryfo:window:toggle-maximize'),
   windowClose: () => ipcRenderer.invoke('bryfo:window:close'),

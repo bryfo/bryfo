@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import type { DesktopOAuthDonePayload, DesktopOAuthStartPayload } from '../shared/types';
-import { isAllowedExternalUrl } from './navigationGuard';
 
 export interface PKCEPair {
   codeVerifier: string;
@@ -8,10 +7,12 @@ export interface PKCEPair {
 }
 
 export interface PendingDesktopOAuth {
+  flowId: string;
   workspaceId: string;
   kind: 'oidc' | 'mail';
   provider?: string;
   codeVerifier?: string;
+  createdAt: number;
   expiresAt: number;
 }
 
@@ -60,8 +61,49 @@ export function parseBryfoDeepLink(rawUrl: string): ParsedDeepLink | null {
   return null;
 }
 
+function isHttpOrHttpsUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function resolveSameOriginStartUrl(startPath: string | undefined, workspaceOrigin: string): URL {
+  const wsUrl = new URL(workspaceOrigin);
+  if (wsUrl.protocol !== 'http:' && wsUrl.protocol !== 'https:') {
+    throw new Error('Invalid workspace origin');
+  }
+  const candidate = startPath?.trim() || '/api/v1/auth/oidc/start';
+  if (!candidate.startsWith('/') || candidate.startsWith('//') || candidate.startsWith('/\\')) {
+    throw new Error('Invalid OAuth start path');
+  }
+  const target = new URL(candidate, wsUrl.origin);
+  if (target.origin !== wsUrl.origin) {
+    throw new Error('OAuth start path must remain on workspace origin');
+  }
+  return target;
+}
+
 export class DesktopOAuthCoordinator {
-  private pending: PendingDesktopOAuth | null = null;
+  private readonly pendingFlows = new Map<string, PendingDesktopOAuth>();
+
+  private pruneExpired(now = Date.now()): void {
+    for (const [key, flow] of this.pendingFlows) {
+      if (now > flow.expiresAt) {
+        this.pendingFlows.delete(key);
+      }
+    }
+  }
+
+  clearWorkspace(workspaceId: string): void {
+    for (const [key, flow] of this.pendingFlows) {
+      if (flow.workspaceId === workspaceId) {
+        this.pendingFlows.delete(key);
+      }
+    }
+  }
 
   buildExternalAuthUrl(
     workspaceId: string,
@@ -69,65 +111,95 @@ export class DesktopOAuthCoordinator {
     payload: DesktopOAuthStartPayload,
   ): string {
     const now = Date.now();
+    this.pruneExpired(now);
+
     if (payload.kind === 'oidc') {
       const { codeVerifier, codeChallenge } = generatePKCEPair();
-      const startPath = payload.startPath?.startsWith('/') ? payload.startPath : '/api/v1/auth/oidc/start';
-      const target = new URL(startPath, workspaceOrigin);
+      const target = resolveSameOriginStartUrl(payload.startPath, workspaceOrigin);
       target.searchParams.set('client', 'desktop');
       target.searchParams.set('code_challenge', codeChallenge);
 
-      this.pending = {
+      const flowId = `oidc:${workspaceId}`;
+      this.pendingFlows.set(flowId, {
+        flowId,
         workspaceId,
         kind: 'oidc',
         codeVerifier,
+        createdAt: now,
         expiresAt: now + PENDING_OAUTH_TTL_MS,
-      };
+      });
       return target.toString();
     }
 
     const authUrl = payload.authUrl?.trim() || '';
-    if (!authUrl || !isAllowedExternalUrl(authUrl)) {
+    if (!authUrl || !isHttpOrHttpsUrl(authUrl)) {
       throw new Error('Invalid external OAuth URL');
     }
-    this.pending = {
+    const providerKey = payload.provider?.trim().toLowerCase() || 'default';
+    const flowId = `mail:${workspaceId}:${providerKey}`;
+    this.pendingFlows.set(flowId, {
+      flowId,
       workspaceId,
       kind: 'mail',
       provider: payload.provider,
+      createdAt: now,
       expiresAt: now + PENDING_OAUTH_TTL_MS,
-    };
+    });
     return authUrl;
   }
 
   resolveDeepLink(rawUrl: string): { workspaceId: string; payload: DesktopOAuthDonePayload } | null {
     const parsed = parseBryfoDeepLink(rawUrl);
     if (!parsed) return null;
-    const active = this.pending;
-    if (!active || Date.now() > active.expiresAt) {
-      this.pending = null;
-      return null;
+    const now = Date.now();
+    this.pruneExpired(now);
+
+    let best: PendingDesktopOAuth | null = null;
+    for (const flow of this.pendingFlows.values()) {
+      if (flow.kind !== parsed.kind) continue;
+      if (
+        parsed.kind === 'mail' &&
+        parsed.provider &&
+        flow.provider &&
+        flow.provider.toLowerCase() !== parsed.provider.toLowerCase()
+      ) {
+        continue;
+      }
+      if (!best || flow.createdAt >= best.createdAt) {
+        best = flow;
+      }
     }
-    if (active.kind !== parsed.kind) {
-      return null;
+
+    // Fallback for mail OAuth if provider query param didn't match a stored provider label.
+    if (!best && parsed.kind === 'mail') {
+      for (const flow of this.pendingFlows.values()) {
+        if (flow.kind !== 'mail') continue;
+        if (!best || flow.createdAt >= best.createdAt) {
+          best = flow;
+        }
+      }
     }
-    this.pending = null;
+
+    if (!best) return null;
+    this.pendingFlows.delete(best.flowId);
 
     if (parsed.kind === 'oidc') {
       return {
-        workspaceId: active.workspaceId,
+        workspaceId: best.workspaceId,
         payload: {
           kind: 'oidc',
           ticket: parsed.ticket,
-          codeVerifier: active.codeVerifier,
+          codeVerifier: best.codeVerifier,
           error: parsed.error,
         },
       };
     }
 
     return {
-      workspaceId: active.workspaceId,
+      workspaceId: best.workspaceId,
       payload: {
         kind: 'mail',
-        provider: parsed.provider || active.provider,
+        provider: parsed.provider || best.provider,
         status: parsed.status,
         error: parsed.error,
       },

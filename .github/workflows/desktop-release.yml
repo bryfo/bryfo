@@ -180,14 +180,22 @@ jobs:
           TARGET_GOOS: ${{ matrix.goos }}
           BRYFO_VERSION: ${{ needs.prepare-web.outputs.version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          CSC_LINK: ${{ matrix.goos == 'darwin' && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ matrix.goos == 'darwin' && secrets.CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ matrix.goos == 'darwin' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.goos == 'darwin' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.goos == 'darwin' && secrets.APPLE_TEAM_ID || '' }}
+          WIN_CSC_LINK: ${{ matrix.goos == 'windows' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ matrix.goos == 'windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
         run: |
+          # Isolate signing secrets strictly to their target OS.
+          if [ "${TARGET_GOOS}" != "darwin" ]; then
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+          fi
+          if [ "${TARGET_GOOS}" != "windows" ]; then
+            unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
+          fi
+
           # Unset empty signing/notarization secrets so electron-builder does not
           # resolve CSC_LINK="" to the current working directory on macOS.
           [ -n "${CSC_LINK:-}" ] || unset CSC_LINK
@@ -197,7 +205,12 @@ jobs:
           [ -n "${APPLE_TEAM_ID:-}" ] || unset APPLE_TEAM_ID
           [ -n "${WIN_CSC_LINK:-}" ] || unset WIN_CSC_LINK
           [ -n "${WIN_CSC_KEY_PASSWORD:-}" ] || unset WIN_CSC_KEY_PASSWORD
-          if [ -z "${CSC_LINK:-}" ] && [ -z "${WIN_CSC_LINK:-}" ]; then
+
+          if [ "${TARGET_GOOS}" = "darwin" ]; then
+            [ -n "${CSC_LINK:-}" ] || export CSC_IDENTITY_AUTO_DISCOVERY=false
+          elif [ "${TARGET_GOOS}" = "windows" ]; then
+            [ -n "${WIN_CSC_LINK:-}" ] || export CSC_IDENTITY_AUTO_DISCOVERY=false
+          else
             export CSC_IDENTITY_AUTO_DISCOVERY=false
           fi
 
@@ -276,14 +289,14 @@ jobs:
             const rawRoot = "raw-artifacts";
             const outDir = "release-assets";
             const ymlGroups = new Map();
-            for (const dir of fs.readdirSync(rawRoot)) {
+            for (const dir of fs.readdirSync(rawRoot).sort()) {
               const fullDir = path.join(rawRoot, dir);
               if (!fs.statSync(fullDir).isDirectory()) continue;
-              for (const file of fs.readdirSync(fullDir)) {
+              for (const file of fs.readdirSync(fullDir).sort()) {
                 const src = path.join(fullDir, file);
                 if (/^latest.*\.yml$/.test(file)) {
                   const list = ymlGroups.get(file) || [];
-                  list.push(fs.readFileSync(src, "utf8"));
+                  list.push(fs.readFileSync(src, "utf8").replace(/\r\n/g, "\n"));
                   ymlGroups.set(file, list);
                 } else {
                   fs.copyFileSync(src, path.join(outDir, file));
@@ -291,27 +304,51 @@ jobs:
               }
             }
             for (const [name, contents] of ymlGroups.entries()) {
+              let merged = "";
               if (contents.length === 1) {
-                fs.writeFileSync(path.join(outDir, name), contents[0]);
-                continue;
-              }
-              // Merge files: blocks from multi-arch electron-builder manifests while keeping top-level metadata.
-              const fileBlocks = [];
-              let header = "";
-              let footer = "";
-              for (const text of contents) {
-                const m = text.match(/^([\s\S]*?\nfiles:\n)((?:  - [\s\S]*?)(?=\n[a-zA-Z0-9_-]+:|\s*$))([\s\S]*)$/);
-                if (m) {
+                merged = contents[0];
+              } else {
+                // Merge files: blocks from multi-arch electron-builder manifests deterministically.
+                const fileEntries = [];
+                const seenUrls = new Set();
+                let header = "";
+                let footer = "";
+                for (const rawText of contents) {
+                  const text = rawText.replace(/\r\n/g, "\n");
+                  const m = text.match(/^([\s\S]*?\nfiles:\n)((?:  - [\s\S]*?)(?=\n[a-zA-Z0-9_-]+:|\s*$))([\s\S]*)$/);
+                  if (!m) continue;
                   if (!header) header = m[1];
-                  fileBlocks.push(m[2].replace(/\s+$/, ""));
                   if (!footer) footer = m[3];
+                  const block = m[2].replace(/\s+$/, "");
+                  const items = block.split(/\n(?=  - )/);
+                  for (const item of items) {
+                    const urlMatch = item.match(/^\s*-\s*url:\s*(.+)$/m);
+                    const urlKey = urlMatch ? urlMatch[1].trim() : item;
+                    if (!seenUrls.has(urlKey)) {
+                      seenUrls.add(urlKey);
+                      fileEntries.push(item.replace(/\s+$/, ""));
+                    }
+                  }
+                }
+                if (header && fileEntries.length > 0) {
+                  const normalizedFooter = footer.startsWith("\n") || footer === "" ? footer : "\n" + footer;
+                  merged = header + fileEntries.join("\n") + normalizedFooter;
+                } else {
+                  console.error(`Failed to merge updater manifest: ${name}`);
+                  process.exit(1);
                 }
               }
-              if (header && fileBlocks.length > 0) {
-                fs.writeFileSync(path.join(outDir, name), header + fileBlocks.join("\n") + footer);
-              } else {
-                fs.writeFileSync(path.join(outDir, name), contents[0]);
+              if (name === "latest-mac.yml") {
+                const hasArm64 = /mac-arm64/i.test(merged);
+                const hasX64 = /mac-x64/i.test(merged);
+                if (!hasArm64 || !hasX64) {
+                  console.error(
+                    `ERROR: Merged latest-mac.yml is missing required arch entries (hasArm64=${hasArm64}, hasX64=${hasX64}).\n${merged}`
+                  );
+                  process.exit(1);
+                }
               }
+              fs.writeFileSync(path.join(outDir, name), merged);
             }
           '
 
@@ -342,7 +379,10 @@ jobs:
           IS_TAG_TRIGGER: ${{ startsWith(github.ref, 'refs/tags/') }}
         shell: bash
         run: |
-          if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+          # Check both published and draft releases to avoid creating duplicate drafts on re-run.
+          existing_tag="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"${RELEASE_TAG}\") | .tag_name" | head -n 1 || true)"
+          if [ -n "${existing_tag}" ]; then
             gh release upload "${RELEASE_TAG}" release-assets/* --clobber --repo "${GITHUB_REPOSITORY}"
           else
             extra_flags=()

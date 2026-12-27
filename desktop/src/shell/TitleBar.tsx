@@ -1,5 +1,14 @@
 import type { CSSProperties, MouseEvent } from 'react';
-import { ArrowsRotateRight, ChevronDown, Cloud, Gear, HardDrive, Server } from '@gravity-ui/icons';
+import {
+  ArrowDownToLine,
+  ArrowsRotateRight,
+  ChevronDown,
+  Cloud,
+  Gear,
+  HardDrive,
+  Server,
+} from '@gravity-ui/icons';
+import type { DesktopUpdateState } from '../shared/types';
 import { BryfoLogo } from './BryfoLogo';
 
 export const SHELL_TITLEBAR_HEIGHT = 36;
@@ -14,13 +23,16 @@ export interface TitleBarProps {
   platform: NodeJS.Platform;
   lang: 'zh-CN' | 'en';
   isMaximized: boolean;
+  isFullScreen?: boolean;
   onboardingActive: boolean;
   activeWorkspace?: TitleBarWorkspace | null;
   localEngineRunning?: boolean;
+  updateState?: DesktopUpdateState;
   showUtilityActions?: boolean;
   onOpenSwitcher?: () => void;
   onReloadWorkspace?: () => void;
   onOpenSettings?: () => void;
+  onOpenUpdate?: () => void;
   onMinimize: () => void;
   onToggleMaximize: () => void;
   onClose: () => void;
@@ -41,8 +53,11 @@ const COPY = {
     localRunning: '引擎运行中',
     localStopped: '引擎未启动',
     switchWorkspace: '切换模式或工作区 (Ctrl+Shift+M)',
+    switchWorkspaceMac: '切换模式或工作区 (⌘⇧M)',
     reloadWorkspace: '重新加载工作区',
     openSettings: '桌面端设置',
+    updateAvailable: (ver?: string) => (ver ? `新版本 v${ver}` : '有新版本'),
+    updateReady: (ver?: string) => (ver ? `重启更新 v${ver}` : '重启更新'),
     minimize: '最小化',
     maximize: '最大化',
     restore: '还原',
@@ -55,8 +70,11 @@ const COPY = {
     localRunning: 'Engine running',
     localStopped: 'Engine stopped',
     switchWorkspace: 'Switch mode or workspace (Ctrl+Shift+M)',
+    switchWorkspaceMac: 'Switch mode or workspace (⌘⇧M)',
     reloadWorkspace: 'Reload workspace',
     openSettings: 'Desktop settings',
+    updateAvailable: (ver?: string) => (ver ? `Update v${ver}` : 'Update'),
+    updateReady: (ver?: string) => (ver ? `Restart v${ver}` : 'Restart to update'),
     minimize: 'Minimize',
     maximize: 'Maximize',
     restore: 'Restore',
@@ -98,23 +116,31 @@ export function TitleBar({
   platform,
   lang,
   isMaximized,
+  isFullScreen = false,
   onboardingActive,
   activeWorkspace,
   localEngineRunning = false,
+  updateState,
   showUtilityActions = false,
   onOpenSwitcher,
   onReloadWorkspace,
   onOpenSettings,
+  onOpenUpdate,
   onMinimize,
   onToggleMaximize,
   onClose,
 }: TitleBarProps) {
   const isMac = platform === 'darwin';
   const t = COPY[lang];
+  const switchLabel = isMac ? t.switchWorkspaceMac : t.switchWorkspace;
   const showWorkspaceTrigger = !onboardingActive && Boolean(activeWorkspace);
   const showUtilities = showUtilityActions && !onboardingActive;
+  const showUpdatePill =
+    updateState?.status === 'available' || updateState?.status === 'downloaded';
 
   const handleHeaderDoubleClick = (event: MouseEvent<HTMLElement>) => {
+    // Let macOS handle native titlebar double-click behavior (zoom/minimize).
+    if (isMac) return;
     const target = event.target;
     if (
       target instanceof Element &&
@@ -127,16 +153,16 @@ export function TitleBar({
 
   const switcherTitle = activeWorkspace
     ? activeWorkspace.kind === 'local'
-      ? `${activeWorkspace.name} · ${t.local} (${localEngineRunning ? t.localRunning : t.localStopped}) — ${t.switchWorkspace}`
-      : `${activeWorkspace.name} · ${getModeLabel(activeWorkspace.kind, lang)} — ${t.switchWorkspace}`
-    : t.switchWorkspace;
+      ? `${activeWorkspace.name} · ${t.local} (${localEngineRunning ? t.localRunning : t.localStopped}) — ${switchLabel}`
+      : `${activeWorkspace.name} · ${getModeLabel(activeWorkspace.kind, lang)} — ${switchLabel}`
+    : switchLabel;
 
   return (
     <header
       className={[
         'shell-titlebar relative z-40 flex h-9 w-full shrink-0 select-none items-center justify-between',
         'bg-[var(--surface)] border-b border-b-[var(--border)] [border-bottom-width:var(--border-width)]',
-        isMac ? 'pl-[76px] pr-2.5' : 'pl-3',
+        isMac && !isFullScreen ? 'pl-[76px] pr-2.5' : isMac ? 'pl-3 pr-2.5' : 'pl-3',
       ].join(' ')}
       style={DRAG_REGION_STYLE}
       onDoubleClick={handleHeaderDoubleClick}
@@ -161,7 +187,7 @@ export function TitleBar({
               data-no-drag="true"
               style={NO_DRAG_STYLE}
               onClick={onOpenSwitcher}
-              aria-label={t.switchWorkspace}
+              aria-label={switchLabel}
               title={switcherTitle}
               className="shell-ghost-btn inline-flex h-[26px] min-w-0 max-w-[320px] items-center gap-1.5 rounded-md px-2 text-[var(--foreground)] focus-visible:outline-offset-[-2px]"
             >
@@ -181,8 +207,28 @@ export function TitleBar({
         ) : null}
       </div>
 
-      {/* Right: Utility actions + platform window controls (Linux / Windows) */}
+      {/* Right: Update pill + utility actions + platform window controls (Linux / Windows) */}
       <div className="flex h-full shrink-0 items-center">
+        {showUpdatePill ? (
+          <button
+            type="button"
+            data-no-drag="true"
+            style={NO_DRAG_STYLE}
+            onClick={onOpenUpdate ?? onOpenSettings}
+            className={[
+              'mr-1.5 inline-flex h-[22px] shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-[11px] font-medium leading-none tabular-nums transition-opacity hover:opacity-90 focus-visible:outline-offset-[-2px]',
+              updateState?.status === 'downloaded' ? 'shell-status-success' : 'shell-status-neutral',
+            ].join(' ')}
+          >
+            <ArrowDownToLine className="size-3 shrink-0" aria-hidden="true" />
+            <span>
+              {updateState?.status === 'downloaded'
+                ? t.updateReady(updateState.version)
+                : t.updateAvailable(updateState?.version)}
+            </span>
+          </button>
+        ) : null}
+
         {showUtilities ? (
           <div className="flex items-center gap-0.5">
             <button

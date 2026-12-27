@@ -48,4 +48,64 @@ describe('oauthCoordinator', () => {
     // Replay returns null.
     expect(coord.resolveDeepLink('bryfo://oidc-callback?ticket=t-abc')).toBeNull();
   });
+
+  it('rejects protocol-relative startPath and non-http(s) mail OAuth URLs', () => {
+    const coord = new DesktopOAuthCoordinator();
+    expect(() =>
+      coord.buildExternalAuthUrl('ws-1', 'https://mail.example.com', {
+        kind: 'oidc',
+        startPath: '//evil.example/oauth',
+      }),
+    ).toThrow(/start path/i);
+    expect(() =>
+      coord.buildExternalAuthUrl('ws-1', 'https://mail.example.com', {
+        kind: 'oidc',
+        startPath: '/\\evil.example/oauth',
+      }),
+    ).toThrow(/start path/i);
+    expect(() =>
+      coord.buildExternalAuthUrl('ws-1', 'https://mail.example.com', {
+        kind: 'mail',
+        provider: 'google',
+        authUrl: 'mailto:attacker@example.com',
+      }),
+    ).toThrow(/invalid external oauth url/i);
+    expect(() =>
+      coord.buildExternalAuthUrl('ws-1', 'https://mail.example.com', {
+        kind: 'mail',
+        provider: 'google',
+        authUrl: 'javascript:alert(1)',
+      }),
+    ).toThrow(/invalid external oauth url/i);
+  });
+
+  it('isolates concurrent OIDC and mail OAuth flows and clears flows on workspace removal', () => {
+    const coord = new DesktopOAuthCoordinator();
+    coord.buildExternalAuthUrl('ws-oidc', 'https://cloud.example.com', {
+      kind: 'oidc',
+      startPath: '/api/v1/auth/oidc/start',
+    });
+    coord.buildExternalAuthUrl('ws-mail', 'https://nas.example.com', {
+      kind: 'mail',
+      provider: 'google',
+      authUrl: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=test',
+    });
+
+    const mailRes = coord.resolveDeepLink('bryfo://oauth-done?provider=google&status=ok');
+    expect(mailRes?.workspaceId).toBe('ws-mail');
+    expect(mailRes?.payload.status).toBe('ok');
+
+    // In-flight OIDC flow must still resolve intact.
+    const oidcRes = coord.resolveDeepLink('bryfo://oidc-callback?ticket=t-survives');
+    expect(oidcRes?.workspaceId).toBe('ws-oidc');
+    expect(oidcRes?.payload.ticket).toBe('t-survives');
+
+    // Clearing a removed workspace drops its pending flow.
+    coord.buildExternalAuthUrl('ws-removed', 'https://nas.example.com', {
+      kind: 'oidc',
+      startPath: '/api/v1/auth/oidc/start',
+    });
+    coord.clearWorkspace('ws-removed');
+    expect(coord.resolveDeepLink('bryfo://oidc-callback?ticket=t-gone')).toBeNull();
+  });
 });

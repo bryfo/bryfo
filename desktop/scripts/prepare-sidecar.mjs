@@ -65,7 +65,8 @@ if (!skipWebCopy) {
     fs.rmSync(outWebDir, { recursive: true, force: true });
     fs.cpSync(webDistSrc, outWebDir, { recursive: true });
   } else {
-    console.warn('[prepare-sidecar] web/dist not found; run `cd web && pnpm build` before packaging desktop.');
+    console.error('[prepare-sidecar] ERROR: web/dist/index.html not found; run `cd web && pnpm build` before packaging desktop (or pass --skip-web).');
+    process.exit(1);
   }
 }
 console.log('[prepare-sidecar] Done.');

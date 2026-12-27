@@ -329,18 +329,6 @@ html[data-skin="contrast"] .shell-titlebar {
 .shell-rail {
   background-color: var(--surface);
   border-right: var(--border-width) solid var(--border);
-}
-
-html[data-skin="contrast"] .shell-titlebar {
-  background-color: var(--surface);
-  border-bottom: var(--border-width) solid var(--border);
-}
-
-html[data-skin="contrast"] .shell-titlebar {
-  border-bottom-color: color-mix(in oklab, var(--border) 85%, transparent);
-}
-
-.shell-rail {
   border-right-color: color-mix(in oklab, var(--border) 85%, transparent);
 }
 

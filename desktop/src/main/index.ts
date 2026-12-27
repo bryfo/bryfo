@@ -8,10 +8,11 @@ import {
   nativeImage,
   nativeTheme,
   safeStorage,
+  screen,
   shell,
+  type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
 } from 'electron';
-import { autoUpdater } from 'electron-updater';
 import type {
   BryfoAppearance,
   DesktopMigrationRequest,
@@ -20,15 +21,17 @@ import type {
   DesktopSettings,
   ShellCommand,
   ShellStateSnapshot,
+  WindowBounds,
   WorkspaceKind,
 } from '../shared/types';
 import { LocalRuntimeManager } from './localRuntime';
 import { MigrationCoordinator } from './migrationCoordinator';
 import { isAllowedExternalUrl } from './navigationGuard';
 import { DesktopOAuthCoordinator } from './oauthCoordinator';
-import { discoverBryfoServer } from './serverDiscovery';
+import { discoverBryfoServer, normalizeServerUrl } from './serverDiscovery';
 import { DesktopConfigStore } from './store';
 import { TrayAndNotifyManager } from './trayAndNotify';
+import { DesktopUpdaterManager } from './updaterManager';
 import {
   resolveDefaultAppearance,
   resolveWindowBackgroundColor,
@@ -36,16 +39,24 @@ import {
 } from './workspaceManager';
 
 const PROTOCOL_SCHEME = 'bryfo';
+const DEFAULT_WIN_WIDTH = 1280;
+const DEFAULT_WIN_HEIGHT = 820;
+const MIN_WIN_WIDTH = 960;
+const MIN_WIN_HEIGHT = 620;
 
 let mainWindow: BrowserWindow | null = null;
 let store: DesktopConfigStore | null = null;
+let oauthCoordinator: DesktopOAuthCoordinator | null = null;
 let workspaceManager: WorkspaceManager | null = null;
 let trayManager: TrayAndNotifyManager | null = null;
+let updaterManager: DesktopUpdaterManager | null = null;
 let localRuntime: LocalRuntimeManager | null = null;
 let migrationCoordinator: MigrationCoordinator | null = null;
 let isQuitting = false;
+let shutdownPromise: Promise<void> | null = null;
 let shutdownCompleted = false;
 let pendingDeepLink: string | null = null;
+let boundsSaveTimer: NodeJS.Timeout | null = null;
 
 function extractDeepLinkFromArgv(argv: string[]): string | null {
   for (const arg of argv) {
@@ -58,9 +69,10 @@ function extractDeepLinkFromArgv(argv: string[]): string | null {
 
 function resolveAppIconPath(): string | undefined {
   const candidates = [
+    path.join(process.resourcesPath, 'tray', 'icon.png'),
+    path.join(app.getAppPath(), 'build', 'icon.png'),
+    path.resolve(__dirname, '../../build/icon.png'),
     path.join(process.resourcesPath, 'web-dist', 'apple-touch-icon.png'),
-    path.join(app.getAppPath(), 'resources', 'web-dist', 'apple-touch-icon.png'),
-    path.resolve(app.getAppPath(), '..', 'web', 'public', 'apple-touch-icon.png'),
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
@@ -70,17 +82,123 @@ function resolveAppIconPath(): string | undefined {
   return undefined;
 }
 
+function assertShellSender(evt: IpcMainInvokeEvent): void {
+  if (!mainWindow || mainWindow.isDestroyed() || evt.sender.id !== mainWindow.webContents.id) {
+    throw new Error('Unauthorized shell IPC sender');
+  }
+}
+
+function isAllowedShellNavigation(targetUrl: string): boolean {
+  const devUrl = process.env.ELECTRON_RENDERER_URL;
+  if (devUrl) {
+    try {
+      return new URL(targetUrl).origin === new URL(devUrl).origin;
+    } catch {
+      return false;
+    }
+  }
+  if (targetUrl.startsWith('file://')) {
+    const shellFile = path.resolve(__dirname, '../renderer/index.html');
+    try {
+      return path.resolve(new URL(targetUrl).pathname) === shellFile;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function resolveInitialWindowBounds(saved?: WindowBounds): {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+  maximized: boolean;
+} {
+  const displays = screen.getAllDisplays();
+  const primary = screen.getPrimaryDisplay();
+  const fallbackArea = primary.workArea;
+
+  const baseWidth = saved?.width ?? DEFAULT_WIN_WIDTH;
+  const baseHeight = saved?.height ?? DEFAULT_WIN_HEIGHT;
+
+  if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
+    const rectRight = saved.x + baseWidth;
+    const rectBottom = saved.y + baseHeight;
+    const match = displays.find((d) => {
+      const a = d.workArea;
+      const overlapX = Math.min(rectRight, a.x + a.width) - Math.max(saved.x!, a.x);
+      const overlapY = Math.min(rectBottom, a.y + a.height) - Math.max(saved.y!, a.y);
+      return overlapX >= 100 && overlapY >= 100;
+    });
+    if (match) {
+      const a = match.workArea;
+      const width = Math.max(Math.min(MIN_WIN_WIDTH, a.width), Math.min(baseWidth, a.width));
+      const height = Math.max(Math.min(MIN_WIN_HEIGHT, a.height), Math.min(baseHeight, a.height));
+      const x = Math.min(Math.max(saved.x, a.x), a.x + a.width - width);
+      const y = Math.min(Math.max(saved.y, a.y), a.y + a.height - height);
+      return { x, y, width, height, maximized: Boolean(saved.maximized) };
+    }
+  }
+
+  const width = Math.max(Math.min(MIN_WIN_WIDTH, fallbackArea.width), Math.min(baseWidth, fallbackArea.width));
+  const height = Math.max(Math.min(MIN_WIN_HEIGHT, fallbackArea.height), Math.min(baseHeight, fallbackArea.height));
+  return { width, height, maximized: Boolean(saved?.maximized) };
+}
+
+function persistWindowBounds(win: BrowserWindow): void {
+  if (!store || win.isDestroyed()) return;
+  const maximized = win.isMaximized();
+  const bounds = maximized || win.isFullScreen() ? win.getNormalBounds() : win.getBounds();
+  store.setWindowBounds({
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    maximized,
+  });
+}
+
+function schedulePersistWindowBounds(win: BrowserWindow): void {
+  if (boundsSaveTimer) {
+    clearTimeout(boundsSaveTimer);
+  }
+  boundsSaveTimer = setTimeout(() => {
+    boundsSaveTimer = null;
+    persistWindowBounds(win);
+  }, 400);
+  boundsSaveTimer.unref?.();
+}
+
+function ensureMainWindow(): BrowserWindow {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    return mainWindow;
+  }
+  createMainWindow();
+  return mainWindow!;
+}
+
 function focusMainWindow(): void {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show();
-  mainWindow.focus();
+  const win = ensureMainWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
 }
 
 function sendShellCommand(cmd: ShellCommand): void {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  focusMainWindow();
-  mainWindow.webContents.send('bryfo:shell:command', cmd);
+  const win = ensureMainWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  if (win.webContents.isLoading()) {
+    win.webContents.once('did-finish-load', () => {
+      if (!win.isDestroyed()) {
+        win.webContents.send('bryfo:shell:command', cmd);
+      }
+    });
+  } else {
+    win.webContents.send('bryfo:shell:command', cmd);
+  }
 }
 
 function buildApplicationMenu(): Menu {
@@ -94,6 +212,13 @@ function buildApplicationMenu(): Menu {
     label: 'Settings',
     accelerator: 'CmdOrCtrl+,',
     click: () => sendShellCommand({ kind: 'open-settings' }),
+  };
+  const checkUpdatesItem: MenuItemConstructorOptions = {
+    label: 'Check for Updates…',
+    click: () => {
+      sendShellCommand({ kind: 'open-settings' });
+      void updaterManager?.checkForUpdates();
+    },
   };
   const workspaceShortcuts: MenuItemConstructorOptions[] = Array.from({ length: 9 }, (_, i) => ({
     label: `Workspace ${i + 1}`,
@@ -114,6 +239,7 @@ function buildApplicationMenu(): Menu {
             label: app.name,
             submenu: [
               { role: 'about' as const },
+              checkUpdatesItem,
               { type: 'separator' as const },
               settingsItem,
               { type: 'separator' as const },
@@ -139,10 +265,8 @@ function buildApplicationMenu(): Menu {
       ],
     },
     {
-      label: 'Workspace',
+      label: 'View',
       submenu: [
-        switcherItem,
-        ...(isMac ? [] : [settingsItem]),
         {
           label: 'Reload Active Workspace',
           accelerator: 'CmdOrCtrl+R',
@@ -151,9 +275,32 @@ function buildApplicationMenu(): Menu {
           },
         },
         { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    {
+      label: 'Workspace',
+      submenu: [
+        switcherItem,
+        ...(isMac ? [] : [settingsItem, checkUpdatesItem]),
+        { type: 'separator' },
         ...workspaceShortcuts,
       ],
     },
+    ...(isMac
+      ? [
+          {
+            label: 'Window',
+            role: 'windowMenu' as const,
+            submenu: [
+              { role: 'minimize' as const },
+              { role: 'zoom' as const },
+              { type: 'separator' as const },
+              { role: 'front' as const },
+            ],
+          } satisfies MenuItemConstructorOptions,
+        ]
+      : []),
   ];
 
   return Menu.buildFromTemplate(template);
@@ -166,10 +313,13 @@ function buildShellSnapshot(): ShellStateSnapshot {
     unreadCount: trayManager?.getWorkspaceUnread(ws.id) ?? 0,
     hibernated: workspaceManager?.isWorkspaceHibernated(ws.id) ?? false,
   }));
+  const alive = Boolean(mainWindow && !mainWindow.isDestroyed());
   return {
     onboardingCompleted: s.isOnboardingCompleted(),
     railVisible: workspaceManager?.isRailVisible() ?? false,
-    windowMaximized: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized()),
+    windowMaximized: alive && Boolean(mainWindow!.isMaximized()),
+    windowFullScreen: alive && Boolean(mainWindow!.isFullScreen()),
+    updateState: updaterManager?.getState() ?? { status: 'idle' },
     workspaces,
     activeWorkspaceId: s.getActiveWorkspaceId(),
     settings: s.getSettings(),
@@ -182,8 +332,9 @@ function buildShellSnapshot(): ShellStateSnapshot {
 }
 
 function broadcastShellState(): void {
+  if (!store) return;
   const snapshot = buildShellSnapshot();
-  trayManager?.setWorkspaces(snapshot.workspaces, snapshot.activeWorkspaceId, mainWindow);
+  trayManager?.setWorkspaces(snapshot.workspaces, snapshot.activeWorkspaceId);
   if (!mainWindow || mainWindow.isDestroyed()) return;
   mainWindow.webContents.send('bryfo:shell:state', snapshot);
 }
@@ -204,16 +355,21 @@ function createMainWindow(): void {
   const initialAppearance = resolveDefaultAppearance();
   const iconPath = resolveAppIconPath();
   const isMac = process.platform === 'darwin';
+  const initialBounds = resolveInitialWindowBounds(store?.getWindowBounds());
+  const workArea = screen.getPrimaryDisplay().workArea;
 
-  mainWindow = new BrowserWindow({
-    width: 1320,
-    height: 860,
-    minWidth: 960,
-    minHeight: 620,
+  const win = new BrowserWindow({
+    x: initialBounds.x,
+    y: initialBounds.y,
+    width: initialBounds.width,
+    height: initialBounds.height,
+    minWidth: Math.min(MIN_WIN_WIDTH, workArea.width),
+    minHeight: Math.min(MIN_WIN_HEIGHT, workArea.height),
     title: 'Bryfo',
     icon: iconPath ? nativeImage.createFromPath(iconPath) : undefined,
     frame: isMac,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
+    ...(isMac ? { trafficLightPosition: { x: 12, y: 10 } } : {}),
     autoHideMenuBar: true,
     backgroundColor: resolveWindowBackgroundColor(initialAppearance),
     webPreferences: {
@@ -223,57 +379,72 @@ function createMainWindow(): void {
       sandbox: true,
     },
   });
-  mainWindow.setMenuBarVisibility(false);
+  mainWindow = win;
+  win.setMenuBarVisibility(false);
 
-  mainWindow.on('maximize', () => broadcastShellState());
-  mainWindow.on('unmaximize', () => broadcastShellState());
-  mainWindow.on('enter-full-screen', () => broadcastShellState());
-  mainWindow.on('leave-full-screen', () => broadcastShellState());
+  if (initialBounds.maximized) {
+    win.maximize();
+  }
 
-  const oauth = new DesktopOAuthCoordinator();
+  // Harden shell renderer against navigation / popup escapes.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedShellNavigation(url)) {
+      event.preventDefault();
+    }
+  });
+
+  const handleGeometryChange = () => {
+    workspaceManager?.layoutActiveView();
+    schedulePersistWindowBounds(win);
+    broadcastShellState();
+  };
+  win.on('maximize', handleGeometryChange);
+  win.on('unmaximize', handleGeometryChange);
+  win.on('enter-full-screen', handleGeometryChange);
+  win.on('leave-full-screen', handleGeometryChange);
+  win.on('resize', () => schedulePersistWindowBounds(win));
+  win.on('move', () => schedulePersistWindowBounds(win));
+
   workspaceManager = new WorkspaceManager({
-    mainWindow,
+    mainWindow: win,
     store: store!,
-    oauth,
+    oauth: oauthCoordinator!,
     localRuntime: localRuntime ?? undefined,
     workspacePreloadPath: workspacePreload,
     onStateUpdated: broadcastShellState,
   });
 
-  trayManager = new TrayAndNotifyManager({
-    onFocusWorkspace: (wsId, targetPath) => {
-      focusMainWindow();
-      workspaceManager?.activateWorkspace(wsId, targetPath);
-    },
-    onOpenSwitcher: () => sendShellCommand({ kind: 'open-switcher' }),
-    onOpenSettings: () => sendShellCommand({ kind: 'open-settings' }),
-    onQuit: () => {
-      isQuitting = true;
-      app.quit();
-    },
-  });
-  trayManager.initTray(mainWindow);
-
-  mainWindow.on('close', (event) => {
-    if (!isQuitting && store?.getSettings().minimizeToTray && process.platform !== 'linux') {
+  win.on('close', (event) => {
+    persistWindowBounds(win);
+    const canTrayHide =
+      Boolean(store?.getSettings().minimizeToTray) &&
+      (process.platform !== 'linux' || Boolean(trayManager?.hasTray()));
+    if (!isQuitting && canTrayHide) {
       event.preventDefault();
-      mainWindow?.hide();
+      win.hide();
     }
   });
 
-  mainWindow.on('closed', () => {
+  win.on('closed', () => {
+    if (boundsSaveTimer) {
+      clearTimeout(boundsSaveTimer);
+      boundsSaveTimer = null;
+    }
     workspaceManager?.destroy();
     workspaceManager = null;
-    mainWindow = null;
+    if (mainWindow === win) {
+      mainWindow = null;
+    }
   });
 
   if (process.env.ELECTRON_RENDERER_URL) {
-    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
+    void win.loadURL(process.env.ELECTRON_RENDERER_URL);
   } else {
-    void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
+    void win.loadFile(path.join(__dirname, '../renderer/index.html'));
   }
 
-  mainWindow.webContents.once('did-finish-load', () => {
+  win.webContents.once('did-finish-load', () => {
     const activeId = store!.getActiveWorkspaceId();
     if (store!.isOnboardingCompleted() && activeId) {
       workspaceManager?.activateWorkspace(activeId);
@@ -289,23 +460,30 @@ function createMainWindow(): void {
 }
 
 function registerIpcHandlers(): void {
-  ipcMain.handle('bryfo:shell:get-state', () => buildShellSnapshot());
+  ipcMain.handle('bryfo:shell:get-state', (evt) => {
+    assertShellSender(evt);
+    return buildShellSnapshot();
+  });
 
-  ipcMain.handle('bryfo:shell:select-workspace', (_evt, id: string) => {
+  ipcMain.handle('bryfo:shell:select-workspace', (evt, id: string) => {
+    assertShellSender(evt);
     workspaceManager?.activateWorkspace(id);
   });
 
-  ipcMain.handle('bryfo:shell:discover-server', async (_evt, rawUrl: string) => {
+  ipcMain.handle('bryfo:shell:discover-server', async (evt, rawUrl: string) => {
+    assertShellSender(evt);
     return await discoverBryfoServer(rawUrl);
   });
 
   ipcMain.handle(
     'bryfo:shell:add-workspace',
-    async (_evt, input: { name: string; url: string; kind: WorkspaceKind; color?: string }) => {
-      const discovered = await discoverBryfoServer(input.url);
+    async (evt, input: { name: string; url: string; kind: WorkspaceKind; color?: string }) => {
+      assertShellSender(evt);
+      const normalized = normalizeServerUrl(input.url);
+      const discovered = await discoverBryfoServer(normalized);
       const ws = store!.addWorkspace({
         name: input.name || discovered.siteName,
-        url: discovered.normalizedUrl || input.url,
+        url: discovered.normalizedUrl || normalized,
         kind: input.kind,
         color: input.color,
         deploymentMode: discovered.ok ? discovered.deploymentMode : undefined,
@@ -316,7 +494,8 @@ function registerIpcHandlers(): void {
     },
   );
 
-  ipcMain.handle('bryfo:shell:complete-onboarding-cloud', () => {
+  ipcMain.handle('bryfo:shell:complete-onboarding-cloud', (evt) => {
+    assertShellSender(evt);
     const ws = store!.upsertCloudWorkspace();
     store!.setOnboardingCompleted(true);
     workspaceManager?.setModalOverlayActive(false);
@@ -325,7 +504,8 @@ function registerIpcHandlers(): void {
     return ws;
   });
 
-  ipcMain.handle('bryfo:shell:complete-onboarding-local', async () => {
+  ipcMain.handle('bryfo:shell:complete-onboarding-local', async (evt) => {
+    assertShellSender(evt);
     if (!localRuntime || !store) {
       throw new Error('Local runtime manager not initialized');
     }
@@ -340,11 +520,13 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'bryfo:shell:complete-onboarding-self-hosted',
-    async (_evt, input: { name: string; url: string }) => {
-      const discovered = await discoverBryfoServer(input.url);
+    async (evt, input: { name: string; url: string }) => {
+      assertShellSender(evt);
+      const normalized = normalizeServerUrl(input.url);
+      const discovered = await discoverBryfoServer(normalized);
       const ws = store!.addWorkspace({
         name: input.name || discovered.siteName,
-        url: discovered.normalizedUrl || input.url,
+        url: discovered.normalizedUrl || normalized,
         kind: 'self_hosted',
         deploymentMode: discovered.ok ? discovered.deploymentMode : undefined,
         serverVersion: discovered.ok ? discovered.serverVersion : undefined,
@@ -357,31 +539,35 @@ function registerIpcHandlers(): void {
     },
   );
 
-  ipcMain.handle('bryfo:shell:enable-cloud', () => {
+  ipcMain.handle('bryfo:shell:enable-cloud', (evt) => {
+    assertShellSender(evt);
     const ws = store!.upsertCloudWorkspace();
     workspaceManager?.activateWorkspace(ws.id);
     broadcastShellState();
     return ws;
   });
 
-  ipcMain.handle('bryfo:shell:reopen-onboarding', () => {
+  ipcMain.handle('bryfo:shell:reopen-onboarding', (evt) => {
+    assertShellSender(evt);
     workspaceManager?.setModalOverlayActive(true);
     sendShellCommand({ kind: 'open-onboarding' });
   });
 
   ipcMain.handle(
     'bryfo:shell:set-appearance-pref',
-    (_evt, patch: { resolvedTheme?: 'light' | 'dark'; lang?: 'zh-CN' | 'en' }) => {
+    (evt, patch: { resolvedTheme?: 'light' | 'dark'; lang?: 'zh-CN' | 'en' }) => {
+      assertShellSender(evt);
       workspaceManager?.setManualAppearancePreference(patch);
       const appearance = workspaceManager?.getActiveAppearance();
-      if (appearance && mainWindow) {
-        trayManager?.setLanguage(appearance.lang, mainWindow);
+      if (appearance) {
+        trayManager?.setLanguage(appearance.lang);
       }
       broadcastShellState();
     },
   );
 
-  ipcMain.handle('bryfo:shell:enable-local', async () => {
+  ipcMain.handle('bryfo:shell:enable-local', async (evt) => {
+    assertShellSender(evt);
     if (!localRuntime || !store) {
       throw new Error('Local runtime manager not initialized');
     }
@@ -393,7 +579,8 @@ function registerIpcHandlers(): void {
     return ws;
   });
 
-  ipcMain.handle('bryfo:shell:restart-local', async () => {
+  ipcMain.handle('bryfo:shell:restart-local', async (evt) => {
+    assertShellSender(evt);
     if (!localRuntime || !store) {
       throw new Error('Local runtime manager not initialized');
     }
@@ -406,7 +593,8 @@ function registerIpcHandlers(): void {
     return status;
   });
 
-  ipcMain.handle('bryfo:shell:stop-local', async () => {
+  ipcMain.handle('bryfo:shell:stop-local', async (evt) => {
+    assertShellSender(evt);
     if (!localRuntime) {
       return { state: 'stopped' as const };
     }
@@ -415,43 +603,52 @@ function registerIpcHandlers(): void {
     return status;
   });
 
-  ipcMain.handle('bryfo:shell:open-local-data', async () => {
+  ipcMain.handle('bryfo:shell:open-local-data', async (evt) => {
+    assertShellSender(evt);
     const dataDir = localRuntime?.getStatus().dataDir;
     if (dataDir) {
+      fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
       await shell.openPath(dataDir);
     }
   });
 
-  ipcMain.handle('bryfo:shell:remove-workspace', async (_evt, id: string) => {
+  ipcMain.handle('bryfo:shell:remove-workspace', async (evt, id: string) => {
+    assertShellSender(evt);
     const ws = store?.getWorkspace(id);
-    trayManager?.removeWorkspaceUnread(id, mainWindow);
-    workspaceManager?.removeWorkspace(id);
+    const removed = workspaceManager?.removeWorkspace(id) ?? false;
+    if (!removed) return;
+    trayManager?.removeWorkspaceUnread(id);
     if (ws?.kind === 'local' && localRuntime?.isRunning()) {
       await localRuntime.stop();
     }
     broadcastShellState();
   });
 
-  ipcMain.handle('bryfo:shell:reload-active', () => {
+  ipcMain.handle('bryfo:shell:reload-active', (evt) => {
+    assertShellSender(evt);
     workspaceManager?.reloadActiveWorkspace();
   });
 
-  ipcMain.handle('bryfo:shell:update-settings', (_evt, patch: Partial<DesktopSettings>) => {
+  ipcMain.handle('bryfo:shell:update-settings', (evt, patch: Partial<DesktopSettings>) => {
+    assertShellSender(evt);
     const next = store!.updateSettings(patch);
     workspaceManager?.layoutActiveView();
     broadcastShellState();
     return next;
   });
 
-  ipcMain.handle('bryfo:shell:respond-cert', (_evt, requestId: string, trust: boolean) => {
+  ipcMain.handle('bryfo:shell:respond-cert', (evt, requestId: string, trust: boolean) => {
+    assertShellSender(evt);
     workspaceManager?.respondCertPrompt(requestId, trust);
   });
 
-  ipcMain.handle('bryfo:shell:set-modal-overlay', (_evt, active: boolean) => {
+  ipcMain.handle('bryfo:shell:set-modal-overlay', (evt, active: boolean) => {
+    assertShellSender(evt);
     workspaceManager?.setModalOverlayActive(Boolean(active));
   });
 
-  ipcMain.handle('bryfo:shell:inspect-migration-source', async (_evt, workspaceId: string) => {
+  ipcMain.handle('bryfo:shell:inspect-migration-source', async (evt, workspaceId: string) => {
+    assertShellSender(evt);
     const ws = store?.getWorkspace(workspaceId);
     if (!ws) {
       return { loggedIn: false, error: 'Source workspace not found' };
@@ -465,7 +662,8 @@ function registerIpcHandlers(): void {
     return await migrationCoordinator.inspectSource(ws);
   });
 
-  ipcMain.handle('bryfo:shell:start-migration', async (_evt, req: DesktopMigrationRequest) => {
+  ipcMain.handle('bryfo:shell:start-migration', async (evt, req: DesktopMigrationRequest) => {
+    assertShellSender(evt);
     if (!store || !localRuntime || !migrationCoordinator) {
       throw new Error('Desktop migration services are not initialized');
     }
@@ -491,28 +689,62 @@ function registerIpcHandlers(): void {
     if (localStatus.url) {
       store.upsertLocalWorkspace(localStatus.url);
     }
+    await workspaceManager?.refreshLocalWorkspace();
     broadcastShellState();
     return summary;
   });
 
+  ipcMain.handle('bryfo:shell:cancel-migration', (evt) => {
+    assertShellSender(evt);
+    return migrationCoordinator?.cancel() ?? false;
+  });
+
+  // Auto-updater IPC
+  ipcMain.handle('bryfo:shell:check-updates', async (evt) => {
+    assertShellSender(evt);
+    if (!updaterManager) {
+      return { status: 'idle' as const };
+    }
+    return await updaterManager.checkForUpdates();
+  });
+
+  ipcMain.handle('bryfo:shell:download-update', async (evt) => {
+    assertShellSender(evt);
+    await updaterManager?.downloadUpdate();
+  });
+
+  ipcMain.handle('bryfo:shell:install-update', (evt) => {
+    assertShellSender(evt);
+    updaterManager?.quitAndInstall();
+  });
+
+  ipcMain.handle('bryfo:shell:open-release-page', async (evt, url?: string) => {
+    assertShellSender(evt);
+    await updaterManager?.openReleasePage(url);
+  });
+
   // Custom frameless titlebar window controls
-  ipcMain.handle('bryfo:window:minimize', () => {
+  ipcMain.handle('bryfo:window:minimize', (evt) => {
+    assertShellSender(evt);
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.minimize();
     }
   });
 
-  ipcMain.handle('bryfo:window:toggle-maximize', () => {
+  ipcMain.handle('bryfo:window:toggle-maximize', (evt) => {
+    assertShellSender(evt);
     if (!mainWindow || mainWindow.isDestroyed()) return;
     if (mainWindow.isMaximized()) {
       mainWindow.unmaximize();
     } else {
       mainWindow.maximize();
     }
+    workspaceManager?.layoutActiveView();
     broadcastShellState();
   });
 
-  ipcMain.handle('bryfo:window:close', () => {
+  ipcMain.handle('bryfo:window:close', (evt) => {
+    assertShellSender(evt);
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.close();
     }
@@ -522,7 +754,7 @@ function registerIpcHandlers(): void {
   ipcMain.on('bryfo:workspace:set-badge', (evt, count: number) => {
     const wsId = workspaceManager?.getWorkspaceIdForWebContents(evt.sender.id);
     if (!wsId) return;
-    trayManager?.setWorkspaceUnread(wsId, count, mainWindow);
+    trayManager?.setWorkspaceUnread(wsId, count);
     broadcastShellState();
   });
 
@@ -537,17 +769,27 @@ function registerIpcHandlers(): void {
     const changed = workspaceManager?.updateWorkspaceAppearance(evt.sender.id, payload);
     if (changed) {
       const appearance = workspaceManager?.getActiveAppearance();
-      if (appearance && mainWindow) {
-        trayManager?.setLanguage(appearance.lang, mainWindow);
+      if (appearance) {
+        trayManager?.setLanguage(appearance.lang);
       }
       broadcastShellState();
     }
   });
 
-  ipcMain.on('bryfo:workspace:open-switcher', () => sendShellCommand({ kind: 'open-switcher' }));
-  ipcMain.on('bryfo:workspace:open-settings', () => sendShellCommand({ kind: 'open-settings' }));
+  ipcMain.on('bryfo:workspace:open-switcher', (evt) => {
+    if (!workspaceManager?.getWorkspaceIdForWebContents(evt.sender.id)) return;
+    sendShellCommand({ kind: 'open-switcher' });
+  });
 
-  ipcMain.handle('bryfo:workspace:open-external', async (_evt, rawUrl: string) => {
+  ipcMain.on('bryfo:workspace:open-settings', (evt) => {
+    if (!workspaceManager?.getWorkspaceIdForWebContents(evt.sender.id)) return;
+    sendShellCommand({ kind: 'open-settings' });
+  });
+
+  ipcMain.handle('bryfo:workspace:open-external', async (evt, rawUrl: string) => {
+    if (!workspaceManager?.getWorkspaceIdForWebContents(evt.sender.id)) {
+      throw new Error('Unauthorized workspace IPC sender');
+    }
     if (!isAllowedExternalUrl(rawUrl)) {
       throw new Error('Blocked disallowed external URL protocol');
     }
@@ -560,6 +802,27 @@ function registerIpcHandlers(): void {
   });
 }
 
+function beginGracefulShutdown(): Promise<void> {
+  if (shutdownPromise) return shutdownPromise;
+  isQuitting = true;
+  updaterManager?.stop();
+  trayManager?.destroy();
+  workspaceManager?.destroy();
+
+  shutdownPromise = (async () => {
+    if (localRuntime?.isRunning()) {
+      try {
+        await localRuntime.stop(8000);
+      } catch {
+        // ignore shutdown errors
+      }
+    }
+    shutdownCompleted = true;
+    app.quit();
+  })();
+  return shutdownPromise;
+}
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
@@ -568,18 +831,22 @@ if (!gotSingleInstanceLock) {
 
   app.on('second-instance', (_event, argv) => {
     const link = extractDeepLinkFromArgv(argv);
+    focusMainWindow();
     if (link && workspaceManager) {
       workspaceManager.handleDeepLink(link);
-    }
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
     }
   });
 
   app.on('open-url', (event, rawUrl) => {
     event.preventDefault();
+    if (!app.isReady()) {
+      pendingDeepLink = rawUrl;
+      return;
+    }
+    const win = ensureMainWindow();
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
     if (workspaceManager) {
       workspaceManager.handleDeepLink(rawUrl);
     } else {
@@ -589,20 +856,21 @@ if (!gotSingleInstanceLock) {
 
   app.on('before-quit', (event) => {
     isQuitting = true;
-    trayManager?.destroy();
-    workspaceManager?.destroy();
     if (!shutdownCompleted && localRuntime?.isRunning()) {
       event.preventDefault();
-      void localRuntime
-        .stop(8000)
-        .catch(() => {
-          // ignore shutdown errors
-        })
-        .finally(() => {
-          shutdownCompleted = true;
-          app.exit(0);
-        });
+      void beginGracefulShutdown();
+      return;
     }
+    updaterManager?.stop();
+    trayManager?.destroy();
+    workspaceManager?.destroy();
+  });
+
+  process.on('SIGINT', () => {
+    void beginGracefulShutdown();
+  });
+  process.on('SIGTERM', () => {
+    void beginGracefulShutdown();
   });
 
   app.on('window-all-closed', () => {
@@ -612,19 +880,18 @@ if (!gotSingleInstanceLock) {
   });
 
   app.on('activate', () => {
-    if (mainWindow) {
-      mainWindow.show();
-    } else {
-      createMainWindow();
-    }
+    focusMainWindow();
   });
 
   void app.whenReady().then(() => {
     registerProtocolClient();
     const userData = app.getPath('userData');
     store = new DesktopConfigStore(path.join(userData, 'bryfo-desktop.json'));
+    oauthCoordinator = new DesktopOAuthCoordinator();
+
     localRuntime = new LocalRuntimeManager({
       dataDir: path.join(userData, 'local-data'),
+      logFilePath: path.join(userData, 'logs', 'sidecar.log'),
       resourcesPath: process.resourcesPath,
       appPath: app.getAppPath(),
       cipher: {
@@ -633,8 +900,36 @@ if (!gotSingleInstanceLock) {
         decryptString: (buf) => safeStorage.decryptString(buf),
       },
       onStatusChange: () => broadcastShellState(),
+      onRecovered: () => {
+        void workspaceManager?.refreshLocalWorkspace();
+      },
     });
-    migrationCoordinator = new MigrationCoordinator();
+
+    migrationCoordinator = new MigrationCoordinator({
+      tempDir: path.join(userData, 'local-data', 'tmp'),
+    });
+    migrationCoordinator.cleanupOrphanTempFiles();
+
+    updaterManager = new DesktopUpdaterManager({
+      onStateChange: () => broadcastShellState(),
+    });
+
+    trayManager = new TrayAndNotifyManager({
+      getMainWindow: () => mainWindow,
+      ensureMainWindow,
+      onFocusWorkspace: (wsId, targetPath) => {
+        focusMainWindow();
+        workspaceManager?.activateWorkspace(wsId, targetPath);
+      },
+      onOpenSwitcher: () => sendShellCommand({ kind: 'open-switcher' }),
+      onOpenSettings: () => sendShellCommand({ kind: 'open-settings' }),
+      onQuit: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    });
+    trayManager.initTray();
+
     registerIpcHandlers();
     Menu.setApplicationMenu(buildApplicationMenu());
     createMainWindow();
@@ -645,11 +940,6 @@ if (!gotSingleInstanceLock) {
       broadcastShellState();
     });
 
-    if (app.isPackaged) {
-      autoUpdater.autoDownload = false;
-      void autoUpdater.checkForUpdatesAndNotify().catch(() => {
-        // Ignore offline update check failures.
-      });
-    }
+    updaterManager.startPeriodicChecks();
   });
 }

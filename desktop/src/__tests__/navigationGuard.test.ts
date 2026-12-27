@@ -26,4 +26,10 @@ describe('navigationGuard', () => {
     expect(isAllowedExternalUrl('file:///etc/passwd')).toBe(false);
     expect(isAllowedExternalUrl('https://example.com')).toBe(true);
   });
+
+  it('rejects protocol-relative URLs and keeps malformed URLs blocked', () => {
+    expect(classifyNavigation('//evil.example/path', 'https://mail.example.com').action).toBe('block');
+    expect(classifyNavigation('ftp://files.example.com/a', 'https://mail.example.com').action).toBe('block');
+    expect(classifyNavigation('not-a-url', 'https://mail.example.com').action).toBe('block');
+  });
 });

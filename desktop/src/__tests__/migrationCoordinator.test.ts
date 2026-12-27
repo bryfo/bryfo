@@ -108,6 +108,8 @@ describe('MigrationCoordinator', () => {
               display_name: 'Alice',
               totp_enabled: true,
               has_password: true,
+              has_passkeys: true,
+              has_oidc: true,
             },
           }),
         );
@@ -130,7 +132,25 @@ describe('MigrationCoordinator', () => {
       displayName: 'Alice',
       totpEnabled: true,
       hasPassword: true,
+      hasPasskeys: true,
+      hasOidc: true,
     });
+  });
+
+  it('inspectSource rejects unexpected redirects so cookies cannot leak', async () => {
+    const source = await startMockServer((_req, res) => {
+      res.writeHead(302, { Location: 'http://evil.example/api/v1/auth/me' });
+      res.end();
+    });
+
+    const coordinator = new MigrationCoordinator({
+      readSourceCookie: async () => 'src-session-abc',
+      sourceFetch: async (_ws, input, init) => fetch(input, init),
+    });
+
+    const info = await coordinator.inspectSource(makeWorkspace(source.url));
+    expect(info.loggedIn).toBe(false);
+    expect(info.error).toMatch(/redirect/i);
   });
 
   it('inspectSource returns loggedIn: false when unauthenticated (401)', async () => {
@@ -161,7 +181,9 @@ describe('MigrationCoordinator', () => {
     }> = [];
     let localRestoreCookie = '';
     let localRestoreOrigin = '';
-    let localRestoreBody = '';
+    let localRestoreStepUp = '';
+    let localStepUpSawEmptyBody = false;
+    let localRestoreBody: Buffer<ArrayBufferLike> = Buffer.alloc(0);
     let localRestoreContentType = '';
     let sourceExportPassphrase = '';
     const expectedSummary = sampleSummary();
@@ -205,12 +227,19 @@ describe('MigrationCoordinator', () => {
     });
 
     const local = await startMockServer(async (req, res) => {
+      if (req.method === 'POST' && req.url === '/api/v1/auth/step-up') {
+        const body = await readRequestBody(req);
+        localStepUpSawEmptyBody = body.toString('utf-8') === '{}';
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ token: 'local-step-up-1' }));
+        return;
+      }
       if (req.method === 'POST' && req.url === '/api/v1/account/restore') {
         localRestoreCookie = req.headers.cookie ?? '';
         localRestoreOrigin = req.headers.origin ?? '';
+        localRestoreStepUp = String(req.headers['x-bryfo-step-up'] ?? '');
         localRestoreContentType = req.headers['content-type'] ?? '';
-        const body = await readRequestBody(req);
-        localRestoreBody = body.toString('utf-8');
+        localRestoreBody = await readRequestBody(req);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ result: expectedSummary }));
         return;
@@ -275,15 +304,17 @@ describe('MigrationCoordinator', () => {
       stepUp: 'step-up-token-xyz',
     });
 
-    // Verify local restore received exact same passphrase & flags
+    // Verify local step-up and restore received exact same passphrase & flags
+    expect(localStepUpSawEmptyBody).toBe(true);
     expect(localRestoreCookie).toBe('bryfo_session=local-session-999');
     expect(localRestoreOrigin).toBe(local.url);
+    expect(localRestoreStepUp).toBe('local-step-up-1');
     expect(localRestoreContentType).toContain('multipart/form-data');
 
     const restoreReq = new Request('http://local/restore', {
       method: 'POST',
       headers: { 'Content-Type': localRestoreContentType },
-      body: localRestoreBody,
+      body: new Uint8Array(localRestoreBody),
     });
     const parsedForm = await restoreReq.formData();
     expect(parsedForm.get('restore_config')).toBe('true');
@@ -344,6 +375,12 @@ describe('MigrationCoordinator', () => {
 
     let capturedForm: FormData | null = null;
     const local = await startMockServer(async (req, res) => {
+      if (req.method === 'POST' && req.url === '/api/v1/auth/step-up') {
+        await readRequestBody(req);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ token: 'local-step-up-legacy' }));
+        return;
+      }
       if (req.method === 'POST' && req.url === '/api/v1/account/restore') {
         const body = await readRequestBody(req);
         const r = new Request('http://local/restore', {
@@ -417,6 +454,11 @@ describe('MigrationCoordinator', () => {
 
     const local = await startMockServer(async (req, res) => {
       await readRequestBody(req);
+      if (req.method === 'POST' && req.url === '/api/v1/auth/step-up') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ token: 'local-step-up-fail' }));
+        return;
+      }
       if (req.method === 'POST' && req.url === '/api/v1/account/restore') {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ code: 'RESTORE_FAILED', error: 'corrupt archive' }));
@@ -457,5 +499,204 @@ describe('MigrationCoordinator', () => {
       phase: 'error',
       error: 'corrupt archive (RESTORE_FAILED)',
     });
+  });
+
+  it('streams multipart upload over real loopback node:http without injected localFetch and propagates omitted attachments header', async () => {
+    const tempDir = makeTempDir();
+    // Create a multi-chunk payload (~600 KB) to exercise real streaming & backpressure.
+    const zipPayload = Buffer.alloc(600 * 1024);
+    zipPayload.write('PK\x03\x04', 0, 'binary');
+    for (let i = 4; i < zipPayload.length; i++) {
+      zipPayload[i] = i % 251;
+    }
+
+    let sourcePassphrase = '';
+    const source = await startMockServer(async (req, res) => {
+      const body = await readRequestBody(req);
+      if (req.method === 'POST' && req.url === '/api/v1/auth/step-up') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ token: 'src-step-up-stream' }));
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/api/v1/account/export') {
+        const parsed = JSON.parse(body.toString('utf-8')) as { passphrase: string };
+        sourcePassphrase = parsed.passphrase;
+        res.writeHead(200, {
+          'Content-Type': 'application/zip',
+          'X-Bryfo-Export-Omitted-Attachments': '3',
+        });
+        res.write(zipPayload.subarray(0, 200 * 1024));
+        res.write(zipPayload.subarray(200 * 1024, 400 * 1024));
+        res.end(zipPayload.subarray(400 * 1024));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    let seenStepUp = '';
+    let seenCookie = '';
+    let seenContentType = '';
+    let seenContentLength = 0;
+    let rawRestoreBody: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+    const local = await startMockServer(async (req, res) => {
+      if (req.method === 'POST' && req.url === '/api/v1/auth/step-up') {
+        await readRequestBody(req);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ token: 'loopback-step-up-token' }));
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/api/v1/account/restore') {
+        seenStepUp = String(req.headers['x-bryfo-step-up'] ?? '');
+        seenCookie = String(req.headers.cookie ?? '');
+        seenContentType = String(req.headers['content-type'] ?? '');
+        seenContentLength = Number(req.headers['content-length'] ?? 0);
+        rawRestoreBody = await readRequestBody(req);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ result: sampleSummary() }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    // No localFetch injected -> exercises real node:http streaming uploader.
+    const coordinator = new MigrationCoordinator({
+      readSourceCookie: async () => 'src-session-stream',
+      sourceFetch: async (_ws, input, init) => fetch(input, init),
+      tempDir,
+    });
+
+    const summary = await coordinator.migrateToLocal({
+      sourceWorkspace: makeWorkspace(source.url),
+      req: {
+        sourceWorkspaceId: 'ws-source-1',
+        scope: 'full',
+        includeCredentials: true,
+        stepUpPassword: 'pw',
+      },
+      localRuntime: {
+        start: async (port) => ({ state: 'running', port, url: local.url }),
+        bootstrapSessionCookie: async () => ({ url: local.url, sessionId: 'local-stream-sid' }),
+      },
+      localPort: 18473,
+    });
+
+    expect(seenStepUp).toBe('loopback-step-up-token');
+    expect(seenCookie).toBe('bryfo_session=local-stream-sid');
+    expect(seenContentType).toMatch(/^multipart\/form-data; boundary=/);
+    expect(seenContentLength).toBe(rawRestoreBody.length);
+
+    const parsedForm = await new Request('http://local/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': seenContentType },
+      body: new Uint8Array(rawRestoreBody),
+    }).formData();
+    expect(parsedForm.get('restore_config')).toBe('true');
+    expect(parsedForm.get('restore_mail')).toBe('true');
+    expect(parsedForm.get('skip_credentials')).toBe('false');
+    expect(parsedForm.get('passphrase')).toBe(sourcePassphrase);
+    const uploadedFile = parsedForm.get('file') as File;
+    expect(uploadedFile).toBeTruthy();
+    const uploadedBytes = Buffer.from(await uploadedFile.arrayBuffer());
+    expect(uploadedBytes.length).toBe(zipPayload.length);
+    expect(uploadedBytes.equals(zipPayload)).toBe(true);
+
+    expect(summary.omitted_remote_attachments).toBe(3);
+    expect(fs.readdirSync(tempDir)).toEqual([]);
+    expect(coordinator.isRunning()).toBe(false);
+  });
+
+  it('enforces single-flight lock and supports cancel() aborting mid-transfer', async () => {
+    const tempDir = makeTempDir();
+    let resolveStarted!: () => void;
+    const downloadStarted = new Promise<void>((resolve) => {
+      resolveStarted = resolve;
+    });
+
+    const source = await startMockServer(async (req, res) => {
+      await readRequestBody(req);
+      if (req.method === 'POST' && req.url === '/api/v1/auth/step-up') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ token: 'src-step-up-cancel' }));
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/api/v1/account/export') {
+        res.writeHead(200, { 'Content-Type': 'application/zip' });
+        res.write(Buffer.from('PK\x03\x04partial-chunk-'));
+        res.flushHeaders?.();
+        resolveStarted();
+        // Hold response open until client cancels.
+        req.on('close', () => {
+          if (!res.writableEnded) res.end();
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const coordinator = new MigrationCoordinator({
+      readSourceCookie: async () => 'src-cookie',
+      sourceFetch: async (_ws, input, init) => fetch(input, init),
+      tempDir,
+    });
+
+    expect(coordinator.isRunning()).toBe(false);
+    expect(coordinator.cancel()).toBe(false);
+
+    const runPromise = coordinator.migrateToLocal({
+      sourceWorkspace: makeWorkspace(source.url),
+      req: {
+        sourceWorkspaceId: 'ws-source-1',
+        scope: 'full',
+        includeCredentials: false,
+        stepUpPassword: 'pw',
+      },
+      localRuntime: {
+        start: async (port) => ({ state: 'running', port, url: 'http://127.0.0.1:18474' }),
+        bootstrapSessionCookie: async () => ({ url: 'http://127.0.0.1:18474', sessionId: 'unused' }),
+      },
+      localPort: 18474,
+    });
+
+    await downloadStarted;
+    expect(coordinator.isRunning()).toBe(true);
+
+    // Concurrent migration call must be rejected while active.
+    await expect(
+      coordinator.migrateToLocal({
+        sourceWorkspace: makeWorkspace(source.url),
+        req: {
+          sourceWorkspaceId: 'ws-source-1',
+          scope: 'config_only',
+          includeCredentials: false,
+          stepUpPassword: 'pw',
+        },
+        localRuntime: {
+          start: async (port) => ({ state: 'running', port, url: 'http://127.0.0.1:18474' }),
+          bootstrapSessionCookie: async () => ({ url: 'http://127.0.0.1:18474', sessionId: 'unused' }),
+        },
+        localPort: 18474,
+      }),
+    ).rejects.toThrow(/already in progress/i);
+
+    expect(coordinator.cancel()).toBe(true);
+    await expect(runPromise).rejects.toThrow(/cancel/i);
+    expect(coordinator.isRunning()).toBe(false);
+    expect(fs.readdirSync(tempDir)).toEqual([]);
+  });
+
+  it('cleanupOrphanTempFiles deletes leftover bryfo-migrate-*.zip files and preserves other files', () => {
+    const tempDir = makeTempDir();
+    fs.writeFileSync(path.join(tempDir, 'bryfo-migrate-aaa111.zip'), 'stale1');
+    fs.writeFileSync(path.join(tempDir, 'bryfo-migrate-bbb222.zip'), 'stale2');
+    fs.writeFileSync(path.join(tempDir, 'keep-me.txt'), 'safe');
+
+    const coordinator = new MigrationCoordinator({ tempDir });
+    const removed = coordinator.cleanupOrphanTempFiles();
+
+    expect(removed).toBe(2);
+    expect(fs.readdirSync(tempDir)).toEqual(['keep-me.txt']);
   });
 });

@@ -6,9 +6,11 @@ import type {
   DesktopStoreData,
   RailMode,
   TrustedCertPin,
+  WindowBounds,
   WorkspaceConfig,
   WorkspaceKind,
 } from '../shared/types';
+import { normalizeServerUrl } from './serverDiscovery';
 
 export const DEFAULT_LOCAL_PORT = 18470;
 export const DEFAULT_HIBERNATE_MINUTES = 30;
@@ -100,6 +102,35 @@ export class DesktopConfigStore {
         storedDefaultCloudUrl = defaultCloudUrl;
         migrated = true;
       }
+      try {
+        storedDefaultCloudUrl = normalizeServerUrl(storedDefaultCloudUrl);
+      } catch {
+        storedDefaultCloudUrl = defaultCloudUrl;
+        migrated = true;
+      }
+      let windowBounds: WindowBounds | undefined;
+      const rawBounds = parsed.windowBounds;
+      if (
+        rawBounds &&
+        typeof rawBounds.width === 'number' &&
+        Number.isFinite(rawBounds.width) &&
+        rawBounds.width >= 400 &&
+        typeof rawBounds.height === 'number' &&
+        Number.isFinite(rawBounds.height) &&
+        rawBounds.height >= 300
+      ) {
+        windowBounds = {
+          width: Math.round(rawBounds.width),
+          height: Math.round(rawBounds.height),
+          ...(typeof rawBounds.x === 'number' && Number.isFinite(rawBounds.x)
+            ? { x: Math.round(rawBounds.x) }
+            : {}),
+          ...(typeof rawBounds.y === 'number' && Number.isFinite(rawBounds.y)
+            ? { y: Math.round(rawBounds.y) }
+            : {}),
+          ...(typeof rawBounds.maximized === 'boolean' ? { maximized: rawBounds.maximized } : {}),
+        };
+      }
       return {
         data: {
           version: 1,
@@ -114,6 +145,7 @@ export class DesktopConfigStore {
             defaultCloudUrl: storedDefaultCloudUrl,
             railMode,
           },
+          ...(windowBounds ? { windowBounds } : {}),
         },
         migrated,
       };
@@ -170,7 +202,7 @@ export class DesktopConfigStore {
     deploymentMode?: 'cloud' | 'self_hosted' | 'local';
     serverVersion?: string;
   }): WorkspaceConfig {
-    const cleanUrl = input.url.replace(/\/+$/, '');
+    const cleanUrl = normalizeServerUrl(input.url);
     const existing = this.data.workspaces.find((w) => w.url.replace(/\/+$/, '') === cleanUrl);
     if (existing) {
       existing.name = input.name.trim() || existing.name;
@@ -199,9 +231,7 @@ export class DesktopConfigStore {
   }
 
   upsertCloudWorkspace(url?: string, name?: string, serverVersion?: string): WorkspaceConfig {
-    const cleanUrl = (url || this.data.settings.defaultCloudUrl || DEFAULT_CLOUD_URL)
-      .trim()
-      .replace(/\/+$/, '');
+    const cleanUrl = normalizeServerUrl(url || this.data.settings.defaultCloudUrl || DEFAULT_CLOUD_URL);
     const existing = this.data.workspaces.find(
       (w) =>
         w.id === 'bryfo-cloud' ||
@@ -235,7 +265,7 @@ export class DesktopConfigStore {
   }
 
   upsertLocalWorkspace(url: string, serverVersion?: string): WorkspaceConfig {
-    const cleanUrl = url.replace(/\/+$/, '');
+    const cleanUrl = normalizeServerUrl(url);
     const existing = this.data.workspaces.find((w) => w.kind === 'local' || w.id === 'bryfo-local');
     if (existing) {
       existing.url = cleanUrl;
@@ -287,7 +317,7 @@ export class DesktopConfigStore {
       next.minimizeToTray = patch.minimizeToTray;
     }
     if (typeof patch.defaultCloudUrl === 'string' && patch.defaultCloudUrl.trim()) {
-      next.defaultCloudUrl = patch.defaultCloudUrl.trim().replace(/\/+$/, '');
+      next.defaultCloudUrl = normalizeServerUrl(patch.defaultCloudUrl);
     }
     if (patch.railMode === 'auto' || patch.railMode === 'always') {
       next.railMode = patch.railMode;
@@ -299,6 +329,30 @@ export class DesktopConfigStore {
 
   getSettings(): DesktopSettings {
     return { ...this.data.settings };
+  }
+
+  getWindowBounds(): WindowBounds | undefined {
+    return this.data.windowBounds ? { ...this.data.windowBounds } : undefined;
+  }
+
+  setWindowBounds(bounds: WindowBounds): void {
+    if (
+      !Number.isFinite(bounds.width) ||
+      !Number.isFinite(bounds.height) ||
+      bounds.width < 400 ||
+      bounds.height < 300
+    ) {
+      return;
+    }
+    const next: WindowBounds = {
+      width: Math.round(bounds.width),
+      height: Math.round(bounds.height),
+      ...(typeof bounds.x === 'number' && Number.isFinite(bounds.x) ? { x: Math.round(bounds.x) } : {}),
+      ...(typeof bounds.y === 'number' && Number.isFinite(bounds.y) ? { y: Math.round(bounds.y) } : {}),
+      ...(typeof bounds.maximized === 'boolean' ? { maximized: bounds.maximized } : {}),
+    };
+    this.data.windowBounds = next;
+    this.save();
   }
 
   isCertTrusted(hostPort: string, fingerprintSha256: string): boolean {

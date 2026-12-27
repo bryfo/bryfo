@@ -10,7 +10,33 @@ export const DEFAULT_LOCAL_HOST = '127.0.0.1';
 const READY_POLL_INTERVAL_MS = 120;
 const DEFAULT_READY_TIMEOUT_MS = 15_000;
 const DEFAULT_STOP_TIMEOUT_MS = 8_000;
+const SHUTDOWN_HTTP_TIMEOUT_MS = 1_500;
+const STDIN_GRACE_TIMEOUT_MS = 2_000;
+const SIGKILL_WAIT_TIMEOUT_MS = 1_500;
 const MAX_STDERR_CHARS = 4096;
+const MAX_LOG_FILE_BYTES = 2 * 1024 * 1024;
+const CRASH_WINDOW_MS = 60_000;
+const DEFAULT_CRASH_BACKOFF_MS = [1_000, 3_000, 6_000];
+const LOCKFILE_NAME = 'bryfo.lock';
+
+const SAFE_CHILD_ENV_KEYS = [
+  'PATH',
+  'HOME',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'TEMP',
+  'TMP',
+  'TMPDIR',
+  'LANG',
+  'LC_ALL',
+  'TZ',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+] as const;
 
 export interface SecretCipher {
   isEncryptionAvailable(): boolean;
@@ -20,18 +46,70 @@ export interface SecretCipher {
 
 export interface LocalRuntimeOptions {
   dataDir: string;
+  logFilePath?: string;
   resourcesPath?: string;
   appPath?: string;
   binaryPathOverride?: string;
   webDistDirOverride?: string;
   cipher?: SecretCipher;
   readyTimeoutMs?: number;
+  crashBackoffMs?: number[];
   onStatusChange?: (status: LocalEngineStatus) => void;
+  onRecovered?: () => void;
   spawnProcess?: typeof spawn;
 }
 
 export function platformBinaryName(platform: NodeJS.Platform = process.platform): string {
   return platform === 'win32' ? 'bryfo.exe' : 'bryfo';
+}
+
+export function buildSanitizedChildEnv(
+  sourceEnv: NodeJS.ProcessEnv,
+  overrides: Record<string, string>,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of SAFE_CHILD_ENV_KEYS) {
+    const val = sourceEnv[key];
+    if (typeof val === 'string' && val.length > 0) {
+      env[key] = val;
+    }
+  }
+  return { ...env, ...overrides };
+}
+
+class RotatingLogWriter {
+  private readonly filePath: string;
+  private readonly backupPath: string;
+
+  constructor(filePath: string) {
+    this.filePath = filePath;
+    this.backupPath = `${filePath}.1`;
+  }
+
+  append(chunk: Buffer | string): void {
+    try {
+      const dir = path.dirname(this.filePath);
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      try {
+        const stat = fs.statSync(this.filePath);
+        if (stat.size >= MAX_LOG_FILE_BYTES) {
+          try {
+            if (fs.existsSync(this.backupPath)) {
+              fs.unlinkSync(this.backupPath);
+            }
+          } catch {
+            // ignore backup delete failure
+          }
+          fs.renameSync(this.filePath, this.backupPath);
+        }
+      } catch {
+        // file does not exist yet
+      }
+      fs.appendFileSync(this.filePath, chunk, { mode: 0o600 });
+    } catch {
+      // Never crash runtime management on logging failures.
+    }
+  }
 }
 
 export function resolveLocalBinaryPath(opts: {
@@ -92,6 +170,81 @@ export function resolveWebDistDir(opts: {
   return '';
 }
 
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'EPERM';
+  }
+}
+
+function acquireLockfile(dataDir: string): string {
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const lockPath = path.join(dataDir, LOCKFILE_NAME);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx', 0o600);
+      try {
+        fs.writeFileSync(fd, `${process.pid}\n`, 'utf-8');
+      } finally {
+        fs.closeSync(fd);
+      }
+      return lockPath;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') {
+        throw err;
+      }
+      let existingPid = 0;
+      try {
+        const raw = fs.readFileSync(lockPath, 'utf-8').trim();
+        existingPid = Number.parseInt(raw, 10);
+      } catch {
+        // Unreadable lockfile — try to reclaim
+      }
+      if (existingPid > 0 && isProcessAlive(existingPid)) {
+        throw new Error(
+          `Another Bryfo local engine instance (PID ${existingPid}) is already using ${dataDir}. Close the other instance and try again.`,
+        );
+      }
+      try {
+        fs.unlinkSync(lockPath);
+      } catch {
+        // Another process may have already removed it
+      }
+    }
+  }
+  throw new Error(`Failed to acquire local engine lockfile at ${lockPath}`);
+}
+
+function updateLockfilePid(lockPath: string | null, pid: number): void {
+  if (!lockPath || !Number.isInteger(pid) || pid <= 0) return;
+  try {
+    const tmp = `${lockPath}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, `${pid}\n`, { encoding: 'utf-8', mode: 0o600 });
+    fs.renameSync(tmp, lockPath);
+  } catch {
+    // ignore lockfile update failure
+  }
+}
+
+function releaseLockfile(lockPath: string | null, expectedPids: number[]): void {
+  if (!lockPath) return;
+  try {
+    if (!fs.existsSync(lockPath)) return;
+    const raw = fs.readFileSync(lockPath, 'utf-8').trim();
+    const currentPid = Number.parseInt(raw, 10);
+    if (expectedPids.length === 0 || expectedPids.includes(currentPid)) {
+      fs.unlinkSync(lockPath);
+    }
+  } catch {
+    // best-effort cleanup
+  }
+}
+
 function isPortFree(port: number, host = DEFAULT_LOCAL_HOST): Promise<boolean> {
   return new Promise((resolve) => {
     const srv = net.createServer();
@@ -109,9 +262,10 @@ function isPortFree(port: number, host = DEFAULT_LOCAL_HOST): Promise<boolean> {
  * until a free loopback port is found.
  */
 export async function findAvailableLoopbackPort(preferredPort: number, maxSpan = 20): Promise<number> {
-  const start = Number.isInteger(preferredPort) && preferredPort >= 1024 && preferredPort <= 65535
-    ? preferredPort
-    : 18470;
+  const start =
+    Number.isInteger(preferredPort) && preferredPort >= 1024 && preferredPort <= 65535
+      ? preferredPort
+      : 18470;
   for (let offset = 0; offset <= maxSpan; offset++) {
     const candidate = start + offset;
     if (candidate > 65535) break;
@@ -124,8 +278,8 @@ export async function findAvailableLoopbackPort(preferredPort: number, maxSpan =
 
 /**
  * Loads or generates the 256-bit v1 master encryption key for SQLite local mode.
- * Uses OS keychain encryption (Electron safeStorage) when available, falling back
- * to a 0600-protected file on headless Linux desktops without a keyring daemon.
+ * Fail-closed: if master.key.enc already exists and the OS keyring is unavailable
+ * or decryption fails, throws instead of ever generating a replacement key.
  */
 export function ensureMasterEncryptionKey(dataDir: string, cipher?: SecretCipher): string {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -133,12 +287,28 @@ export function ensureMasterEncryptionKey(dataDir: string, cipher?: SecretCipher
   const plainPath = path.join(dataDir, 'master.key');
   const canEncrypt = Boolean(cipher && cipher.isEncryptionAvailable());
 
-  if (canEncrypt && fs.existsSync(encPath)) {
-    const raw = fs.readFileSync(encPath);
-    const decrypted = cipher!.decryptString(raw).trim();
-    if (decrypted.startsWith('v1:')) {
-      return decrypted;
+  if (fs.existsSync(encPath)) {
+    if (!canEncrypt) {
+      throw new Error(
+        'Your local database key is encrypted, but the OS keyring is locked or unavailable. Please unlock your OS keyring and restart Bryfo.',
+      );
     }
+    let decrypted = '';
+    try {
+      const raw = fs.readFileSync(encPath);
+      decrypted = cipher!.decryptString(raw).trim();
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Failed to decrypt your local database key. Please unlock your OS keyring and restart Bryfo (${detail}).`,
+      );
+    }
+    if (!decrypted.startsWith('v1:') || decrypted.length < 16) {
+      throw new Error(
+        'Failed to decrypt a valid local database key. Please unlock your OS keyring and restart Bryfo; existing encrypted data was preserved.',
+      );
+    }
+    return decrypted;
   }
 
   if (fs.existsSync(plainPath)) {
@@ -201,17 +371,48 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return Promise.resolve(true);
+  }
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const onExit = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.removeListener('exit', onExit);
+      resolve(false);
+    }, timeoutMs);
+    child.once('exit', onExit);
+  });
+}
+
 export class LocalRuntimeManager {
   private readonly opts: LocalRuntimeOptions;
+  private readonly logWriter: RotatingLogWriter;
+  private readonly backoffSchedule: number[];
   private child: ChildProcess | null = null;
+  private lockPath: string | null = null;
   private bootToken: string | null = null;
+  private lastPreferredPort = 18470;
   private startPromise: Promise<LocalEngineStatus> | null = null;
   private stopping = false;
   private stderrTail = '';
   private status: LocalEngineStatus;
+  private crashRestartTimestamps: number[] = [];
+  private restartTimer: NodeJS.Timeout | null = null;
 
   constructor(opts: LocalRuntimeOptions) {
     this.opts = opts;
+    const defaultLogPath = path.resolve(opts.dataDir, '..', 'logs', 'sidecar.log');
+    this.logWriter = new RotatingLogWriter(opts.logFilePath || defaultLogPath);
+    this.backoffSchedule = opts.crashBackoffMs?.length ? opts.crashBackoffMs : DEFAULT_CRASH_BACKOFF_MS;
     this.status = {
       state: 'stopped',
       dataDir: opts.dataDir,
@@ -231,7 +432,54 @@ export class LocalRuntimeManager {
     this.opts.onStatusChange?.(this.getStatus());
   }
 
+  private clearRestartTimer(): void {
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
+  }
+
+  private scheduleCrashRestart(binPath: string, reason: string): void {
+    const now = Date.now();
+    this.crashRestartTimestamps = this.crashRestartTimestamps.filter((ts) => now - ts < CRASH_WINDOW_MS);
+    const attemptIndex = this.crashRestartTimestamps.length;
+    if (attemptIndex >= this.backoffSchedule.length) {
+      this.setStatus({
+        state: 'error',
+        binaryPath: binPath,
+        error: `${reason} (auto-restart limit reached)`,
+      });
+      return;
+    }
+
+    const delayMs = this.backoffSchedule[attemptIndex];
+    this.crashRestartTimestamps.push(now);
+    this.logWriter.append(
+      `[supervisor ${new Date().toISOString()}] unexpected exit (${reason}); scheduling restart #${attemptIndex + 1} in ${delayMs}ms\n`,
+    );
+    this.setStatus({
+      state: 'starting',
+      binaryPath: binPath,
+      error: `${reason} — restarting in ${Math.round(delayMs / 1000)}s`,
+    });
+
+    this.clearRestartTimer();
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      if (this.stopping) return;
+      void this.start(this.lastPreferredPort)
+        .then(() => {
+          this.opts.onRecovered?.();
+        })
+        .catch(() => {
+          // status already updated by start()
+        });
+    }, delayMs);
+    this.restartTimer.unref?.();
+  }
+
   async start(preferredPort: number): Promise<LocalEngineStatus> {
+    this.lastPreferredPort = preferredPort;
     if (this.status.state === 'running' && this.child && !this.child.killed) {
       return this.getStatus();
     }
@@ -239,6 +487,7 @@ export class LocalRuntimeManager {
       return this.startPromise;
     }
 
+    this.clearRestartTimer();
     this.startPromise = this.startInternal(preferredPort).finally(() => {
       this.startPromise = null;
     });
@@ -260,12 +509,20 @@ export class LocalRuntimeManager {
 
     this.setStatus({ state: 'starting', binaryPath: binPath });
 
+    let acquiredLock: string | null = null;
+    let spawnedPid = 0;
+    let booted = false;
+
     try {
-      const port = await findAvailableLoopbackPort(preferredPort);
-      const baseUrl = `http://${DEFAULT_LOCAL_HOST}:${port}`;
       const dataDir = path.resolve(this.opts.dataDir);
       const blobDir = path.join(dataDir, 'blobs');
       fs.mkdirSync(blobDir, { recursive: true, mode: 0o700 });
+
+      acquiredLock = acquireLockfile(dataDir);
+      this.lockPath = acquiredLock;
+
+      const port = await findAvailableLoopbackPort(preferredPort);
+      const baseUrl = `http://${DEFAULT_LOCAL_HOST}:${port}`;
 
       const masterKey = ensureMasterEncryptionKey(dataDir, this.opts.cipher);
       const bootToken = crypto.randomBytes(32).toString('hex');
@@ -278,8 +535,7 @@ export class LocalRuntimeManager {
       const dbPath = path.join(dataDir, 'bryfo.db');
       const dbUrl = `sqlite://${dbPath.replace(/\\/g, '/')}`;
 
-      const childEnv: NodeJS.ProcessEnv = {
-        ...process.env,
+      const envOverrides: Record<string, string> = {
         DEPLOYMENT_MODE: 'local',
         APP_MODE: 'all',
         LISTEN_ADDR: `${DEFAULT_LOCAL_HOST}:${port}`,
@@ -298,10 +554,12 @@ export class LocalRuntimeManager {
         PGPASSWORD: '',
         CREDENTIALS_ENCRYPTION_KEYS: masterKey,
         BRYFO_LOCAL_BOOT_TOKEN: bootToken,
+        BRYFO_WATCH_STDIN_EOF: '1',
       };
       if (webDistDir) {
-        childEnv.WEB_DIST_DIR = webDistDir;
+        envOverrides.WEB_DIST_DIR = webDistDir;
       }
+      const childEnv = buildSanitizedChildEnv(process.env, envOverrides);
 
       this.stopping = false;
       this.stderrTail = '';
@@ -311,31 +569,52 @@ export class LocalRuntimeManager {
       const child = spawner(binPath, [], {
         cwd: dataDir,
         env: childEnv,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       });
       this.child = child;
+      spawnedPid = child.pid ?? 0;
+      if (spawnedPid > 0) {
+        updateLockfilePid(acquiredLock, spawnedPid);
+      }
+
+      this.logWriter.append(
+        `\n[supervisor ${new Date().toISOString()}] starting ${binPath} pid=${spawnedPid} addr=${DEFAULT_LOCAL_HOST}:${port}\n`,
+      );
 
       let earlyExitError: string | null = null;
       const appendLog = (chunk: Buffer) => {
+        this.logWriter.append(chunk);
         this.stderrTail = (this.stderrTail + chunk.toString('utf-8')).slice(-MAX_STDERR_CHARS);
       };
       child.stderr?.on('data', appendLog);
       child.stdout?.on('data', appendLog);
+      child.stdin?.on('error', () => {
+        // Ignore EPIPE when child exits before stdin closes
+      });
 
       child.once('exit', (code, signal) => {
         if (this.child === child) {
           this.child = null;
           this.bootToken = null;
         }
+        releaseLockfile(acquiredLock, spawnedPid > 0 ? [spawnedPid, process.pid] : [process.pid]);
+        if (this.lockPath === acquiredLock) {
+          this.lockPath = null;
+        }
         const reason = `Local engine exited (code=${code ?? 'null'}, signal=${signal ?? 'none'})`;
+        this.logWriter.append(`[supervisor ${new Date().toISOString()}] ${reason}\n`);
         earlyExitError = this.stderrTail ? `${reason}: ${this.stderrTail.trim().slice(-300)}` : reason;
         if (!this.stopping) {
-          this.setStatus({
-            state: 'error',
-            binaryPath: binPath,
-            error: earlyExitError,
-          });
+          if (booted) {
+            this.scheduleCrashRestart(binPath, reason);
+          } else {
+            this.setStatus({
+              state: 'error',
+              binaryPath: binPath,
+              error: earlyExitError,
+            });
+          }
         }
       });
 
@@ -367,6 +646,7 @@ export class LocalRuntimeManager {
         );
       }
 
+      booted = true;
       this.setStatus({
         state: 'running',
         port,
@@ -376,6 +656,12 @@ export class LocalRuntimeManager {
       });
       return this.getStatus();
     } catch (err) {
+      if (!booted && this.child === null && acquiredLock) {
+        releaseLockfile(acquiredLock, spawnedPid > 0 ? [spawnedPid, process.pid] : [process.pid]);
+        if (this.lockPath === acquiredLock) {
+          this.lockPath = null;
+        }
+      }
       const msg = err instanceof Error ? err.message : String(err);
       this.setStatus({ state: 'error', binaryPath: binPath, error: msg });
       throw err;
@@ -410,47 +696,82 @@ export class LocalRuntimeManager {
   }
 
   async restart(preferredPort: number): Promise<LocalEngineStatus> {
+    this.crashRestartTimestamps = [];
     await this.stop();
     return this.start(preferredPort);
   }
 
   async stop(timeoutMs = DEFAULT_STOP_TIMEOUT_MS): Promise<LocalEngineStatus> {
-    const child = this.child;
     this.stopping = true;
+    this.clearRestartTimer();
+
+    const child = this.child;
+    const url = this.status.url;
+    const token = this.bootToken;
+    const lockPath = this.lockPath;
+    const childPid = child?.pid ?? 0;
+
     this.bootToken = null;
-    if (!child || child.exitCode !== null) {
+    if (!child || child.exitCode !== null || child.signalCode !== null) {
       this.child = null;
+      releaseLockfile(lockPath, childPid > 0 ? [childPid, process.pid] : [process.pid]);
+      if (this.lockPath === lockPath) {
+        this.lockPath = null;
+      }
       this.setStatus({ state: 'stopped' });
       return this.getStatus();
     }
 
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      const done = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(killTimer);
-        resolve();
-      };
-      child.once('exit', done);
-      const killTimer = setTimeout(() => {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // ignore already exited
-        }
-        done();
-      }, timeoutMs);
+    // Step 1: Request graceful HTTP shutdown (cross-platform, works cleanly on Windows).
+    if (url && token) {
+      try {
+        await fetch(`${url}/api/v1/auth/local/shutdown`, {
+          method: 'POST',
+          headers: {
+            'X-Bryfo-Local-Boot': token,
+          },
+          signal: AbortSignal.timeout(SHUTDOWN_HTTP_TIMEOUT_MS),
+        });
+      } catch {
+        // Older sidecar binary or already shutting down — continue to stdin EOF / signal fallback.
+      }
+    }
 
+    // Step 2: Close stdin pipe (signals BRYFO_WATCH_STDIN_EOF=1).
+    try {
+      child.stdin?.end();
+    } catch {
+      // ignore closed pipe
+    }
+
+    let exited = await waitForExit(child, Math.min(STDIN_GRACE_TIMEOUT_MS, timeoutMs));
+
+    // Step 3: Escalate to SIGTERM.
+    if (!exited) {
       try {
         child.kill('SIGTERM');
       } catch {
-        done();
+        // ignore already exited
       }
-    });
+      exited = await waitForExit(child, timeoutMs);
+    }
+
+    // Step 4: Force SIGKILL and wait briefly for exit instead of resolving immediately.
+    if (!exited) {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // ignore already exited
+      }
+      await waitForExit(child, SIGKILL_WAIT_TIMEOUT_MS);
+    }
 
     if (this.child === child) {
       this.child = null;
+    }
+    releaseLockfile(lockPath, childPid > 0 ? [childPid, process.pid] : [process.pid]);
+    if (this.lockPath === lockPath) {
+      this.lockPath = null;
     }
     this.setStatus({ state: 'stopped' });
     return this.getStatus();

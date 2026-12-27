@@ -164,6 +164,27 @@ export interface ShellMessages {
   migrateFallbackLegacyNote: string;
   migrateNoRemoteSources: string;
   migrateRetryHint: string;
+  migrateCancelBtn: string;
+  migrateCancelling: string;
+  migrateRecheckBtn: string;
+  migrateReauthBtn: string;
+  migratePasskeyOnlyHint: string;
+  migrateEmptyStepUpError: string;
+  migrateOmittedRemoteWarn: (count: number) => string;
+  // Auto-update & desktop settings hints
+  updateSectionTitle: string;
+  updateCheckBtn: string;
+  updateChecking: string;
+  updateAvailable: string;
+  updateDownloading: string;
+  updateReady: string;
+  updateDownloadBtn: string;
+  updateInstallBtn: string;
+  updateOpenReleaseBtn: string;
+  updateUpToDate: string;
+  updateError: string;
+  localPortRestartHint: string;
+  trayUnavailableLinux: string;
 }
 
 const ZH: ShellMessages = {
@@ -339,6 +360,28 @@ const ZH: ShellMessages = {
   migrateFallbackLegacyNote: '源服务器版本较旧，已自动切换至兼容导出通道。',
   migrateNoRemoteSources: '当前没有可用的云端或自部署工作区。请先添加一个远程工作区后再发起迁移。',
   migrateRetryHint: '请检查密码 / 验证码与网络状态后重试。',
+  migrateCancelBtn: '取消迁移',
+  migrateCancelling: '正在取消…',
+  migrateRecheckBtn: '重新检测会话',
+  migrateReauthBtn: '重新登录',
+  migratePasskeyOnlyHint:
+    '检测到该账号仅启用了通行密钥（Passkey），暂不支持在桌面端直接完成 Step-Up 核验。请先在网页端「账户中心 → 数据导出」下载归档包，再导入本地模式。',
+  migrateEmptyStepUpError: '请输入密码或 6 位动态验证码 / 恢复码后再开始迁移。',
+  migrateOmittedRemoteWarn: (count) =>
+    `有 ${count} 个超大远端附件未打包进归档，进入本地工作台后可按需通过 IMAP 重新拉取。`,
+  updateSectionTitle: '应用更新',
+  updateCheckBtn: '检查更新',
+  updateChecking: '正在检查更新…',
+  updateAvailable: '发现新版本',
+  updateDownloading: '正在下载更新…',
+  updateReady: '更新已就绪，重启后生效',
+  updateDownloadBtn: '下载更新',
+  updateInstallBtn: '重启并安装',
+  updateOpenReleaseBtn: '前往发布页',
+  updateUpToDate: '当前已是最新版本',
+  updateError: '检查或下载更新失败',
+  localPortRestartHint: '修改端口后需重启本地 SQLite 引擎才能生效。',
+  trayUnavailableLinux: '当前 Linux 桌面环境未检测到系统托盘支持，关闭窗口时将直接退出或保持后台。',
 };
 
 const EN: ShellMessages = {
@@ -514,6 +557,28 @@ const EN: ShellMessages = {
   migrateFallbackLegacyNote: 'Source server is older; automatically fell back to compatible export mode.',
   migrateNoRemoteSources: 'No cloud or self-hosted workspaces available. Add a remote workspace before migrating.',
   migrateRetryHint: 'Verify your password / code and network connection, then try again.',
+  migrateCancelBtn: 'Cancel Migration',
+  migrateCancelling: 'Cancelling…',
+  migrateRecheckBtn: 'Re-check session',
+  migrateReauthBtn: 'Sign in again',
+  migratePasskeyOnlyHint:
+    'This account only uses passkeys, so desktop Step-Up cannot run directly. Export your archive from Web Account Center → Data, then import it into Local Mode.',
+  migrateEmptyStepUpError: 'Please enter your password or 6-digit TOTP / recovery code before starting.',
+  migrateOmittedRemoteWarn: (count) =>
+    `${count} oversized remote attachment${count === 1 ? ' was' : 's were'} omitted from the archive. You can re-fetch them over IMAP after opening Local Mode.`,
+  updateSectionTitle: 'App Updates',
+  updateCheckBtn: 'Check for updates',
+  updateChecking: 'Checking for updates…',
+  updateAvailable: 'Update available',
+  updateDownloading: 'Downloading update…',
+  updateReady: 'Update ready to install',
+  updateDownloadBtn: 'Download update',
+  updateInstallBtn: 'Restart & install',
+  updateOpenReleaseBtn: 'Open release page',
+  updateUpToDate: 'You are up to date',
+  updateError: 'Failed to check or download update',
+  localPortRestartHint: 'Restart the local SQLite engine after changing the port to apply it.',
+  trayUnavailableLinux: 'No system tray host detected on this Linux desktop; closing the window may exit directly.',
 };
 
 export function getShellMessages(lang: ShellLang): ShellMessages {

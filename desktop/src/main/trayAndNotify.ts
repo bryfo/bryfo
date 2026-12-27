@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   app,
   Menu,
@@ -6,23 +8,40 @@ import {
   Tray,
   type BrowserWindow,
   type MenuItemConstructorOptions,
+  type NativeImage,
 } from 'electron';
 import type { DesktopNotificationPayload, WorkspaceConfig, WorkspaceKind } from '../shared/types';
 
-// Brand Bryfo folded-envelope icon matching web/public/icon.svg for the system tray.
-const TRAY_ICON_SVG =
-  'data:image/svg+xml;base64,' +
-  Buffer.from(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 512 512" fill="none">` +
-      `<rect x="24" y="24" width="464" height="464" rx="112" fill="#0B1220" stroke="#1E293B" stroke-width="12"/>` +
-      `<path d="M130 170L267 110L348 150C360 156 366 167 366 181V210C366 223 358 234 345 240L237 256L130 170Z" fill="#2563EB"/>` +
-      `<path d="M130 170L267 110L352 152L241 212C234 215.8 225.5 215.5 218.8 211.2L130 170Z" fill="#FFFFFF"/>` +
-      `<path d="M237 256L320 243L368 268C377 273 382 282 382 293V324L237 256Z" fill="#F8FAFC"/>` +
-      `<path d="M237 256L382 324L237 388V256Z" fill="#1D4ED8"/>` +
-      `<path d="M130 170L237 256L130 336V170Z" fill="#FFFFFF"/>` +
-      `<path d="M130 336L237 256V388L130 336Z" fill="#DCE6F7"/>` +
-      `</svg>`,
-  ).toString('base64');
+function resolveTrayIconPath(filename: string): string | null {
+  const candidates = [
+    path.join(process.resourcesPath, 'tray', filename),
+    path.join(app.getAppPath(), 'build', filename),
+    path.resolve(__dirname, '../../build', filename),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function loadTrayIcon(): NativeImage | null {
+  const isMac = process.platform === 'darwin';
+  const filename = isMac ? 'trayTemplate.png' : 'tray.png';
+  const iconPath = resolveTrayIconPath(filename);
+  if (!iconPath) {
+    return null;
+  }
+  const img = nativeImage.createFromPath(iconPath);
+  if (img.isEmpty()) {
+    return null;
+  }
+  if (isMac) {
+    img.setTemplateImage(true);
+  }
+  return img;
+}
 
 export class TrayAndNotifyManager {
   private tray: Tray | null = null;
@@ -30,59 +49,74 @@ export class TrayAndNotifyManager {
   private workspaces: WorkspaceConfig[] = [];
   private activeWorkspaceId = '';
   private readonly unreadByWorkspace = new Map<string, number>();
+  private readonly getMainWindow: () => BrowserWindow | null;
+  private readonly ensureMainWindow: () => BrowserWindow;
   private readonly onFocusWorkspace: (workspaceId: string, targetPath?: string) => void;
   private readonly onOpenSwitcher?: () => void;
   private readonly onOpenSettings?: () => void;
   private readonly onQuit: () => void;
 
   constructor(opts: {
+    getMainWindow: () => BrowserWindow | null;
+    ensureMainWindow: () => BrowserWindow;
     onFocusWorkspace: (workspaceId: string, targetPath?: string) => void;
     onOpenSwitcher?: () => void;
     onOpenSettings?: () => void;
     onQuit: () => void;
   }) {
+    this.getMainWindow = opts.getMainWindow;
+    this.ensureMainWindow = opts.ensureMainWindow;
     this.onFocusWorkspace = opts.onFocusWorkspace;
     this.onOpenSwitcher = opts.onOpenSwitcher;
     this.onOpenSettings = opts.onOpenSettings;
     this.onQuit = opts.onQuit;
   }
 
-  initTray(mainWindow: BrowserWindow): void {
-    if (this.tray) return;
+  initTray(): boolean {
+    if (this.tray) return true;
     try {
-      const icon = nativeImage.createFromDataURL(TRAY_ICON_SVG);
+      const icon = loadTrayIcon();
+      if (!icon) {
+        this.tray = null;
+        return false;
+      }
       this.tray = new Tray(icon);
       this.tray.setToolTip('Bryfo Mail');
       this.tray.on('click', () => {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
+        this.showMainWindow();
       });
-      this.refreshTrayMenu(mainWindow);
+      this.refreshTrayMenu();
+      return true;
     } catch {
       // Headless or tray-less Linux desktop environments can degrade gracefully.
       this.tray = null;
+      return false;
     }
   }
 
-  setLanguage(lang: 'zh-CN' | 'en', mainWindow?: BrowserWindow | null): void {
+  hasTray(): boolean {
+    return this.tray !== null && !this.tray.isDestroyed();
+  }
+
+  private showMainWindow(): void {
+    const existing = this.getMainWindow();
+    const win = existing && !existing.isDestroyed() ? existing : this.ensureMainWindow();
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+
+  setLanguage(lang: 'zh-CN' | 'en'): void {
     if (this.lang === lang) return;
     this.lang = lang;
-    if (mainWindow) {
-      this.refreshTrayMenu(mainWindow);
-    }
+    this.refreshTrayMenu();
   }
 
-  setWorkspaces(
-    workspaces: WorkspaceConfig[],
-    activeWorkspaceId: string,
-    mainWindow?: BrowserWindow | null,
-  ): void {
+  setWorkspaces(workspaces: WorkspaceConfig[], activeWorkspaceId: string): void {
     this.workspaces = [...workspaces];
     this.activeWorkspaceId = activeWorkspaceId;
-    if (mainWindow) {
-      this.refreshTrayMenu(mainWindow);
-    }
+    this.refreshTrayMenu();
   }
 
   private getWorkspaceKindLabel(kind: WorkspaceKind, isZh: boolean): string {
@@ -91,8 +125,8 @@ export class TrayAndNotifyManager {
     return isZh ? '自部署' : 'Self-hosted';
   }
 
-  private refreshTrayMenu(mainWindow: BrowserWindow): void {
-    if (!this.tray) return;
+  private refreshTrayMenu(): void {
+    if (!this.hasTray() || !this.tray) return;
     const total = this.getTotalUnread();
     const isZh = this.lang === 'zh-CN';
     const openLabel = isZh
@@ -114,11 +148,7 @@ export class TrayAndNotifyManager {
     const template: MenuItemConstructorOptions[] = [
       {
         label: openLabel,
-        click: () => {
-          if (mainWindow.isMinimized()) mainWindow.restore();
-          mainWindow.show();
-          mainWindow.focus();
-        },
+        click: () => this.showMainWindow(),
       },
       { type: 'separator' },
     ];
@@ -134,7 +164,10 @@ export class TrayAndNotifyManager {
           label,
           type: 'radio',
           checked: ws.id === this.activeWorkspaceId,
-          click: () => this.onFocusWorkspace(ws.id),
+          click: () => {
+            this.showMainWindow();
+            this.onFocusWorkspace(ws.id);
+          },
         });
       }
       template.push({ type: 'separator' });
@@ -143,14 +176,20 @@ export class TrayAndNotifyManager {
     if (this.onOpenSwitcher) {
       template.push({
         label: isZh ? '切换模式 / 添加工作区…' : 'Switch Mode / Add Workspace…',
-        click: () => this.onOpenSwitcher?.(),
+        click: () => {
+          this.showMainWindow();
+          this.onOpenSwitcher?.();
+        },
       });
     }
 
     if (this.onOpenSettings) {
       template.push({
         label: isZh ? '桌面端设置…' : 'Desktop Settings…',
-        click: () => this.onOpenSettings?.(),
+        click: () => {
+          this.showMainWindow();
+          this.onOpenSettings?.();
+        },
       });
     }
 
@@ -168,24 +207,20 @@ export class TrayAndNotifyManager {
     this.tray.setToolTip(tooltip);
   }
 
-  setWorkspaceUnread(workspaceId: string, count: number, mainWindow?: BrowserWindow | null): number {
+  setWorkspaceUnread(workspaceId: string, count: number): number {
     const safe = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
     this.unreadByWorkspace.set(workspaceId, safe);
     const total = this.getTotalUnread();
     this.applyAppBadge(total);
-    if (mainWindow) {
-      this.refreshTrayMenu(mainWindow);
-    }
+    this.refreshTrayMenu();
     return total;
   }
 
-  removeWorkspaceUnread(workspaceId: string, mainWindow?: BrowserWindow | null): number {
+  removeWorkspaceUnread(workspaceId: string): number {
     this.unreadByWorkspace.delete(workspaceId);
     const total = this.getTotalUnread();
     this.applyAppBadge(total);
-    if (mainWindow) {
-      this.refreshTrayMenu(mainWindow);
-    }
+    this.refreshTrayMenu();
     return total;
   }
 
@@ -223,13 +258,16 @@ export class TrayAndNotifyManager {
       silent: false,
     });
     notif.on('click', () => {
+      this.showMainWindow();
       this.onFocusWorkspace(workspaceId, payload.url);
     });
     notif.show();
   }
 
   destroy(): void {
-    this.tray?.destroy();
+    if (this.tray && !this.tray.isDestroyed()) {
+      this.tray.destroy();
+    }
     this.tray = null;
   }
 }

@@ -88,6 +88,7 @@ export function MigrationModal({
   const [localError, setLocalError] = useState<string | null>(null);
   const [localSummary, setLocalSummary] = useState<DesktopMigrationSummary | null>(null);
   const [openingLocal, setOpeningLocal] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
   const inspectSeqRef = useRef(0);
   const lastInspectedIdRef = useRef<string | null>(null);
@@ -111,18 +112,20 @@ export function MigrationModal({
   const doneSummary = progress.phase === 'done' ? (progress.summary ?? localSummary) : null;
   const isDone = Boolean(progress.phase === 'done' && doneSummary);
 
-  // Inspect source session whenever selectedId changes while configuring
   useEffect(() => {
-    if (!selectedId || inProgress || isDone) return;
-    if (lastInspectedIdRef.current === selectedId) return;
-    lastInspectedIdRef.current = selectedId;
+    if (!inProgress && cancelling) {
+      setCancelling(false);
+    }
+  }, [inProgress, cancelling]);
+
+  const runInspect = (workspaceId: string) => {
     const seq = ++inspectSeqRef.current;
     setInspecting(true);
     setSourceInfo(null);
     setLocalError(null);
     setStepUpPassword('');
     setStepUpTotp('');
-    void onInspectSourceRef.current(selectedId)
+    void onInspectSourceRef.current(workspaceId)
       .then((res) => {
         if (inspectSeqRef.current !== seq) return;
         setSourceInfo(res);
@@ -138,11 +141,54 @@ export function MigrationModal({
         if (inspectSeqRef.current !== seq) return;
         setInspecting(false);
       });
+  };
+
+  // Inspect source session whenever selectedId changes while configuring
+  useEffect(() => {
+    if (!selectedId || inProgress || isDone) return;
+    if (lastInspectedIdRef.current === selectedId) return;
+    lastInspectedIdRef.current = selectedId;
+    runInspect(selectedId);
   }, [selectedId, inProgress, isDone]);
+
+  const handleRecheckSession = () => {
+    if (!selectedId || inspecting || inProgress) return;
+    lastInspectedIdRef.current = selectedId;
+    runInspect(selectedId);
+  };
+
+  const handleCancelMigration = async () => {
+    if (cancelling) return;
+    setCancelling(true);
+    try {
+      const shell = (window as unknown as { __BRYFO_SHELL__?: { cancelMigration?: () => Promise<boolean> } }).__BRYFO_SHELL__;
+      await shell?.cancelMigration?.();
+    } catch {
+      setCancelling(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedId || !sourceInfo?.loggedIn || submitting || inProgress) return;
+
+    const trimmedPassword = stepUpPassword.trim();
+    const trimmedTotp = stepUpTotp.trim();
+    const requiresTotp = Boolean(sourceInfo.totpEnabled);
+    const requiresPassword = !requiresTotp && sourceInfo.hasPassword !== false;
+    const isPasskeyOnly = Boolean(
+      sourceInfo.hasPasskeys && !sourceInfo.hasPassword && !sourceInfo.totpEnabled,
+    );
+
+    if (isPasskeyOnly) {
+      setLocalError(t.migratePasskeyOnlyHint);
+      return;
+    }
+    if ((requiresTotp && !trimmedTotp) || (requiresPassword && !trimmedPassword)) {
+      setLocalError(t.migrateEmptyStepUpError);
+      return;
+    }
+
     setSubmitting(true);
     setLocalError(null);
     setLocalSummary(null);
@@ -151,8 +197,8 @@ export function MigrationModal({
         sourceWorkspaceId: selectedId,
         scope,
         includeCredentials,
-        stepUpPassword: stepUpPassword.trim() || undefined,
-        stepUpTotp: stepUpTotp.trim() || undefined,
+        stepUpPassword: trimmedPassword || undefined,
+        stepUpTotp: trimmedTotp || undefined,
       };
       const summary = await onStartMigration(req);
       setLocalSummary(summary);
@@ -178,11 +224,17 @@ export function MigrationModal({
   };
 
   const errorMessage = localError || (progress.phase === 'error' ? progress.error || null : null);
+  const needsReauth = Boolean(errorMessage && errorMessage.includes('STEP_UP_REAUTH_REQUIRED'));
   const showPasswordInput = sourceInfo?.loggedIn && sourceInfo.hasPassword !== false;
   const showTotpInput = Boolean(sourceInfo?.loggedIn && sourceInfo.totpEnabled);
-  const showOidcFreshNote = Boolean(
-    sourceInfo?.loggedIn && sourceInfo.hasPassword === false && !sourceInfo.totpEnabled,
+  const isPasskeyOnly = Boolean(
+    sourceInfo?.loggedIn && sourceInfo.hasPasskeys && !sourceInfo.hasPassword && !sourceInfo.totpEnabled,
   );
+  const showOidcFreshNote = Boolean(
+    sourceInfo?.loggedIn && sourceInfo.hasPassword === false && !sourceInfo.totpEnabled && !sourceInfo.hasPasskeys,
+  );
+  const canCancel = progress.phase === 'downloading' || progress.phase === 'restoring';
+  const omittedRemoteCount = doneSummary?.omitted_remote_attachments ?? 0;
   const activeStageIndex = isActivePhase(progress.phase) ? PROGRESS_STAGES.indexOf(progress.phase) : -1;
   const extrasTotal = doneSummary
     ? doneSummary.trusted_senders_restored +
@@ -294,7 +346,19 @@ export function MigrationModal({
             </div>
           )}
 
-          <p className="text-[11px] leading-relaxed text-[var(--muted)]">{t.migrateProgressKeepOpen}</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] leading-relaxed text-[var(--muted)]">{t.migrateProgressKeepOpen}</p>
+            {canCancel && (
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => void handleCancelMigration()}
+                className="shell-btn-secondary shrink-0 cursor-pointer rounded-lg px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50"
+              >
+                {cancelling ? t.migrateCancelling : t.migrateCancelBtn}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -442,6 +506,13 @@ export function MigrationModal({
             </div>
           )}
 
+          {omittedRemoteCount > 0 && (
+            <div className="shell-status-warning flex items-start gap-2 rounded-xl px-3 py-2.5 text-[11px] leading-relaxed">
+              <TriangleExclamation className="mt-0.5 size-4 shrink-0" />
+              <span>{t.migrateOmittedRemoteWarn(omittedRemoteCount)}</span>
+            </div>
+          )}
+
           {doneSummary.auth_required_accounts.length > 0 && (
             <div className="shell-status-warning rounded-xl px-3 py-2.5">
               <div className="flex items-start gap-2">
@@ -575,7 +646,15 @@ export function MigrationModal({
                       )}
                     </div>
                   </div>
-                  <div className="flex justify-end">
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={handleRecheckSession}
+                      className="shell-btn-secondary inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-medium"
+                    >
+                      <ArrowsRotateRight className="size-3.5" />
+                      <span>{t.migrateRecheckBtn}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => onFocusSourceWorkspace(selectedId)}
@@ -738,6 +817,13 @@ export function MigrationModal({
                     </div>
                   )}
 
+                  {isPasskeyOnly && (
+                    <div className="shell-status-warning flex items-start gap-2 rounded-lg px-2.5 py-2 text-[11px] leading-relaxed">
+                      <TriangleExclamation className="mt-0.5 size-3.5 shrink-0" />
+                      <span>{t.migratePasskeyOnlyHint}</span>
+                    </div>
+                  )}
+
                   {showOidcFreshNote && (
                     <p className="text-[11px] leading-relaxed text-[var(--muted)]">{t.migrateOidcFreshNote}</p>
                   )}
@@ -747,12 +833,27 @@ export function MigrationModal({
           )}
 
           {errorMessage && (
-            <div className="shell-status-danger flex items-start gap-2 rounded-xl px-3 py-2.5 text-[11px] leading-relaxed">
-              <TriangleExclamation className="mt-0.5 size-4 shrink-0" />
-              <div className="min-w-0 space-y-0.5">
-                <div className="break-words font-medium">{errorMessage}</div>
-                <div className="opacity-85">{t.migrateRetryHint}</div>
+            <div className="shell-status-danger flex flex-col gap-2 rounded-xl px-3 py-2.5 text-[11px] leading-relaxed">
+              <div className="flex items-start gap-2">
+                <TriangleExclamation className="mt-0.5 size-4 shrink-0" />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="break-words font-medium">{errorMessage}</div>
+                  <div className="opacity-85">{t.migrateRetryHint}</div>
+                </div>
               </div>
+              {needsReauth && selectedId && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => onFocusSourceWorkspace(selectedId)}
+                    className="shell-btn-secondary inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold"
+                  >
+                    <Cloud className="size-3.5" />
+                    <span>{t.migrateReauthBtn}</span>
+                    <ArrowRight className="size-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -766,7 +867,7 @@ export function MigrationModal({
             </button>
             <button
               type="submit"
-              disabled={!selectedId || inspecting || !sourceInfo?.loggedIn || submitting}
+              disabled={!selectedId || inspecting || !sourceInfo?.loggedIn || isPasskeyOnly || submitting}
               className="shell-btn-primary inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-[12px] font-semibold disabled:opacity-50"
             >
               <ArrowDownToLine className="size-3.5" />

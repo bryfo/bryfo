@@ -224,4 +224,50 @@ describe('DesktopConfigStore', () => {
     expect(store.getActiveWorkspaceId()).toBe('');
     expect(store.getSettings().railMode).toBe('auto');
   });
+
+  it('rejects non-http(s) URLs in workspace mutations and defaultCloudUrl setting', () => {
+    const storePath = createTempStorePath('bryfo-desktop-url-guard-');
+    const store = new DesktopConfigStore(storePath);
+
+    expect(() =>
+      store.addWorkspace({ name: 'Bad File', url: 'file:///etc/passwd', kind: 'self_hosted' }),
+    ).toThrow(/http|invalid url/i);
+    expect(() =>
+      store.addWorkspace({ name: 'Bad JS', url: 'javascript:alert(1)', kind: 'self_hosted' }),
+    ).toThrow(/http|invalid url/i);
+    expect(() => store.upsertCloudWorkspace('file:///tmp/x')).toThrow(/http|invalid url/i);
+    expect(() => store.upsertLocalWorkspace('javascript:alert(1)')).toThrow(/http|invalid url/i);
+    expect(() => store.updateSettings({ defaultCloudUrl: 'file:///etc/hosts' })).toThrow(/http|invalid url/i);
+    expect(() => store.updateSettings({ defaultCloudUrl: 'javascript:void(0)' })).toThrow(/http|invalid url/i);
+
+    expect(store.listWorkspaces()).toEqual([]);
+    expect(store.getSettings().defaultCloudUrl).toBe('https://app.bryfo.com');
+  });
+
+  it('persists valid windowBounds and ignores malformed bounds on reload', () => {
+    const storePath = createTempStorePath('bryfo-desktop-bounds-');
+    const store = new DesktopConfigStore(storePath);
+    expect(store.getWindowBounds()).toBeUndefined();
+
+    store.setWindowBounds({ x: 40, y: 24, width: 1200, height: 700, maximized: true });
+    const reloaded = new DesktopConfigStore(storePath);
+    expect(reloaded.getWindowBounds()).toEqual({
+      x: 40,
+      y: 24,
+      width: 1200,
+      height: 700,
+      maximized: true,
+    });
+
+    // Ignoring invalid dimensions
+    reloaded.setWindowBounds({ width: 10, height: 10 });
+    expect(reloaded.getWindowBounds()?.width).toBe(1200);
+
+    // Malformed bounds on disk are dropped cleanly
+    const raw = JSON.parse(fs.readFileSync(storePath, 'utf-8')) as Record<string, unknown>;
+    raw.windowBounds = { width: 'bad', height: 500 };
+    fs.writeFileSync(storePath, JSON.stringify(raw, null, 2), 'utf-8');
+    const reloadedBad = new DesktopConfigStore(storePath);
+    expect(reloadedBad.getWindowBounds()).toBeUndefined();
+  });
 });

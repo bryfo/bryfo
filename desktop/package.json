@@ -24,12 +24,12 @@
     "package:win": "pnpm build:sidecar && pnpm build && electron-builder --win"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "^5.3.1",
-    "@fontsource-variable/geist-mono": "^5.3.1",
-    "@gravity-ui/icons": "^2.25.0",
     "electron-updater": "^6.3.9"
   },
   "devDependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "@gravity-ui/icons": "^2.25.0",
     "@tailwindcss/vite": "^4.1.7",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",

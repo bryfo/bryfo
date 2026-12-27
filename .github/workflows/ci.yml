@@ -166,8 +166,20 @@ jobs:
       - name: Run desktop unit tests
         run: pnpm test
 
+      - name: Setup Go (1.26 via backend/go.mod)
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
       - name: Build Electron bundles
         run: pnpm build
+
+      - name: Sidecar pure-Go compile smoke check
+        run: node scripts/prepare-sidecar.mjs --skip-web
+
+      - name: Production dependency audit (high+ advisory gate)
+        run: pnpm audit --prod --audit-level=high
 
   security:
     name: Security (Trivy FS scan)

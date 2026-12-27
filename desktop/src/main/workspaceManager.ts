@@ -1,6 +1,16 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { app, nativeTheme, session, shell, WebContentsView, type BrowserWindow } from 'electron';
+import {
+  app,
+  clipboard,
+  Menu,
+  nativeTheme,
+  session,
+  shell,
+  WebContentsView,
+  type BrowserWindow,
+  type MenuItemConstructorOptions,
+} from 'electron';
 import type {
   BryfoAppearance,
   BryfoSkin,
@@ -11,13 +21,19 @@ import type {
   WorkspaceConfig,
 } from '../shared/types';
 import type { LocalRuntimeManager } from './localRuntime';
-import { classifyNavigation } from './navigationGuard';
+import { classifyNavigation, isAllowedExternalUrl } from './navigationGuard';
 import { formatHostPort } from './serverDiscovery';
 import type { DesktopConfigStore } from './store';
 import type { DesktopOAuthCoordinator } from './oauthCoordinator';
 
 export const SHELL_RAIL_WIDTH = 56;
 export const SHELL_TITLEBAR_HEIGHT = 36;
+
+const ALLOWED_PERMISSIONS = new Set([
+  'notifications',
+  'clipboard-sanitized-write',
+  'fullscreen',
+]);
 
 export function computeRailVisible(
   onboardingCompleted: boolean,
@@ -43,6 +59,27 @@ export function computeWorkspaceViewBounds(
     width: Math.max(0, contentBounds.width - x),
     height: Math.max(0, contentBounds.height - y),
   };
+}
+
+export function resolveSameOriginPath(baseUrl: string, relativePath?: string): string | null {
+  if (!relativePath) return null;
+  const candidate = relativePath.trim();
+  if (!candidate.startsWith('/') || candidate.startsWith('//') || candidate.startsWith('/\\')) {
+    return null;
+  }
+  try {
+    const base = new URL(baseUrl);
+    const dest = new URL(candidate, base.origin);
+    if (dest.protocol !== 'http:' && dest.protocol !== 'https:') {
+      return null;
+    }
+    if (dest.origin !== base.origin) {
+      return null;
+    }
+    return dest.toString();
+  } catch {
+    return null;
+  }
 }
 
 const VALID_SKINS = new Set<BryfoSkin>(['contrast', 'default', 'glass', 'mouve', 'brutalism']);
@@ -94,6 +131,7 @@ export class WorkspaceManager {
   private readonly views = new Map<string, ManagedWorkspaceView>();
   private readonly webContentsToWorkspace = new Map<number, string>();
   private readonly appearanceByWorkspace = new Map<string, BryfoAppearance>();
+  private readonly configuredPartitions = new Set<string>();
   private manualAppearancePref: { resolvedTheme?: 'light' | 'dark'; lang?: 'zh-CN' | 'en' } = {};
   private pendingCert: PendingCertDecision | null = null;
   private modalOverlayActive = false;
@@ -115,7 +153,12 @@ export class WorkspaceManager {
     this.onStateUpdated = opts.onStateUpdated;
 
     this.mainWindow.on('resize', () => this.layoutActiveView());
+    this.mainWindow.on('maximize', () => this.layoutActiveView());
+    this.mainWindow.on('unmaximize', () => this.layoutActiveView());
+    this.mainWindow.on('enter-full-screen', () => this.layoutActiveView());
+    this.mainWindow.on('leave-full-screen', () => this.layoutActiveView());
     this.hibernateTimer = setInterval(() => this.sweepInactiveViews(), 60_000);
+    this.hibernateTimer.unref?.();
   }
 
   getWorkspaceIdForWebContents(webContentsId: number): string | undefined {
@@ -208,6 +251,7 @@ export class WorkspaceManager {
   }
 
   detachAllViews(): void {
+    if (this.mainWindow.isDestroyed()) return;
     for (const entry of this.views.values()) {
       try {
         this.mainWindow.contentView.removeChildView(entry.view);
@@ -222,6 +266,74 @@ export class WorkspaceManager {
     this.layoutActiveView();
   }
 
+  private configureSessionSecurity(partition: string, ws: WorkspaceConfig): void {
+    if (this.configuredPartitions.has(partition)) return;
+    this.configuredPartitions.add(partition);
+
+    const ses = session.fromPartition(partition);
+    ses.setPermissionRequestHandler((_webContents, permission, callback) => {
+      callback(ALLOWED_PERMISSIONS.has(permission));
+    });
+    ses.setPermissionCheckHandler((_webContents, permission) => {
+      return ALLOWED_PERMISSIONS.has(permission);
+    });
+
+    // Honor pinned self-signed certs for both WebContentsView and MigrationCoordinator ses.fetch().
+    if (ws.kind !== 'cloud') {
+      let wsHostPort = '';
+      try {
+        wsHostPort = formatHostPort(ws.url);
+      } catch {
+        wsHostPort = '';
+      }
+      const wsHostname = (() => {
+        try {
+          return new URL(ws.url).hostname.toLowerCase();
+        } catch {
+          return '';
+        }
+      })();
+      ses.setCertificateVerifyProc((request, callback) => {
+        if (request.verificationResult === 'net::OK') {
+          callback(0);
+          return;
+        }
+        const fp = request.certificate?.fingerprint || '';
+        const reqHost = (request.hostname || '').toLowerCase();
+        if (fp && reqHost && reqHost === wsHostname && wsHostPort && this.store.isCertTrusted(wsHostPort, fp)) {
+          callback(0);
+          return;
+        }
+        if (fp && reqHost) {
+          const trusted = this.store.getData().trustedCerts.some(
+            (pin) =>
+              pin.hostPort.toLowerCase().startsWith(`${reqHost}:`) &&
+              pin.fingerprintSha256.toLowerCase() === fp.toLowerCase(),
+          );
+          if (trusted) {
+            callback(0);
+            return;
+          }
+        }
+        // Defer to Chromium default verification result.
+        callback(-3);
+      });
+    }
+  }
+
+  private rejectPendingCert(): void {
+    if (!this.pendingCert) return;
+    const prev = this.pendingCert;
+    this.pendingCert = null;
+    for (const cb of prev.callbacks) {
+      try {
+        cb(false);
+      } catch {
+        // ignore callback error
+      }
+    }
+  }
+
   private ensureView(ws: WorkspaceConfig): ManagedWorkspaceView {
     const existing = this.views.get(ws.id);
     if (existing) {
@@ -230,6 +342,7 @@ export class WorkspaceManager {
     }
 
     const partition = `persist:bryfo-${ws.id}`;
+    this.configureSessionSecurity(partition, ws);
 
     const view = new WebContentsView({
       webPreferences: {
@@ -261,12 +374,62 @@ export class WorkspaceManager {
         });
     });
 
+    wc.on('context-menu', (_event, params) => {
+      if (this.mainWindow.isDestroyed() || wc.isDestroyed()) return;
+      const isZh = this.getActiveAppearance().lang === 'zh-CN';
+      const template: MenuItemConstructorOptions[] = [];
+
+      if (params.misspelledWord && params.dictionarySuggestions.length > 0) {
+        for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
+          template.push({
+            label: suggestion,
+            click: () => {
+              if (!wc.isDestroyed()) wc.replaceMisspelling(suggestion);
+            },
+          });
+        }
+        template.push({ type: 'separator' });
+      }
+
+      if (params.linkURL && isAllowedExternalUrl(params.linkURL)) {
+        template.push({
+          label: isZh ? '在浏览器中打开链接' : 'Open Link in Browser',
+          click: () => void shell.openExternal(params.linkURL),
+        });
+        template.push({
+          label: isZh ? '复制链接地址' : 'Copy Link Address',
+          click: () => clipboard.writeText(params.linkURL),
+        });
+        template.push({ type: 'separator' });
+      }
+
+      if (params.isEditable) {
+        template.push(
+          { label: isZh ? '剪切' : 'Cut', role: 'cut', enabled: params.editFlags.canCut },
+          { label: isZh ? '复制' : 'Copy', role: 'copy', enabled: params.editFlags.canCopy },
+          { label: isZh ? '粘贴' : 'Paste', role: 'paste', enabled: params.editFlags.canPaste },
+          { type: 'separator' },
+          { label: isZh ? '全选' : 'Select All', role: 'selectAll', enabled: params.editFlags.canSelectAll },
+        );
+      } else if (params.selectionText) {
+        template.push(
+          { label: isZh ? '复制' : 'Copy', role: 'copy' },
+          { label: isZh ? '全选' : 'Select All', role: 'selectAll' },
+        );
+      }
+
+      if (template.length > 0) {
+        Menu.buildFromTemplate(template).popup({ window: this.mainWindow });
+      }
+    });
+
     wc.setWindowOpenHandler(({ url }) => {
       const decision = classifyNavigation(url, ws.url);
       if (decision.action === 'open_external') {
         void shell.openExternal(decision.url);
-      } else if (decision.action === 'allow') {
-        void wc.loadURL(url);
+      } else if (decision.action === 'allow' && isAllowedExternalUrl(url)) {
+        // Open target="_blank" externally so unsaved compose drafts are never destroyed.
+        void shell.openExternal(url);
       }
       return { action: 'deny' };
     });
@@ -280,7 +443,22 @@ export class WorkspaceManager {
       }
     });
 
+    wc.on('will-redirect', (event, url) => {
+      const decision = classifyNavigation(url, ws.url);
+      if (decision.action === 'allow') return;
+      event.preventDefault();
+      if (decision.action === 'open_external') {
+        void shell.openExternal(decision.url);
+      }
+    });
+
     wc.on('certificate-error', (event, url, errorCode, certificate, callback) => {
+      // Never weaken TLS or trust pins for official Cloud workspaces.
+      if (ws.kind === 'cloud') {
+        callback(false);
+        return;
+      }
+
       let hostPort = '';
       try {
         hostPort = formatHostPort(url);
@@ -295,12 +473,6 @@ export class WorkspaceManager {
         return;
       }
 
-      // Only prompt for self-hosted/local workspaces; never weaken TLS for official Cloud.
-      if (ws.kind === 'cloud') {
-        callback(false);
-        return;
-      }
-
       event.preventDefault();
       if (
         this.pendingCert &&
@@ -310,6 +482,9 @@ export class WorkspaceManager {
         this.pendingCert.callbacks.push(callback);
         return;
       }
+
+      // Reject any previous pending certificate prompt before replacing it so callbacks never hang.
+      this.rejectPendingCert();
 
       const requestId = crypto.randomBytes(8).toString('hex');
       this.pendingCert = {
@@ -364,8 +539,10 @@ export class WorkspaceManager {
       httpOnly: true,
       sameSite: 'lax',
     });
-    const dest = navigatePath && navigatePath.startsWith('/') ? new URL(navigatePath, activeUrl).toString() : activeUrl;
-    await view.webContents.loadURL(dest);
+    const dest = resolveSameOriginPath(activeUrl, navigatePath) ?? activeUrl;
+    if (!view.webContents.isDestroyed()) {
+      await view.webContents.loadURL(dest);
+    }
   }
 
   async refreshLocalWorkspace(): Promise<void> {
@@ -389,7 +566,11 @@ export class WorkspaceManager {
       });
     }
     for (const cb of current.callbacks) {
-      cb(trust);
+      try {
+        cb(trust);
+      } catch {
+        // ignore closed callback
+      }
     }
     this.modalOverlayActive = false;
     this.layoutActiveView();
@@ -398,7 +579,7 @@ export class WorkspaceManager {
   }
 
   activateWorkspace(workspaceId: string, navigatePath?: string): void {
-    if (!workspaceId) return;
+    if (!workspaceId || this.mainWindow.isDestroyed()) return;
     const ws = this.store.getWorkspace(workspaceId);
     if (!ws) return;
     this.store.setActiveWorkspace(workspaceId);
@@ -421,19 +602,15 @@ export class WorkspaceManager {
       this.attachAndSizeView(managed.view);
     }
 
+    const safeDest = resolveSameOriginPath(ws.url, navigatePath);
     if (ws.kind === 'local') {
-      if (isFreshView || !this.localRuntime?.isRunning() || (navigatePath && navigatePath.startsWith('/'))) {
+      if (isFreshView || !this.localRuntime?.isRunning() || Boolean(safeDest)) {
         void this.ensureLocalSessionAndLoad(ws, managed.view, navigatePath).catch(() => {
           this.onStateUpdated();
         });
       }
-    } else if (navigatePath && navigatePath.startsWith('/')) {
-      try {
-        const dest = new URL(navigatePath, ws.url).toString();
-        void managed.view.webContents.loadURL(dest);
-      } catch {
-        // ignore invalid relative path
-      }
+    } else if (safeDest) {
+      void managed.view.webContents.loadURL(safeDest);
     }
 
     this.syncWindowBackground(this.getActiveAppearance());
@@ -441,6 +618,7 @@ export class WorkspaceManager {
   }
 
   private attachAndSizeView(view: WebContentsView): void {
+    if (this.mainWindow.isDestroyed()) return;
     const children = this.mainWindow.contentView.children;
     if (!children.includes(view)) {
       this.mainWindow.contentView.addChildView(view);
@@ -450,6 +628,7 @@ export class WorkspaceManager {
   }
 
   layoutActiveView(): void {
+    if (this.mainWindow.isDestroyed()) return;
     if (!this.store.isOnboardingCompleted() || this.modalOverlayActive || this.pendingCert) {
       this.detachAllViews();
       return;
@@ -462,6 +641,16 @@ export class WorkspaceManager {
 
   reloadActiveWorkspace(): void {
     const activeId = this.store.getActiveWorkspaceId();
+    const ws = this.store.getWorkspace(activeId);
+    if (ws?.kind === 'local' && this.localRuntime && !this.localRuntime.isRunning()) {
+      void this.localRuntime
+        .restart(this.store.getSettings().localPort)
+        .then(() => this.refreshLocalWorkspace())
+        .catch(() => {
+          this.onStateUpdated();
+        });
+      return;
+    }
     const active = this.views.get(activeId);
     if (active) {
       active.view.webContents.reload();
@@ -471,23 +660,39 @@ export class WorkspaceManager {
   }
 
   removeWorkspace(workspaceId: string): boolean {
+    const removed = this.store.removeWorkspace(workspaceId);
+    if (!removed) return false;
+
+    this.oauth.clearWorkspace(workspaceId);
     const existing = this.views.get(workspaceId);
     if (existing) {
-      try {
-        this.mainWindow.contentView.removeChildView(existing.view);
-      } catch {
-        // ignore
+      if (!this.mainWindow.isDestroyed()) {
+        try {
+          this.mainWindow.contentView.removeChildView(existing.view);
+        } catch {
+          // ignore
+        }
       }
       this.webContentsToWorkspace.delete(existing.view.webContents.id);
-      existing.view.webContents.close();
+      if (!existing.view.webContents.isDestroyed()) {
+        existing.view.webContents.close();
+      }
       this.views.delete(workspaceId);
     }
     this.appearanceByWorkspace.delete(workspaceId);
-    const removed = this.store.removeWorkspace(workspaceId);
-    if (removed) {
-      this.activateWorkspace(this.store.getActiveWorkspaceId());
+
+    const partition = `persist:bryfo-${workspaceId}`;
+    this.configuredPartitions.delete(partition);
+    try {
+      void session.fromPartition(partition).clearStorageData().catch(() => {
+        // best-effort storage cleanup
+      });
+    } catch {
+      // ignore session cleanup failure
     }
-    return removed;
+
+    this.activateWorkspace(this.store.getActiveWorkspaceId());
+    return true;
   }
 
   async startDesktopOAuth(webContentsId: number, payload: DesktopOAuthStartPayload): Promise<void> {
@@ -504,12 +709,24 @@ export class WorkspaceManager {
     if (!resolved) return false;
     this.activateWorkspace(resolved.workspaceId);
     const managed = this.views.get(resolved.workspaceId);
-    if (managed) {
-      managed.view.webContents.send('bryfo:oauth-done', resolved.payload satisfies DesktopOAuthDonePayload);
+    if (managed && !managed.view.webContents.isDestroyed()) {
+      const wc = managed.view.webContents;
+      const payload: DesktopOAuthDonePayload = resolved.payload;
+      if (wc.isLoading()) {
+        wc.once('did-finish-load', () => {
+          if (!wc.isDestroyed()) {
+            wc.send('bryfo:oauth-done', payload);
+          }
+        });
+      } else {
+        wc.send('bryfo:oauth-done', payload);
+      }
     }
-    if (this.mainWindow.isMinimized()) this.mainWindow.restore();
-    this.mainWindow.show();
-    this.mainWindow.focus();
+    if (!this.mainWindow.isDestroyed()) {
+      if (this.mainWindow.isMinimized()) this.mainWindow.restore();
+      this.mainWindow.show();
+      this.mainWindow.focus();
+    }
     return true;
   }
 
@@ -522,13 +739,17 @@ export class WorkspaceManager {
     for (const [id, entry] of this.views) {
       if (id === activeId) continue;
       if (entry.lastActiveAt < cutoff) {
-        try {
-          this.mainWindow.contentView.removeChildView(entry.view);
-        } catch {
-          // ignore
+        if (!this.mainWindow.isDestroyed()) {
+          try {
+            this.mainWindow.contentView.removeChildView(entry.view);
+          } catch {
+            // ignore
+          }
         }
         this.webContentsToWorkspace.delete(entry.view.webContents.id);
-        entry.view.webContents.close();
+        if (!entry.view.webContents.isDestroyed()) {
+          entry.view.webContents.close();
+        }
         this.views.delete(id);
         changed = true;
       }
@@ -543,13 +764,18 @@ export class WorkspaceManager {
       clearInterval(this.hibernateTimer);
       this.hibernateTimer = null;
     }
+    this.rejectPendingCert();
     for (const entry of this.views.values()) {
-      try {
-        this.mainWindow.contentView.removeChildView(entry.view);
-      } catch {
-        // ignore
+      if (!this.mainWindow.isDestroyed()) {
+        try {
+          this.mainWindow.contentView.removeChildView(entry.view);
+        } catch {
+          // ignore
+        }
       }
-      entry.view.webContents.close();
+      if (!entry.view.webContents.isDestroyed()) {
+        entry.view.webContents.close();
+      }
     }
     this.views.clear();
     this.webContentsToWorkspace.clear();

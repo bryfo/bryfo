@@ -38,6 +38,7 @@ export interface DesktopMigrationSummary {
   messages_imported: number;
   messages_skipped: number;
   messages_failed: number;
+  omitted_remote_attachments?: number;
 }
 
 export interface MigrationSourceInspectResult {
@@ -46,6 +47,8 @@ export interface MigrationSourceInspectResult {
   displayName?: string;
   totpEnabled?: boolean;
   hasPassword?: boolean;
+  hasPasskeys?: boolean;
+  hasOidc?: boolean;
   error?: string;
 }
 
@@ -87,6 +90,23 @@ export interface TrustedCertPin {
   trustedAt: string;
 }
 
+export interface WindowBounds {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+  maximized?: boolean;
+}
+
+export interface DesktopUpdateState {
+  status: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'not-available' | 'error';
+  version?: string;
+  percent?: number;
+  releaseUrl?: string;
+  message?: string;
+  canAutoInstall?: boolean;
+}
+
 export interface DesktopSettings {
   localPort: number;
   hibernateAfterMinutes: number;
@@ -102,6 +122,7 @@ export interface DesktopStoreData {
   workspaces: WorkspaceConfig[];
   trustedCerts: TrustedCertPin[];
   settings: DesktopSettings;
+  windowBounds?: WindowBounds;
 }
 
 export interface DiscoveryResult {
@@ -167,6 +188,8 @@ export interface ShellStateSnapshot {
   onboardingCompleted: boolean;
   railVisible: boolean;
   windowMaximized: boolean;
+  windowFullScreen: boolean;
+  updateState: DesktopUpdateState;
   workspaces: WorkspaceConfig[];
   activeWorkspaceId: string;
   settings: DesktopSettings;
@@ -204,7 +227,12 @@ export interface BryfoShellBridge {
   setModalOverlayActive(active: boolean): Promise<void>;
   inspectMigrationSource(workspaceId: string): Promise<MigrationSourceInspectResult>;
   startWorkspaceMigration(req: DesktopMigrationRequest): Promise<DesktopMigrationSummary>;
+  cancelMigration(): Promise<boolean>;
   onMigrationProgress(cb: (progress: MigrationProgress) => void): () => void;
+  checkForUpdates(): Promise<DesktopUpdateState>;
+  downloadUpdate(): Promise<void>;
+  quitAndInstallUpdate(): Promise<void>;
+  openReleasePage(url?: string): Promise<void>;
   windowMinimize(): Promise<void>;
   windowToggleMaximize(): Promise<void>;
   windowClose(): Promise<void>;
