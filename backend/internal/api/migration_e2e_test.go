@@ -248,7 +248,7 @@ func TestMigrationExportAndRestoreFullHTTPFlow(t *testing.T) {
 		t.Fatalf("POST /account/export content-disposition=%q, want bryfo-config-", cd)
 	}
 
-	uploadRestore := func(data []byte, pass string) (int, []byte) {
+	uploadRestore := func(data []byte, pass, stepUp string) (int, []byte) {
 		t.Helper()
 		var buf bytes.Buffer
 		mw := multipart.NewWriter(&buf)
@@ -274,6 +274,9 @@ func TestMigrationExportAndRestoreFullHTTPFlow(t *testing.T) {
 		}
 		req.Header.Set("Content-Type", mw.FormDataContentType())
 		req.Header.Set("Origin", ts.URL)
+		if stepUp != "" {
+			req.Header.Set(auth.StepUpHeaderName, stepUp)
+		}
 		res, err := client.Do(req)
 		if err != nil {
 			t.Fatalf("POST /account/restore: %v", err)
@@ -283,8 +286,16 @@ func TestMigrationExportAndRestoreFullHTTPFlow(t *testing.T) {
 		return res.StatusCode, out
 	}
 
-	// 4. POST /api/v1/account/restore with wrong passphrase -> 400 INVALID_MIGRATION_PASSPHRASE.
-	status, b = uploadRestore(archiveBytes, "WrongPassphrase99")
+	// 4a. POST /api/v1/account/restore without Step-Up token -> 403 STEP_UP_REQUIRED.
+	status, b = uploadRestore(archiveBytes, passphrase, "")
+	errResp.Code = ""
+	_ = json.Unmarshal(b, &errResp)
+	if status != http.StatusForbidden || errResp.Code != "STEP_UP_REQUIRED" {
+		t.Fatalf("missing step-up restore: status=%d code=%s body=%s", status, errResp.Code, string(b))
+	}
+
+	// 4b. POST /api/v1/account/restore with wrong passphrase -> 400 INVALID_MIGRATION_PASSPHRASE.
+	status, b = uploadRestore(archiveBytes, "WrongPassphrase99", stepToken)
 	errResp.Code = ""
 	_ = json.Unmarshal(b, &errResp)
 	if status != http.StatusBadRequest || errResp.Code != "INVALID_MIGRATION_PASSPHRASE" {
@@ -306,7 +317,7 @@ func TestMigrationExportAndRestoreFullHTTPFlow(t *testing.T) {
 	}
 
 	// 5. POST /api/v1/account/restore with correct passphrase -> 200, credentials_unlocked == true, config restored.
-	status, b = uploadRestore(archiveBytes, passphrase)
+	status, b = uploadRestore(archiveBytes, passphrase, stepToken)
 	if status != http.StatusOK {
 		t.Fatalf("correct passphrase restore: status=%d body=%s", status, string(b))
 	}

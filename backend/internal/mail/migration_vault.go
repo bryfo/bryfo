@@ -26,9 +26,9 @@ const (
 	minMigrationPassphraseRunes = 12
 
 	// Upper bounds enforced when decrypting untrusted envelopes to prevent KDF DoS.
-	maxMigrationVaultTime      = uint32(16)
-	maxMigrationVaultMemoryKiB = uint32(512 * 1024)
-	maxMigrationVaultThreads   = uint8(16)
+	maxMigrationVaultTime      = uint32(6)
+	maxMigrationVaultMemoryKiB = uint32(128 * 1024)
+	maxMigrationVaultThreads   = uint8(4)
 )
 
 var (

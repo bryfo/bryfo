@@ -9,13 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/mail"
+	"net/url"
 	"os"
 	"path"
 	"strings"
 	"time"
 
+	"bryfo/internal/billing"
 	"bryfo/internal/dbx"
+	"bryfo/internal/netguard"
+	"bryfo/internal/privacy"
 
 	"github.com/google/uuid"
 )
@@ -29,6 +34,15 @@ const (
 	migrationBundleVersion    = 1
 	maxMigrationJSONEntrySize = int64(64 << 20) // 64 MiB cap for bundle/metadata JSON entries
 	maxMigrationVaultSize     = int64(16 << 20) // 16 MiB cap for encrypted vault envelope
+
+	// Upper bounds enforced on bryfo_bundle.json collections during restore.
+	maxRestoreAccounts    = 100
+	maxRestoreLabels      = 500
+	maxRestoreRules       = 500
+	maxRestoreTemplates   = 500
+	maxRestoreContacts    = 10000
+	maxRestoreNotes       = 5000
+	maxRestoreSenderLists = 10000
 )
 
 type MigrationExportOptions struct {
@@ -44,6 +58,9 @@ type MigrationRestoreOptions struct {
 	SkipCredentials bool
 	MaxMessages     int   // default 2000; local mode caller can pass 50000
 	MaxArchiveBytes int64 // default 256<<20; local mode caller can pass 2<<30
+	// AllowPrivateAI permits private/loopback BYOK base URLs ONLY when explicitly enabled
+	// (e.g. local mode with AI_ALLOW_PRIVATE_ENDPOINTS=true). Must stay false in cloud and self_hosted.
+	AllowPrivateAI bool
 }
 
 type MigrationRestoreSummary struct {
@@ -69,6 +86,24 @@ type MigrationRestoreSummary struct {
 	MessagesImported            int      `json:"messages_imported"`
 	MessagesSkipped             int      `json:"messages_skipped"`
 	MessagesFailed              int      `json:"messages_failed"`
+	OmittedRemoteAttachments    int      `json:"omitted_remote_attachments"`
+	Warnings                    []string `json:"warnings,omitempty"`
+}
+
+// PreparedMigrationExport holds all preflighted metadata and encrypted vault envelope so HTTP
+// handlers can fail with proper JSON error status codes before sending HTTP 200 ZIP bytes.
+type PreparedMigrationExport struct {
+	svc                               *Service
+	userID                            uuid.UUID
+	scope                             ExportScope
+	nowUTC                            time.Time
+	bundle                            *migrationBundle
+	vaultEnv                          *MigrationVaultEnvelope
+	accounts                          []Account
+	folders                           []Folder
+	labels                            []Label
+	legacyContacts                    []Contact
+	EstimatedOmittedRemoteAttachments int
 }
 
 type migrationBundle struct {
@@ -233,20 +268,29 @@ func normalizeJSONArray(raw json.RawMessage) json.RawMessage {
 }
 
 func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UUID, w io.Writer, opts MigrationExportOptions) error {
+	prepared, err := s.PrepareUserMigrationExport(ctx, userID, opts)
+	if err != nil {
+		return err
+	}
+	_, err = prepared.WriteTo(ctx, w)
+	return err
+}
+
+func (s *Service) PrepareUserMigrationExport(ctx context.Context, userID uuid.UUID, opts MigrationExportOptions) (*PreparedMigrationExport, error) {
 	if s.db == nil {
-		return fmt.Errorf("mail.ExportUserMigrationArchive: db unavailable")
+		return nil, fmt.Errorf("mail.ExportUserMigrationArchive: db unavailable")
 	}
 	scope := opts.Scope
 	if scope == "" {
 		scope = ExportScopeFull
 	}
 	if scope != ExportScopeFull && scope != ExportScopeConfigOnly {
-		return fmt.Errorf("mail.ExportUserMigrationArchive: unsupported scope %q", scope)
+		return nil, fmt.Errorf("mail.ExportUserMigrationArchive: unsupported scope %q", scope)
 	}
 	// Validate passphrase BEFORE writing any ZIP headers/bytes so HTTP callers can return 400 cleanly.
 	if opts.IncludeCredentials {
 		if err := ValidateMigrationPassphrase(opts.Passphrase); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
@@ -277,7 +321,7 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 		up.SettingsJSON = normalizeJSONObject(settingsRaw)
 		bundle.User = &up
 	} else if !dbx.IsNoRows(err) {
-		return fmt.Errorf("mail.ExportUserMigrationArchive: query user: %w", err)
+		return nil, fmt.Errorf("mail.ExportUserMigrationArchive: query user: %w", err)
 	}
 
 	// 2. Mail accounts (redacted config shells; NEVER export secret_enc into bryfo_bundle.json)
@@ -292,7 +336,7 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 		ORDER BY created_at ASC
 	`, userID)
 	if err != nil {
-		return fmt.Errorf("mail.ExportUserMigrationArchive: query accounts: %w", err)
+		return nil, fmt.Errorf("mail.ExportUserMigrationArchive: query accounts: %w", err)
 	}
 	defer accRows.Close()
 	for accRows.Next() {
@@ -308,7 +352,7 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 			&ma.Username, &ma.ServerSavesSent, &ma.ColorHex, &ma.SignatureHTML, &ma.SignatureText,
 			&aliasesRaw, &ma.UndoSendSeconds, &secretVer, &secretEnc,
 		); err != nil {
-			return err
+			return nil, err
 		}
 		ma.SendAsAliases = normalizeJSONArray(aliasesRaw)
 		bundle.Accounts = append(bundle.Accounts, ma)
@@ -328,7 +372,7 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 		}
 	}
 	if err := accRows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 
 	// 3. Labels
@@ -340,19 +384,19 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 		ORDER BY name ASC
 	`, userID)
 	if err != nil {
-		return fmt.Errorf("mail.ExportUserMigrationArchive: query labels: %w", err)
+		return nil, fmt.Errorf("mail.ExportUserMigrationArchive: query labels: %w", err)
 	}
 	defer lblRows.Close()
 	for lblRows.Next() {
 		var l migrationLabel
 		if err := lblRows.Scan(&l.ID, &l.Name, &l.ColorHex, &l.IMAPKeyword); err != nil {
-			return err
+			return nil, err
 		}
 		bundle.Labels = append(bundle.Labels, l)
 		labelNameByID[l.ID.String()] = l.Name
 	}
 	if err := lblRows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 
 	// 4. Mail rules (normalize label UUID references by attaching label_name)
@@ -363,7 +407,7 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 		ORDER BY priority ASC, created_at ASC
 	`, userID)
 	if err != nil {
-		return fmt.Errorf("mail.ExportUserMigrationArchive: query rules: %w", err)
+		return nil, fmt.Errorf("mail.ExportUserMigrationArchive: query rules: %w", err)
 	}
 	defer ruleRows.Close()
 	for ruleRows.Next() {
@@ -373,14 +417,14 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 			actRaw  json.RawMessage
 		)
 		if err := ruleRows.Scan(&r.Name, &r.Priority, &r.Enabled, &r.MatchMode, &condRaw, &actRaw); err != nil {
-			return err
+			return nil, err
 		}
 		r.Conditions = normalizeJSONArray(condRaw)
 		r.Actions = annotateRuleActionsForExport(normalizeJSONArray(actRaw), labelNameByID)
 		bundle.Rules = append(bundle.Rules, r)
 	}
 	if err := ruleRows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 
 	// 5. Templates
@@ -391,18 +435,18 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 		ORDER BY created_at ASC
 	`, userID)
 	if err != nil {
-		return fmt.Errorf("mail.ExportUserMigrationArchive: query templates: %w", err)
+		return nil, fmt.Errorf("mail.ExportUserMigrationArchive: query templates: %w", err)
 	}
 	defer tplRows.Close()
 	for tplRows.Next() {
 		var tpl migrationTemplate
 		if err := tplRows.Scan(&tpl.Name, &tpl.Subject, &tpl.BodyHTML); err != nil {
-			return err
+			return nil, err
 		}
 		bundle.Templates = append(bundle.Templates, tpl)
 	}
 	if err := tplRows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 
 	// 6. Contacts
@@ -413,18 +457,18 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 		ORDER BY interaction_count DESC, email ASC
 	`, userID)
 	if err != nil {
-		return fmt.Errorf("mail.ExportUserMigrationArchive: query contacts: %w", err)
+		return nil, fmt.Errorf("mail.ExportUserMigrationArchive: query contacts: %w", err)
 	}
 	defer contactRows.Close()
 	for contactRows.Next() {
 		var c migrationContact
 		if err := contactRows.Scan(&c.Email, &c.DisplayName, &c.InteractionCount, &c.LastContactedAt, &c.Notes); err != nil {
-			return err
+			return nil, err
 		}
 		bundle.Contacts = append(bundle.Contacts, c)
 	}
 	if err := contactRows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 
 	// 7. Trusted senders
@@ -435,18 +479,18 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 		ORDER BY created_at ASC
 	`, userID)
 	if err != nil {
-		return fmt.Errorf("mail.ExportUserMigrationArchive: query trusted senders: %w", err)
+		return nil, fmt.Errorf("mail.ExportUserMigrationArchive: query trusted senders: %w", err)
 	}
 	defer tsRows.Close()
 	for tsRows.Next() {
 		var ts migrationTrustedSender
 		if err := tsRows.Scan(&ts.SenderPattern); err != nil {
-			return err
+			return nil, err
 		}
 		bundle.TrustedSenders = append(bundle.TrustedSenders, ts)
 	}
 	if err := tsRows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 
 	// 8. Screener senders
@@ -457,18 +501,18 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 		ORDER BY created_at ASC
 	`, userID)
 	if err != nil {
-		return fmt.Errorf("mail.ExportUserMigrationArchive: query screener senders: %w", err)
+		return nil, fmt.Errorf("mail.ExportUserMigrationArchive: query screener senders: %w", err)
 	}
 	defer scRows.Close()
 	for scRows.Next() {
 		var sc migrationScreenerSender
 		if err := scRows.Scan(&sc.SenderMatch, &sc.Decision, &sc.DisplayName, &sc.SampleSubj); err != nil {
-			return err
+			return nil, err
 		}
 		bundle.ScreenerSenders = append(bundle.ScreenerSenders, sc)
 	}
 	if err := scRows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 
 	// 9. Unsubscribed senders
@@ -479,18 +523,18 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 		ORDER BY unsubscribed_at ASC
 	`, userID)
 	if err != nil {
-		return fmt.Errorf("mail.ExportUserMigrationArchive: query unsubscribed senders: %w", err)
+		return nil, fmt.Errorf("mail.ExportUserMigrationArchive: query unsubscribed senders: %w", err)
 	}
 	defer unsubRows.Close()
 	for unsubRows.Next() {
 		var u migrationUnsubscribedSender
 		if err := unsubRows.Scan(&u.SenderEmail, &u.Method, &u.UnsubscribedAt); err != nil {
-			return err
+			return nil, err
 		}
 		bundle.UnsubscribedSenders = append(bundle.UnsubscribedSenders, u)
 	}
 	if err := unsubRows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 
 	// 10. Personal privacy overlay
@@ -508,7 +552,7 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 		privCfg.CustomRulesJSON = normalizeJSONArray(customRulesRaw)
 		bundle.Privacy = &privCfg
 	} else if !dbx.IsNoRows(err) {
-		return fmt.Errorf("mail.ExportUserMigrationArchive: query privacy config: %w", err)
+		return nil, fmt.Errorf("mail.ExportUserMigrationArchive: query privacy config: %w", err)
 	}
 
 	// 11. User AI config (NEVER export byok_api_key_enc into bryfo_bundle.json)
@@ -532,7 +576,7 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 	); err == nil {
 		bundle.AIConfig = &aiCfg
 	} else if !dbx.IsNoRows(err) {
-		return fmt.Errorf("mail.ExportUserMigrationArchive: query ai config: %w", err)
+		return nil, fmt.Errorf("mail.ExportUserMigrationArchive: query ai config: %w", err)
 	}
 
 	// 12. Mail notes (join threads + mail_accounts)
@@ -545,18 +589,18 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 		ORDER BY n.created_at ASC
 	`, userID)
 	if err != nil {
-		return fmt.Errorf("mail.ExportUserMigrationArchive: query mail notes: %w", err)
+		return nil, fmt.Errorf("mail.ExportUserMigrationArchive: query mail notes: %w", err)
 	}
 	defer noteRows.Close()
 	for noteRows.Next() {
 		var n migrationNote
 		if err := noteRows.Scan(&n.AccountEmail, &n.ThreadKey, &n.Content, &n.Color, &n.IsPinned); err != nil {
-			return err
+			return nil, err
 		}
 		bundle.Notes = append(bundle.Notes, n)
 	}
 	if err := noteRows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 
 	// Build encrypted credentials vault if requested.
@@ -591,32 +635,75 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 				}
 			}
 		} else if !dbx.IsNoRows(err) {
-			return fmt.Errorf("mail.ExportUserMigrationArchive: query alias config: %w", err)
+			return nil, fmt.Errorf("mail.ExportUserMigrationArchive: query alias config: %w", err)
 		}
 
 		vaultEnv, err = EncryptMigrationVault(vaultPayload, opts.Passphrase)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	// Legacy manifest collections for backwards compatibility.
 	accounts, err := s.ListAccounts(ctx, userID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	folders, err := s.ListFolders(ctx, userID, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	labels, err := s.ListLabels(ctx, userID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	legacyContacts, err := s.listAllContactsForExport(ctx, userID)
 	if err != nil {
-		return err
+		return nil, err
 	}
+
+	estOmitted := 0
+	if scope == ExportScopeFull {
+		var remoteMsgCount int
+		_ = s.db.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM messages
+			WHERE user_id = $1 AND COALESCE(raw_stored_remotely, FALSE) = TRUE
+			  AND (COALESCE(raw_blob_key, '') = '' OR (raw_cached_until IS NOT NULL AND raw_cached_until <= $2))
+		`, userID, nowUTC).Scan(&remoteMsgCount)
+		if remoteMsgCount > maxExportOnDemandFetches {
+			estOmitted = remoteMsgCount - maxExportOnDemandFetches
+		}
+	}
+
+	return &PreparedMigrationExport{
+		svc:                               s,
+		userID:                            userID,
+		scope:                             scope,
+		nowUTC:                            nowUTC,
+		bundle:                            bundle,
+		vaultEnv:                          vaultEnv,
+		accounts:                          accounts,
+		folders:                           folders,
+		labels:                            labels,
+		legacyContacts:                    legacyContacts,
+		EstimatedOmittedRemoteAttachments: estOmitted,
+	}, nil
+}
+
+// WriteTo streams the preflighted migration ZIP archive to w and returns the exact count of
+// remote-only attachments/messages omitted due to fetch limits or transient IMAP failures.
+func (p *PreparedMigrationExport) WriteTo(ctx context.Context, w io.Writer) (int, error) {
+	s := p.svc
+	userID := p.userID
+	scope := p.scope
+	nowUTC := p.nowUTC
+	bundle := p.bundle
+	vaultEnv := p.vaultEnv
+	accounts := p.accounts
+	folders := p.folders
+	labels := p.labels
+	legacyContacts := p.legacyContacts
 
 	zw := zip.NewWriter(w)
 	writeJSONEntry := func(name string, v any) error {
@@ -630,6 +717,7 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 	}
 
 	metas := make([]migrationMsgMeta, 0)
+	omittedRemoteAttachments := 0
 	if scope == ExportScopeFull {
 		// Single bulk query for all message labels (no N+1).
 		labelsByMsg := make(map[uuid.UUID][]string)
@@ -642,22 +730,41 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 			ORDER BY l.name ASC
 		`, userID)
 		if mlErr != nil {
-			return fmt.Errorf("mail.ExportUserMigrationArchive: query message labels: %w", mlErr)
+			return omittedRemoteAttachments, fmt.Errorf("mail.ExportUserMigrationArchive: query message labels: %w", mlErr)
 		}
 		for mlRows.Next() {
 			var msgID uuid.UUID
 			var lName string
 			if err := mlRows.Scan(&msgID, &lName); err != nil {
 				mlRows.Close()
-				return err
+				return omittedRemoteAttachments, err
 			}
 			labelsByMsg[msgID] = append(labelsByMsg[msgID], lName)
 		}
 		if err := mlRows.Err(); err != nil {
 			mlRows.Close()
-			return err
+			return omittedRemoteAttachments, err
 		}
 		mlRows.Close()
+
+		// Bulk count uncached remote-only attachments per message (no N+1).
+		remoteOnlyAttsByMsg := make(map[uuid.UUID]int)
+		if raRows, raErr := s.db.Query(ctx, `
+			SELECT message_id, COUNT(*)
+			FROM attachments
+			WHERE user_id = $1 AND COALESCE(stored_remotely, FALSE) = TRUE
+			  AND (COALESCE(blob_key, '') = '' OR (cached_until IS NOT NULL AND cached_until <= $2))
+			GROUP BY message_id
+		`, userID, nowUTC); raErr == nil {
+			for raRows.Next() {
+				var msgID uuid.UUID
+				var cnt int
+				if raRows.Scan(&msgID, &cnt) == nil && cnt > 0 {
+					remoteOnlyAttsByMsg[msgID] = cnt
+				}
+			}
+			raRows.Close()
+		}
 
 		rows, err := s.db.Query(ctx, `
 			SELECT m.id, m.account_id, a.email, m.thread_id, t.thread_key,
@@ -677,13 +784,13 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 			ORDER BY m.account_id, m.sent_at ASC
 		`, userID)
 		if err != nil {
-			return fmt.Errorf("mail.ExportUserMigrationArchive: query messages: %w", err)
+			return omittedRemoteAttachments, fmt.Errorf("mail.ExportUserMigrationArchive: query messages: %w", err)
 		}
 		defer rows.Close()
 
 		mboxW, err := zw.Create("mail.mbox")
 		if err != nil {
-			return err
+			return omittedRemoteAttachments, err
 		}
 
 		unreachableAccounts := make(map[uuid.UUID]bool)
@@ -715,7 +822,7 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 				&draftAttIDs, &calRaw,
 				&meta.AICategory, &meta.SnoozedUntil, &meta.ScreenerStatus,
 			); err != nil {
-				return err
+				return omittedRemoteAttachments, err
 			}
 			_ = json.Unmarshal(toRaw, &meta.To)
 			_ = json.Unmarshal(ccRaw, &meta.Cc)
@@ -749,6 +856,11 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 				}
 			}
 			if len(rawBytes) == 0 {
+				if cnt := remoteOnlyAttsByMsg[meta.ID]; cnt > 0 {
+					omittedRemoteAttachments += cnt
+				} else if rawStoredRemotely {
+					omittedRemoteAttachments++
+				}
 				localAtts := s.loadLocalAttachmentsForExport(ctx, userID, meta.ID, draftAttIDs)
 				rawBytes = synthesizeRichRFC2822Message(
 					meta.FromName, meta.FromEmail, meta.To, meta.Cc,
@@ -762,52 +874,53 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 				envSender = "MAILER-DAEMON"
 			}
 			if _, err := fmt.Fprintf(mboxW, "From %s %s\n", envSender, meta.SentAt.UTC().Format(time.ANSIC)); err != nil {
-				return err
+				return omittedRemoteAttachments, err
 			}
 			if err := writeMboxEscapedMessage(mboxW, rawBytes); err != nil {
-				return err
+				return omittedRemoteAttachments, err
 			}
 			if _, err := io.WriteString(mboxW, "\n"); err != nil {
-				return err
+				return omittedRemoteAttachments, err
 			}
 		}
 		if err := rows.Err(); err != nil {
-			return err
+			return omittedRemoteAttachments, err
 		}
 	}
 
 	if err := writeJSONEntry("messages_metadata.json", metas); err != nil {
-		return err
+		return omittedRemoteAttachments, err
 	}
 	if err := writeJSONEntry("contacts.json", legacyContacts); err != nil {
-		return err
+		return omittedRemoteAttachments, err
 	}
 	if err := writeJSONEntry("bryfo_bundle.json", bundle); err != nil {
-		return err
+		return omittedRemoteAttachments, err
 	}
 	if vaultEnv != nil {
 		if err := writeJSONEntry("credentials_vault.json", vaultEnv); err != nil {
-			return err
+			return omittedRemoteAttachments, err
 		}
 	}
 
 	manifest := map[string]any{
-		"bundle_version":        migrationBundleVersion,
-		"scope":                 string(scope),
-		"has_credentials_vault": vaultEnv != nil,
-		"exported_at":           nowUTC,
-		"user_id":               userID,
-		"accounts":              accounts,
-		"folders":               folders,
-		"labels":                labels,
-		"messages_count":        len(metas),
-		"contacts_count":        len(legacyContacts),
+		"bundle_version":             migrationBundleVersion,
+		"scope":                      string(scope),
+		"has_credentials_vault":      vaultEnv != nil,
+		"omitted_remote_attachments": omittedRemoteAttachments,
+		"exported_at":                nowUTC,
+		"user_id":                    userID,
+		"accounts":                   accounts,
+		"folders":                    folders,
+		"labels":                     labels,
+		"messages_count":             len(metas),
+		"contacts_count":             len(legacyContacts),
 	}
 	if err := writeJSONEntry("manifest.json", manifest); err != nil {
-		return err
+		return omittedRemoteAttachments, err
 	}
 
-	return zw.Close()
+	return omittedRemoteAttachments, zw.Close()
 }
 
 func annotateRuleActionsForExport(raw json.RawMessage, labelNameByID map[string]string) json.RawMessage {
@@ -1070,6 +1183,127 @@ func (s *Service) ensureLocalFolderForRestore(ctx context.Context, userID, accou
 	return s.ensureLocalFolder(ctx, userID, accountID, role, remotePath, displayName)
 }
 
+func validateMigrationBundleBounds(bundle *migrationBundle) error {
+	if bundle == nil {
+		return nil
+	}
+	checks := []struct {
+		name  string
+		count int
+		max   int
+	}{
+		{"accounts", len(bundle.Accounts), maxRestoreAccounts},
+		{"labels", len(bundle.Labels), maxRestoreLabels},
+		{"rules", len(bundle.Rules), maxRestoreRules},
+		{"templates", len(bundle.Templates), maxRestoreTemplates},
+		{"contacts", len(bundle.Contacts), maxRestoreContacts},
+		{"notes", len(bundle.Notes), maxRestoreNotes},
+		{"trusted_senders", len(bundle.TrustedSenders), maxRestoreSenderLists},
+		{"screener_senders", len(bundle.ScreenerSenders), maxRestoreSenderLists},
+		{"unsubscribed_senders", len(bundle.UnsubscribedSenders), maxRestoreSenderLists},
+	}
+	for _, c := range checks {
+		if c.count > c.max {
+			return fmt.Errorf("%w: bundle %s count %d exceeds limit %d", ErrInvalidMigrationArchive, c.name, c.count, c.max)
+		}
+	}
+	return nil
+}
+
+func validateMigrationEndpointWithDNSTolerance(ctx context.Context, rawURL string, requireHTTPS, allowPrivate bool) (*url.URL, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return nil, fmt.Errorf("%w: empty url", ErrInvalidMigrationArchive)
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Hostname() == "" {
+		return nil, fmt.Errorf("%w: invalid url", ErrInvalidMigrationArchive)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if requireHTTPS {
+		if scheme != "https" {
+			return nil, fmt.Errorf("%w: https required", ErrInvalidMigrationArchive)
+		}
+	} else if scheme != "http" && scheme != "https" {
+		return nil, fmt.Errorf("%w: unsupported scheme %q", ErrInvalidMigrationArchive, u.Scheme)
+	}
+	if u.User != nil {
+		return nil, fmt.Errorf("%w: url userinfo is not allowed", ErrInvalidMigrationArchive)
+	}
+	if _, vErr := netguard.ValidateEndpointURL(ctx, trimmed, requireHTTPS, allowPrivate); vErr != nil {
+		if errors.Is(vErr, netguard.ErrBlockedAddress) || errors.Is(vErr, netguard.ErrInvalidTarget) {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidMigrationArchive, vErr)
+		}
+		// Allow pure DNS resolution errors in offline test environments; blocked literals/hostnames fail above.
+		var dnsErr *net.DNSError
+		if !errors.As(vErr, &dnsErr) {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidMigrationArchive, vErr)
+		}
+	}
+	return u, nil
+}
+
+func validateMigrationMailHostPort(ctx context.Context, host string, port int, allowPrivate bool) error {
+	trimmed := strings.TrimSpace(host)
+	if trimmed == "" {
+		return fmt.Errorf("%w: empty mail server host", ErrInvalidMigrationArchive)
+	}
+	if err := netguard.ValidateHostPort(ctx, trimmed, port, allowPrivate); err != nil {
+		if errors.Is(err, netguard.ErrBlockedAddress) || errors.Is(err, netguard.ErrInvalidTarget) {
+			return fmt.Errorf("%w: invalid mail server %s:%d: %v", ErrInvalidMigrationArchive, trimmed, port, err)
+		}
+		var dnsErr *net.DNSError
+		if !errors.As(err, &dnsErr) {
+			return fmt.Errorf("%w: invalid mail server %s:%d: %v", ErrInvalidMigrationArchive, trimmed, port, err)
+		}
+	}
+	return nil
+}
+
+func validateMigrationAliasConfig(ctx context.Context, provider, endpoint string, allowPrivate bool) (string, string, error) {
+	prov := strings.ToLower(strings.TrimSpace(provider))
+	if prov != "simplelogin" && prov != "addy" {
+		return "", "", fmt.Errorf("%w: unsupported alias provider %q", ErrInvalidMigrationArchive, provider)
+	}
+	ep := strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	if ep == "" {
+		ep = defaultAliasEndpoint(prov)
+	}
+	if _, err := validateMigrationEndpointWithDNSTolerance(ctx, ep, !allowPrivate, allowPrivate); err != nil {
+		return "", "", fmt.Errorf("%w: invalid alias endpoint: %v", ErrInvalidMigrationArchive, err)
+	}
+	return prov, ep, nil
+}
+
+func parseAndValidateMigrationPrivacyOverlay(p *migrationPrivacyConfig) (*privacy.UserPrivacyOverlay, error) {
+	var inAllow []string
+	if raw := bytes.TrimSpace(p.AllowlistJSON); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+		if err := json.Unmarshal(raw, &inAllow); err != nil {
+			return nil, fmt.Errorf("%w: invalid privacy allowlist_json", ErrInvalidMigrationArchive)
+		}
+	}
+	var inCustom []privacy.Rule
+	if raw := bytes.TrimSpace(p.CustomRulesJSON); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+		if err := json.Unmarshal(raw, &inCustom); err != nil {
+			return nil, fmt.Errorf("%w: invalid privacy custom_rules_json", ErrInvalidMigrationArchive)
+		}
+	}
+	mode := strings.ToLower(strings.TrimSpace(p.Mode))
+	if mode != "" && mode != privacy.ModeObfuscate && mode != privacy.ModePlaceholder {
+		mode = privacy.ModeObfuscate
+	}
+	validated, err := privacy.ValidateUserOverlay(&privacy.UserPrivacyOverlay{
+		Enabled:     p.Enabled,
+		Mode:        mode,
+		Allowlist:   inAllow,
+		CustomRules: inCustom,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid privacy overlay: %v", ErrInvalidMigrationArchive, err)
+	}
+	return validated, nil
+}
+
 func (s *Service) RestoreUserMigrationArchive(
 	ctx context.Context,
 	userID uuid.UUID,
@@ -1120,7 +1354,7 @@ func (s *Service) RestoreUserMigrationArchive(
 			return nil, fmt.Errorf("mail.RestoreUserMigrationArchive: read json: %w", err)
 		}
 		if int64(len(raw)) > limit {
-			return nil, errImportArchiveTooLarge
+			return nil, formatArchiveTooLargeErr(limit)
 		}
 		var bundle migrationBundle
 		if err := json.Unmarshal(raw, &bundle); err != nil {
@@ -1129,9 +1363,12 @@ func (s *Service) RestoreUserMigrationArchive(
 		if bundle.BundleVersion <= 0 {
 			return nil, fmt.Errorf("%w: missing bundle_version", ErrInvalidMigrationArchive)
 		}
+		if err := validateMigrationBundleBounds(&bundle); err != nil {
+			return nil, err
+		}
 		summary.Scope = string(bundle.Scope)
 		if opts.RestoreConfig {
-			state, err := s.restoreConfigDomains(ctx, userID, &bundle, nil, summary, true)
+			state, err := s.restoreConfigDomains(ctx, userID, &bundle, nil, opts, summary, true)
 			if err != nil {
 				return summary, err
 			}
@@ -1157,24 +1394,35 @@ func (s *Service) RestoreUserMigrationArchive(
 	}
 	defer releaseSlot()
 
-	// Spool ZIP to a restricted temp file so zip.OpenReader streams mail.mbox without buffering it in RAM.
-	tmpFile, err := os.CreateTemp("", "bryfo-restore-*.zip")
-	if err != nil {
-		return nil, fmt.Errorf("mail.RestoreUserMigrationArchive: create temp file: %w", err)
+	// Reuse caller-supplied regular *os.File directly to avoid double disk spooling (e.g. HTTP multipart upload).
+	var tmpPath string
+	if f, ok := r.(*os.File); ok {
+		if st, sErr := f.Stat(); sErr == nil && st.Mode().IsRegular() {
+			if st.Size() > opts.MaxArchiveBytes {
+				return nil, fmt.Errorf("mail.RestoreUserMigrationArchive: %w", formatArchiveTooLargeErr(opts.MaxArchiveBytes))
+			}
+			tmpPath = f.Name()
+		}
 	}
-	tmpPath := tmpFile.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-	_ = tmpFile.Chmod(0o600)
+	if tmpPath == "" {
+		tmpFile, err := os.CreateTemp("", "bryfo-restore-*.zip")
+		if err != nil {
+			return nil, fmt.Errorf("mail.RestoreUserMigrationArchive: create temp file: %w", err)
+		}
+		tmpPath = tmpFile.Name()
+		defer func() { _ = os.Remove(tmpPath) }()
+		_ = tmpFile.Chmod(0o600)
 
-	written, err := io.Copy(tmpFile, io.LimitReader(br, opts.MaxArchiveBytes+1))
-	if closeErr := tmpFile.Close(); closeErr != nil && err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return nil, fmt.Errorf("mail.RestoreUserMigrationArchive: spool zip: %w", err)
-	}
-	if written > opts.MaxArchiveBytes {
-		return nil, fmt.Errorf("mail.RestoreUserMigrationArchive: %w", errImportArchiveTooLarge)
+		written, err := io.Copy(tmpFile, io.LimitReader(br, opts.MaxArchiveBytes+1))
+		if closeErr := tmpFile.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return nil, fmt.Errorf("mail.RestoreUserMigrationArchive: spool zip: %w", err)
+		}
+		if written > opts.MaxArchiveBytes {
+			return nil, fmt.Errorf("mail.RestoreUserMigrationArchive: %w", formatArchiveTooLargeErr(opts.MaxArchiveBytes))
+		}
 	}
 
 	zr, err := zip.OpenReader(tmpPath)
@@ -1188,10 +1436,11 @@ func (s *Service) RestoreUserMigrationArchive(
 	}
 
 	var (
-		vaultFile  *zip.File
-		bundleFile *zip.File
-		metaFile   *zip.File
-		mboxFile   *zip.File
+		vaultFile    *zip.File
+		bundleFile   *zip.File
+		metaFile     *zip.File
+		mboxFile     *zip.File
+		manifestFile *zip.File
 	)
 
 	for _, zf := range zr.File {
@@ -1230,6 +1479,8 @@ func (s *Service) RestoreUserMigrationArchive(
 			metaFile = zf
 		case "mail.mbox":
 			mboxFile = zf
+		case "manifest.json":
+			manifestFile = zf
 		}
 	}
 
@@ -1238,6 +1489,17 @@ func (s *Service) RestoreUserMigrationArchive(
 	}
 
 	var totalDecompressed int64
+
+	if manifestFile != nil {
+		if manifestBytes, mErr := readZipEntryBounded(manifestFile, maxMigrationJSONEntrySize, &totalDecompressed, opts.MaxArchiveBytes); mErr == nil {
+			var mf struct {
+				OmittedRemoteAttachments int `json:"omitted_remote_attachments"`
+			}
+			if json.Unmarshal(manifestBytes, &mf) == nil && mf.OmittedRemoteAttachments > 0 {
+				summary.OmittedRemoteAttachments = mf.OmittedRemoteAttachments
+			}
+		}
+	}
 
 	// Decrypt vault BEFORE any DB mutations so wrong passphrase fails cleanly and atomically.
 	var vaultPayload *MigrationVaultPayload
@@ -1270,6 +1532,9 @@ func (s *Service) RestoreUserMigrationArchive(
 		if err := json.Unmarshal(bundleBytes, &b); err != nil {
 			return summary, fmt.Errorf("%w: parse bryfo_bundle.json", ErrInvalidMigrationArchive)
 		}
+		if err := validateMigrationBundleBounds(&b); err != nil {
+			return summary, err
+		}
 		bundle = &b
 		summary.Scope = string(b.Scope)
 	}
@@ -1291,7 +1556,7 @@ func (s *Service) RestoreUserMigrationArchive(
 
 	var state *restoreConfigState
 	if bundle != nil && opts.RestoreConfig {
-		state, err = s.restoreConfigDomains(ctx, userID, bundle, vaultPayload, summary, !deferRules)
+		state, err = s.restoreConfigDomains(ctx, userID, bundle, vaultPayload, opts, summary, !deferRules)
 		if err != nil {
 			return summary, err
 		}
@@ -1309,7 +1574,7 @@ func (s *Service) RestoreUserMigrationArchive(
 	}
 
 	if deferRules {
-		if err := s.restoreMailRules(ctx, userID, bundle.Rules, state.labelIDByName, summary); err != nil {
+		if err := s.restoreMailRules(ctx, s.db, userID, bundle.Rules, state.labelIDByName, summary); err != nil {
 			return summary, err
 		}
 	}
@@ -1343,6 +1608,7 @@ func (s *Service) restoreConfigDomains(
 	userID uuid.UUID,
 	bundle *migrationBundle,
 	vault *MigrationVaultPayload,
+	opts MigrationRestoreOptions,
 	summary *MigrationRestoreSummary,
 	restoreRulesNow bool,
 ) (*restoreConfigState, error) {
@@ -1351,6 +1617,110 @@ func (s *Service) restoreConfigDomains(
 		accountIDByEmail: make(map[string]uuid.UUID),
 		labelIDByName:    make(map[string]uuid.UUID),
 	}
+
+	// Pre-validate untrusted security boundaries BEFORE opening a DB transaction.
+	var validatedPrivacy *privacy.UserPrivacyOverlay
+	if bundle.Privacy != nil {
+		vp, err := parseAndValidateMigrationPrivacyOverlay(bundle.Privacy)
+		if err != nil {
+			return state, err
+		}
+		validatedPrivacy = vp
+	}
+
+	var validatedByokURL string
+	if bundle.AIConfig != nil && strings.TrimSpace(bundle.AIConfig.ByokBaseURL) != "" {
+		u, err := validateMigrationEndpointWithDNSTolerance(ctx, bundle.AIConfig.ByokBaseURL, false, opts.AllowPrivateAI)
+		if err != nil {
+			return state, fmt.Errorf("%w: invalid byok_base_url: %v", ErrInvalidMigrationArchive, err)
+		}
+		validatedByokURL = strings.TrimRight(u.String(), "/")
+	}
+
+	var (
+		validatedAliasProvider string
+		validatedAliasEndpoint string
+	)
+	if vault != nil && strings.TrimSpace(vault.AliasProvider) != "" && vault.AliasAPIKey != "" && s.keyring != nil {
+		prov, ep, err := validateMigrationAliasConfig(ctx, vault.AliasProvider, vault.AliasEndpoint, s.allowPrivateServers)
+		if err != nil {
+			return state, err
+		}
+		validatedAliasProvider = prov
+		validatedAliasEndpoint = ep
+	}
+
+	for _, ma := range bundle.Accounts {
+		emailKey := strings.ToLower(strings.TrimSpace(ma.Email))
+		if emailKey == "" {
+			continue
+		}
+		imapPort := ma.IMAPPort
+		if imapPort <= 0 {
+			imapPort = 993
+		}
+		smtpPort := ma.SMTPPort
+		if smtpPort <= 0 {
+			smtpPort = 465
+		}
+		if err := validateMigrationMailHostPort(ctx, ma.IMAPHost, imapPort, s.allowPrivateServers); err != nil {
+			return state, err
+		}
+		if err := validateMigrationMailHostPort(ctx, ma.SMTPHost, smtpPort, s.allowPrivateServers); err != nil {
+			return state, err
+		}
+	}
+
+	// Pre-fetch billing quota policy outside tx so we never hold a tx while querying the same pool.
+	var (
+		quotaInGrace bool
+		maxAccounts  int
+	)
+	if s.accountQuotaPolicy != nil {
+		var pErr error
+		quotaInGrace, maxAccounts, pErr = s.accountQuotaPolicy(ctx, userID)
+		if pErr != nil {
+			return state, pErr
+		}
+		if quotaInGrace {
+			return state, billing.ErrGracePeriodReadOnly
+		}
+	} else if s.accountQuotaChecker != nil && len(bundle.Accounts) > 0 {
+		// Check quota if any bundle account doesn't already exist for this user.
+		if err := s.accountQuotaChecker(ctx, userID); err != nil {
+			hasNew := false
+			for _, ma := range bundle.Accounts {
+				emailKey := strings.ToLower(strings.TrimSpace(ma.Email))
+				if emailKey == "" {
+					continue
+				}
+				var existing uuid.UUID
+				if qErr := s.db.QueryRow(ctx, `SELECT id FROM mail_accounts WHERE user_id = $1 AND LOWER(email) = $2 LIMIT 1`, userID, emailKey).Scan(&existing); dbx.IsNoRows(qErr) {
+					hasNew = true
+					break
+				}
+			}
+			if hasNew {
+				return state, err
+			}
+		}
+	}
+
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return state, fmt.Errorf("mail.RestoreUserMigrationArchive: begin config tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Serialize concurrent account creation/restores for the same user (matches mail.AddAccount).
+	var lockUID uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1`+tx.Dialect().ForUpdate(), userID).Scan(&lockUID); err != nil && !dbx.IsNoRows(err) {
+		return state, fmt.Errorf("mail.RestoreUserMigrationArchive: lock user: %w", err)
+	}
+
+	localSum := *summary
+	localSum.AuthRequiredAccounts = append([]string(nil), summary.AuthRequiredAccounts...)
+	localSum.Warnings = append([]string(nil), summary.Warnings...)
 
 	vaultAccByEmail := make(map[string]MigrationVaultAccount)
 	if vault != nil {
@@ -1368,7 +1738,7 @@ func (s *Service) restoreConfigDomains(
 			localDisplayName string
 			localSettingsRaw json.RawMessage
 		)
-		if err := s.db.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			SELECT display_name, settings_json
 			FROM users
 			WHERE id = $1
@@ -1376,11 +1746,15 @@ func (s *Service) restoreConfigDomains(
 			newDisplayName := localDisplayName
 			trimmedLocal := strings.TrimSpace(localDisplayName)
 			trimmedImported := strings.TrimSpace(bundle.User.DisplayName)
-			if trimmedImported != "" && (trimmedLocal == "" || strings.EqualFold(trimmedLocal, "user") || strings.EqualFold(trimmedLocal, "default")) {
+			// Overwrite empty or default placeholder display names including auth.DefaultLocalUserDisplayName ("Local Workspace").
+			if trimmedImported != "" && (trimmedLocal == "" ||
+				strings.EqualFold(trimmedLocal, "user") ||
+				strings.EqualFold(trimmedLocal, "default") ||
+				strings.EqualFold(trimmedLocal, "Local Workspace")) {
 				newDisplayName = trimmedImported
 			}
 			mergedSettings := mergeSettingsJSON(localSettingsRaw, bundle.User.SettingsJSON)
-			if _, err := s.db.Exec(ctx, `
+			if _, err := tx.Exec(ctx, `
 				UPDATE users
 				SET display_name = $1, screener_enabled = $2, settings_json = $3, updated_at = $4
 				WHERE id = $5
@@ -1446,7 +1820,7 @@ func (s *Service) restoreConfigDomains(
 			existingID     uuid.UUID
 			existingStatus string
 		)
-		err := s.db.QueryRow(ctx, `
+		err := tx.QueryRow(ctx, `
 			SELECT id, sync_status
 			FROM mail_accounts
 			WHERE user_id = $1 AND LOWER(email) = $2
@@ -1457,6 +1831,25 @@ func (s *Service) restoreConfigDomains(
 		}
 
 		if dbx.IsNoRows(err) {
+			if maxAccounts > 0 {
+				var usedSlots int
+				var qErr error
+				if tx.Dialect().IsSQLite() {
+					qErr = tx.QueryRow(ctx, `SELECT COUNT(*) FROM mail_accounts WHERE user_id = $1`, userID).Scan(&usedSlots)
+				} else {
+					qErr = tx.QueryRow(ctx, `
+						SELECT (SELECT COUNT(*) FROM mail_accounts WHERE user_id = $1)
+						     + (SELECT COUNT(*) FROM managed_mailboxes WHERE user_id = $1 AND mail_account_id IS NULL AND status IN ('provisioning', 'failed'))
+					`, userID).Scan(&usedSlots)
+				}
+				if qErr != nil {
+					return state, fmt.Errorf("mail.RestoreUserMigrationArchive: count quota: %w", qErr)
+				}
+				if usedSlots >= maxAccounts {
+					return state, billing.ErrAccountQuotaExceeded
+				}
+			}
+
 			newID := uuid.New()
 			syncStatus := "auth_required"
 			secretVer := 1
@@ -1480,7 +1873,7 @@ func (s *Service) restoreConfigDomains(
 				secretEnc = []byte("{}")
 			}
 
-			if _, err := s.db.Exec(ctx, `
+			if _, err := tx.Exec(ctx, `
 				INSERT INTO mail_accounts (
 					id, user_id, email, display_name, provider_preset, auth_type,
 					imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security,
@@ -1502,9 +1895,9 @@ func (s *Service) restoreConfigDomains(
 			}
 
 			state.accountIDByEmail[emailKey] = newID
-			summary.AccountsCreated++
+			localSum.AccountsCreated++
 			if syncStatus == "idle" {
-				summary.AccountsCredentialsRestored++
+				localSum.AccountsCredentialsRestored++
 				state.createdReadyAccounts = append(state.createdReadyAccounts, Account{
 					ID:              newID,
 					UserID:          userID,
@@ -1528,7 +1921,7 @@ func (s *Service) restoreConfigDomains(
 					CreatedAt:       now,
 				})
 			} else {
-				summary.AuthRequiredAccounts = append(summary.AuthRequiredAccounts, emailKey)
+				localSum.AuthRequiredAccounts = append(localSum.AuthRequiredAccounts, emailKey)
 			}
 		} else {
 			if hasVaultCred && s.keyring != nil {
@@ -1536,7 +1929,7 @@ func (s *Service) restoreConfigDomains(
 				if eErr != nil {
 					return state, fmt.Errorf("mail.RestoreUserMigrationArchive: encrypt restored account secret: %w", eErr)
 				}
-				if _, err := s.db.Exec(ctx, `
+				if _, err := tx.Exec(ctx, `
 					UPDATE mail_accounts
 					SET display_name = $1, provider_preset = $2, auth_type = $3,
 					    imap_host = $4, imap_port = $5, imap_security = $6,
@@ -1555,10 +1948,34 @@ func (s *Service) restoreConfigDomains(
 					undoSecs, now, existingID, userID); err != nil {
 					return state, fmt.Errorf("mail.RestoreUserMigrationArchive: update account %q with creds: %w", ma.Email, err)
 				}
-				summary.AccountsCredentialsRestored++
+				localSum.AccountsCredentialsRestored++
+				if existingStatus == "auth_required" {
+					state.createdReadyAccounts = append(state.createdReadyAccounts, Account{
+						ID:              existingID,
+						UserID:          userID,
+						Email:           emailKey,
+						DisplayName:     displayName,
+						ProviderPreset:  providerPreset,
+						AuthType:        authType,
+						IMAPHost:        ma.IMAPHost,
+						IMAPPort:        imapPort,
+						IMAPSecurity:    imapSec,
+						SMTPHost:        ma.SMTPHost,
+						SMTPPort:        smtpPort,
+						SMTPSecurity:    smtpSec,
+						Username:        username,
+						ServerSavesSent: ma.ServerSavesSent,
+						ColorHex:        colorHex,
+						SyncStatus:      "idle",
+						SignatureHTML:   ma.SignatureHTML,
+						SignatureText:   ma.SignatureText,
+						UndoSendSeconds: undoSecs,
+						CreatedAt:       now,
+					})
+				}
 			} else {
 				// Preserve existing local credentials while merging non-secret profile fields.
-				if _, err := s.db.Exec(ctx, `
+				if _, err := tx.Exec(ctx, `
 					UPDATE mail_accounts
 					SET color_hex = $1, signature_html = $2, signature_text = $3,
 					    send_as_aliases = $4, undo_send_seconds = $5, updated_at = $6
@@ -1567,11 +1984,11 @@ func (s *Service) restoreConfigDomains(
 					return state, fmt.Errorf("mail.RestoreUserMigrationArchive: update account profile %q: %w", ma.Email, err)
 				}
 				if existingStatus == "auth_required" {
-					summary.AuthRequiredAccounts = append(summary.AuthRequiredAccounts, emailKey)
+					localSum.AuthRequiredAccounts = append(localSum.AuthRequiredAccounts, emailKey)
 				}
 			}
 			state.accountIDByEmail[emailKey] = existingID
-			summary.AccountsUpdated++
+			localSum.AccountsUpdated++
 		}
 	}
 
@@ -1591,7 +2008,7 @@ func (s *Service) restoreConfigDomains(
 			imapKW = &v
 		}
 		var localID uuid.UUID
-		if err := s.db.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO labels (id, user_id, name, color_hex, imap_keyword, created_at)
 			VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (user_id, name) DO UPDATE SET
@@ -1602,12 +2019,12 @@ func (s *Service) restoreConfigDomains(
 			return state, fmt.Errorf("mail.RestoreUserMigrationArchive: upsert label %q: %w", name, err)
 		}
 		state.labelIDByName[strings.ToLower(name)] = localID
-		summary.LabelsRestored++
+		localSum.LabelsRestored++
 	}
 
 	// 4. Mail rules (optional deferred restore until after mail.mbox import)
 	if restoreRulesNow {
-		if err := s.restoreMailRules(ctx, userID, bundle.Rules, state.labelIDByName, summary); err != nil {
+		if err := s.restoreMailRules(ctx, tx, userID, bundle.Rules, state.labelIDByName, &localSum); err != nil {
 			return state, err
 		}
 	}
@@ -1619,13 +2036,13 @@ func (s *Service) restoreConfigDomains(
 			continue
 		}
 		var existingID uuid.UUID
-		err := s.db.QueryRow(ctx, `
+		err := tx.QueryRow(ctx, `
 			SELECT id FROM mail_templates
 			WHERE user_id = $1 AND name = $2
 			LIMIT 1
 		`, userID, name).Scan(&existingID)
 		if err == nil {
-			if _, err := s.db.Exec(ctx, `
+			if _, err := tx.Exec(ctx, `
 				UPDATE mail_templates
 				SET subject = $1, body_html = $2, updated_at = $3
 				WHERE id = $4 AND user_id = $5
@@ -1633,7 +2050,7 @@ func (s *Service) restoreConfigDomains(
 				return state, fmt.Errorf("mail.RestoreUserMigrationArchive: update template %q: %w", name, err)
 			}
 		} else if dbx.IsNoRows(err) {
-			if _, err := s.db.Exec(ctx, `
+			if _, err := tx.Exec(ctx, `
 				INSERT INTO mail_templates (id, user_id, name, subject, body_html, created_at, updated_at)
 				VALUES ($1, $2, $3, $4, $5, $6, $6)
 			`, uuid.New(), userID, name, tpl.Subject, tpl.BodyHTML, now); err != nil {
@@ -1642,7 +2059,7 @@ func (s *Service) restoreConfigDomains(
 		} else {
 			return state, fmt.Errorf("mail.RestoreUserMigrationArchive: lookup template %q: %w", name, err)
 		}
-		summary.TemplatesRestored++
+		localSum.TemplatesRestored++
 	}
 
 	// 6. Contacts (keep max interaction_count and non-empty notes/display_name)
@@ -1651,7 +2068,7 @@ func (s *Service) restoreConfigDomains(
 		if emailKey == "" {
 			continue
 		}
-		if _, err := s.db.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO contacts (id, user_id, email, display_name, interaction_count, last_contacted_at, notes, created_at, updated_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
 			ON CONFLICT (user_id, email) DO UPDATE SET
@@ -1671,7 +2088,7 @@ func (s *Service) restoreConfigDomains(
 		`, uuid.New(), userID, emailKey, strings.TrimSpace(c.DisplayName), c.InteractionCount, c.LastContactedAt, c.Notes, now); err != nil {
 			return state, fmt.Errorf("mail.RestoreUserMigrationArchive: upsert contact %q: %w", emailKey, err)
 		}
-		summary.ContactsRestored++
+		localSum.ContactsRestored++
 	}
 
 	// 7. Trusted senders
@@ -1680,14 +2097,14 @@ func (s *Service) restoreConfigDomains(
 		if pattern == "" {
 			continue
 		}
-		if _, err := s.db.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO trusted_senders (id, user_id, sender_pattern, created_at)
 			VALUES ($1, $2, $3, $4)
 			ON CONFLICT (user_id, sender_pattern) DO NOTHING
 		`, uuid.New(), userID, pattern, now); err != nil {
 			return state, fmt.Errorf("mail.RestoreUserMigrationArchive: insert trusted sender %q: %w", pattern, err)
 		}
-		summary.TrustedSendersRestored++
+		localSum.TrustedSendersRestored++
 	}
 
 	// 8. Screener senders
@@ -1696,7 +2113,7 @@ func (s *Service) restoreConfigDomains(
 		if match == "" || (sc.Decision != "allow" && sc.Decision != "block") {
 			continue
 		}
-		if _, err := s.db.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO screener_senders (id, user_id, sender_match, decision, display_name, sample_subj, created_at, updated_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
 			ON CONFLICT (user_id, sender_match) DO UPDATE SET
@@ -1707,7 +2124,7 @@ func (s *Service) restoreConfigDomains(
 		`, uuid.New(), userID, match, sc.Decision, sc.DisplayName, sc.SampleSubj, now); err != nil {
 			return state, fmt.Errorf("mail.RestoreUserMigrationArchive: upsert screener sender %q: %w", match, err)
 		}
-		summary.ScreenerSendersRestored++
+		localSum.ScreenerSendersRestored++
 	}
 
 	// 9. Unsubscribed senders
@@ -1724,37 +2141,54 @@ func (s *Service) restoreConfigDomains(
 		if unsubAt.IsZero() {
 			unsubAt = now
 		}
-		if _, err := s.db.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO unsubscribed_senders (user_id, sender_email, method, unsubscribed_at)
 			VALUES ($1, $2, $3, $4)
 			ON CONFLICT (user_id, sender_email) DO NOTHING
 		`, userID, senderEmail, method, unsubAt); err != nil {
 			return state, fmt.Errorf("mail.RestoreUserMigrationArchive: insert unsubscribed sender %q: %w", senderEmail, err)
 		}
-		summary.UnsubscribedRestored++
+		localSum.UnsubscribedRestored++
 	}
 
-	// 10. Personal privacy overlay (merge allowlist + custom rules deduplicating by value/id)
-	if bundle.Privacy != nil {
+	// 10. Personal privacy overlay (validated via privacy.ValidateUserOverlay; merge allowlist + custom rules)
+	if validatedPrivacy != nil {
 		var (
-			localAllowlist json.RawMessage
-			localCustom    json.RawMessage
+			localAllowRaw  json.RawMessage
+			localCustomRaw json.RawMessage
 		)
-		err := s.db.QueryRow(ctx, `
+		err := tx.QueryRow(ctx, `
 			SELECT allowlist_json, custom_rules_json
 			FROM user_privacy_configs
 			WHERE user_id = $1
-		`, userID).Scan(&localAllowlist, &localCustom)
+		`, userID).Scan(&localAllowRaw, &localCustomRaw)
 		if err != nil && !dbx.IsNoRows(err) {
 			return state, fmt.Errorf("mail.RestoreUserMigrationArchive: query privacy config: %w", err)
 		}
-		mergedAllow := mergeJSONArrayDedup(localAllowlist, bundle.Privacy.AllowlistJSON, "")
-		mergedCustom := mergeJSONArrayDedup(localCustom, bundle.Privacy.CustomRulesJSON, "id")
-		mode := strings.TrimSpace(bundle.Privacy.Mode)
-		if mode == "" {
-			mode = "obfuscate"
+		inAllowJSON, _ := json.Marshal(validatedPrivacy.Allowlist)
+		inCustomJSON, _ := json.Marshal(validatedPrivacy.CustomRules)
+		mergedAllowRaw := mergeJSONArrayDedup(localAllowRaw, inAllowJSON, "")
+		mergedCustomRaw := mergeJSONArrayDedup(localCustomRaw, inCustomJSON, "id")
+
+		var mergedAllow []string
+		var mergedCustom []privacy.Rule
+		_ = json.Unmarshal(mergedAllowRaw, &mergedAllow)
+		_ = json.Unmarshal(mergedCustomRaw, &mergedCustom)
+		finalOverlay, vErr := privacy.ValidateUserOverlay(&privacy.UserPrivacyOverlay{
+			Enabled:     validatedPrivacy.Enabled,
+			Mode:        validatedPrivacy.Mode,
+			Allowlist:   mergedAllow,
+			CustomRules: mergedCustom,
+		})
+		if vErr != nil {
+			return state, fmt.Errorf("%w: merged privacy overlay invalid: %v", ErrInvalidMigrationArchive, vErr)
 		}
-		if _, err := s.db.Exec(ctx, `
+		if finalOverlay.Mode == "" {
+			finalOverlay.Mode = privacy.ModeObfuscate
+		}
+		finalAllowBytes, _ := json.Marshal(finalOverlay.Allowlist)
+		finalCustomBytes, _ := json.Marshal(finalOverlay.CustomRules)
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO user_privacy_configs (user_id, enabled, mode, allowlist_json, custom_rules_json, updated_at)
 			VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (user_id) DO UPDATE SET
@@ -1763,28 +2197,29 @@ func (s *Service) restoreConfigDomains(
 				allowlist_json = EXCLUDED.allowlist_json,
 				custom_rules_json = EXCLUDED.custom_rules_json,
 				updated_at = EXCLUDED.updated_at
-		`, userID, bundle.Privacy.Enabled, mode, mergedAllow, mergedCustom, now); err != nil {
+		`, userID, finalOverlay.Enabled, finalOverlay.Mode, json.RawMessage(finalAllowBytes), json.RawMessage(finalCustomBytes), now); err != nil {
 			return state, fmt.Errorf("mail.RestoreUserMigrationArchive: upsert privacy config: %w", err)
 		}
-		summary.PrivacyRestored = true
+		localSum.PrivacyRestored = true
 	}
 
-	// 11. User AI config (+ optional vault BYOK key)
+	// 11. User AI config (+ optional vault BYOK key with API_KEY_REQUIRED_ON_ORIGIN_CHANGE protection)
 	if bundle.AIConfig != nil {
 		mode := strings.TrimSpace(bundle.AIConfig.Mode)
 		if mode != "site" && mode != "byok" {
 			mode = "site"
 		}
 		var (
-			hasExisting bool
-			keyVer      int
-			keyEnc      []byte
+			hasExisting     bool
+			existingBaseURL string
+			keyVer          int
+			keyEnc          []byte
 		)
-		err := s.db.QueryRow(ctx, `
-			SELECT byok_api_key_version, byok_api_key_enc
+		err := tx.QueryRow(ctx, `
+			SELECT byok_base_url, byok_api_key_version, byok_api_key_enc
 			FROM user_ai_configs
 			WHERE user_id = $1
-		`, userID).Scan(&keyVer, &keyEnc)
+		`, userID).Scan(&existingBaseURL, &keyVer, &keyEnc)
 		if err == nil {
 			hasExisting = true
 		} else if !dbx.IsNoRows(err) {
@@ -1798,11 +2233,23 @@ func (s *Service) restoreConfigDomains(
 			}
 			keyVer = v
 			keyEnc = enc
-			summary.AIKeyRestored = true
+			localSum.AIKeyRestored = true
+		} else if hasExisting && len(keyEnc) > 0 {
+			// Enforce API_KEY_REQUIRED_ON_ORIGIN_CHANGE: never keep an existing BYOK API key
+			// when the bundle changes byok_base_url to a different scheme/host/port origin.
+			exU, exErr := url.Parse(strings.TrimSpace(existingBaseURL))
+			newU, newErr := url.Parse(validatedByokURL)
+			originChanged := validatedByokURL == "" || strings.TrimSpace(existingBaseURL) == "" ||
+				exErr != nil || newErr != nil || !isSameHTTPOrigin(exU, newU)
+			if originChanged {
+				keyVer = 0
+				keyEnc = nil
+				localSum.Warnings = append(localSum.Warnings, "API_KEY_REQUIRED_ON_ORIGIN_CHANGE: cleared existing BYOK API key because byok_base_url origin changed")
+			}
 		}
 
 		if hasExisting {
-			if _, err := s.db.Exec(ctx, `
+			if _, err := tx.Exec(ctx, `
 				UPDATE user_ai_configs
 				SET mode = $1, site_chat_model = $2, byok_base_url = $3,
 				    byok_api_key_version = $4, byok_api_key_enc = $5,
@@ -1810,7 +2257,7 @@ func (s *Service) restoreConfigDomains(
 				    writing_style_enabled = $9, writing_style_profile = $10,
 				    auto_predraft_enabled = $11, digest_enabled = $12, updated_at = $13
 				WHERE user_id = $14
-			`, mode, bundle.AIConfig.SiteChatModel, bundle.AIConfig.ByokBaseURL,
+			`, mode, bundle.AIConfig.SiteChatModel, validatedByokURL,
 				keyVer, keyEnc,
 				bundle.AIConfig.ByokChatModel, bundle.AIConfig.ByokClassifyModel, bundle.AIConfig.ByokUserAgent,
 				bundle.AIConfig.WritingStyleEnabled, bundle.AIConfig.WritingStyleProfile,
@@ -1818,7 +2265,7 @@ func (s *Service) restoreConfigDomains(
 				return state, fmt.Errorf("mail.RestoreUserMigrationArchive: update ai config: %w", err)
 			}
 		} else {
-			if _, err := s.db.Exec(ctx, `
+			if _, err := tx.Exec(ctx, `
 				INSERT INTO user_ai_configs (
 					user_id, mode, site_chat_model, byok_base_url,
 					byok_api_key_version, byok_api_key_enc,
@@ -1826,7 +2273,7 @@ func (s *Service) restoreConfigDomains(
 					writing_style_enabled, writing_style_profile,
 					auto_predraft_enabled, digest_enabled, updated_at
 				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-			`, userID, mode, bundle.AIConfig.SiteChatModel, bundle.AIConfig.ByokBaseURL,
+			`, userID, mode, bundle.AIConfig.SiteChatModel, validatedByokURL,
 				keyVer, keyEnc,
 				bundle.AIConfig.ByokChatModel, bundle.AIConfig.ByokClassifyModel, bundle.AIConfig.ByokUserAgent,
 				bundle.AIConfig.WritingStyleEnabled, bundle.AIConfig.WritingStyleProfile,
@@ -1834,13 +2281,13 @@ func (s *Service) restoreConfigDomains(
 				return state, fmt.Errorf("mail.RestoreUserMigrationArchive: insert ai config: %w", err)
 			}
 		}
-		summary.AIConfigRestored = true
+		localSum.AIConfigRestored = true
 	} else if vault != nil && vault.ByokAPIKey != "" && s.keyring != nil {
 		keyVer, keyEnc, eErr := s.keyring.Encrypt([]byte(vault.ByokAPIKey))
 		if eErr != nil {
 			return state, fmt.Errorf("mail.RestoreUserMigrationArchive: encrypt standalone byok key: %w", eErr)
 		}
-		if _, err := s.db.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO user_ai_configs (user_id, byok_api_key_version, byok_api_key_enc, updated_at)
 			VALUES ($1, $2, $3, $4)
 			ON CONFLICT (user_id) DO UPDATE SET
@@ -1850,16 +2297,16 @@ func (s *Service) restoreConfigDomains(
 		`, userID, keyVer, keyEnc, now); err != nil {
 			return state, fmt.Errorf("mail.RestoreUserMigrationArchive: upsert standalone byok key: %w", err)
 		}
-		summary.AIKeyRestored = true
+		localSum.AIKeyRestored = true
 	}
 
-	// 12. Privacy alias config (from vault only)
-	if vault != nil && strings.TrimSpace(vault.AliasProvider) != "" && vault.AliasAPIKey != "" && s.keyring != nil {
+	// 12. Privacy alias config (from vault only; provider & endpoint validated above)
+	if validatedAliasProvider != "" && vault != nil && vault.AliasAPIKey != "" && s.keyring != nil {
 		ver, enc, eErr := s.keyring.Encrypt([]byte(vault.AliasAPIKey))
 		if eErr != nil {
 			return state, fmt.Errorf("mail.RestoreUserMigrationArchive: encrypt alias api key: %w", eErr)
 		}
-		if _, err := s.db.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO privacy_alias_configs (user_id, provider, endpoint, api_key_version, api_key_enc, updated_at)
 			VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (user_id) DO UPDATE SET
@@ -1868,17 +2315,22 @@ func (s *Service) restoreConfigDomains(
 				api_key_version = EXCLUDED.api_key_version,
 				api_key_enc = EXCLUDED.api_key_enc,
 				updated_at = EXCLUDED.updated_at
-		`, userID, strings.TrimSpace(vault.AliasProvider), strings.TrimSpace(vault.AliasEndpoint), ver, enc, now); err != nil {
+		`, userID, validatedAliasProvider, validatedAliasEndpoint, ver, enc, now); err != nil {
 			return state, fmt.Errorf("mail.RestoreUserMigrationArchive: upsert alias config: %w", err)
 		}
-		summary.AliasKeyRestored = true
+		localSum.AliasKeyRestored = true
 	}
 
+	if err := tx.Commit(ctx); err != nil {
+		return state, fmt.Errorf("mail.RestoreUserMigrationArchive: commit config tx: %w", err)
+	}
+	*summary = localSum
 	return state, nil
 }
 
 func (s *Service) restoreMailRules(
 	ctx context.Context,
+	q dbx.Querier,
 	userID uuid.UUID,
 	rules []migrationRule,
 	labelIDByName map[string]uuid.UUID,
@@ -1898,13 +2350,13 @@ func (s *Service) restoreMailRules(
 		acts := remapRuleActionsForRestore(normalizeJSONArray(r.Actions), labelIDByName)
 
 		var existingID uuid.UUID
-		err := s.db.QueryRow(ctx, `
+		err := q.QueryRow(ctx, `
 			SELECT id FROM mail_rules
 			WHERE user_id = $1 AND name = $2
 			LIMIT 1
 		`, userID, name).Scan(&existingID)
 		if err == nil {
-			if _, err := s.db.Exec(ctx, `
+			if _, err := q.Exec(ctx, `
 				UPDATE mail_rules
 				SET priority = $1, enabled = $2, match_mode = $3,
 				    conditions = $4, actions = $5, updated_at = $6
@@ -1913,7 +2365,7 @@ func (s *Service) restoreMailRules(
 				return fmt.Errorf("mail.RestoreUserMigrationArchive: update rule %q: %w", name, err)
 			}
 		} else if dbx.IsNoRows(err) {
-			if _, err := s.db.Exec(ctx, `
+			if _, err := q.Exec(ctx, `
 				INSERT INTO mail_rules (id, user_id, name, priority, enabled, match_mode, conditions, actions, created_at, updated_at)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
 			`, uuid.New(), userID, name, r.Priority, r.Enabled, matchMode, conds, acts, now); err != nil {

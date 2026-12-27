@@ -2,7 +2,9 @@ package api
 
 import (
 	"errors"
+	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +22,7 @@ func (s *Server) registerGDPRRoutes(r chi.Router) {
 	r.With(s.requireStepUp).Get("/account/export", s.handleExportMyData)
 	r.With(s.requireStepUp).Post("/account/export", s.handleExportMyDataPost)
 	r.Post("/account/import", s.handleImportMailData)
-	r.Post("/account/restore", s.handleRestoreMyData)
+	r.With(s.requireStepUp).Post("/account/restore", s.handleRestoreMyData)
 }
 
 func (s *Server) handleDeleteMyAccount(w http.ResponseWriter, r *http.Request) {
@@ -130,6 +132,24 @@ func parseBoolFormDefault(raw string, def bool) bool {
 }
 
 func (s *Server) streamMigrationExport(w http.ResponseWriter, r *http.Request, userID uuid.UUID, opts mail.MigrationExportOptions) {
+	// Preflight bundle queries and vault encryption BEFORE sending HTTP 200 / ZIP headers
+	// so errors return proper JSON HTTP error codes instead of truncated corrupt ZIP streams.
+	prepared, err := s.mailSvc.PrepareUserMigrationExport(r.Context(), userID, opts)
+	if err != nil {
+		s.logger.Warn("gdpr export preflight failed", "user_id", userID, "scope", string(opts.Scope), "err", err)
+		s.recordAudit(r, "account.export", "user", userID.String(), "failure", map[string]any{
+			"scope":               string(opts.Scope),
+			"include_credentials": opts.IncludeCredentials,
+			"reason":              err.Error(),
+		})
+		if errors.Is(err, mail.ErrPassphraseTooShort) || errors.Is(err, mail.ErrInvalidMigrationPassphrase) {
+			writeAPIError(w, http.StatusBadRequest, "INVALID_MIGRATION_PASSPHRASE", "passphrase must be at least 12 characters when including credentials", nil)
+			return
+		}
+		writeAPIError(w, http.StatusInternalServerError, "EXPORT_FAILED", err.Error(), nil)
+		return
+	}
+
 	prefix := "bryfo-export-"
 	if opts.Scope == mail.ExportScopeConfigOnly {
 		prefix = "bryfo-config-"
@@ -144,18 +164,22 @@ func (s *Server) streamMigrationExport(w http.ResponseWriter, r *http.Request, u
 	w.Header().Set("Content-Disposition", formatContentDisposition("attachment", filename))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := s.mailSvc.ExportUserMigrationArchive(r.Context(), userID, w, opts); err != nil {
+	w.Header().Set("X-Bryfo-Export-Omitted-Attachments", strconv.Itoa(prepared.EstimatedOmittedRemoteAttachments))
+	omitted, err := prepared.WriteTo(r.Context(), w)
+	if err != nil {
 		s.logger.Warn("gdpr export failed", "user_id", userID, "scope", string(opts.Scope), "err", err)
 		s.recordAudit(r, "account.export", "user", userID.String(), "failure", map[string]any{
-			"scope":               string(opts.Scope),
-			"include_credentials": opts.IncludeCredentials,
-			"reason":              err.Error(),
+			"scope":                      string(opts.Scope),
+			"include_credentials":        opts.IncludeCredentials,
+			"omitted_remote_attachments": omitted,
+			"reason":                     err.Error(),
 		})
 		return
 	}
 	s.recordAudit(r, "account.export", "user", userID.String(), "success", map[string]any{
-		"scope":               string(opts.Scope),
-		"include_credentials": opts.IncludeCredentials,
+		"scope":                      string(opts.Scope),
+		"include_credentials":        opts.IncludeCredentials,
+		"omitted_remote_attachments": omitted,
 	})
 }
 
@@ -214,6 +238,7 @@ func (s *Server) handleRestoreMyData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	isLocal := s.authSvc != nil && s.authSvc.Config() != nil && s.authSvc.Config().DeploymentMode == "local"
+	allowPrivateAI := isLocal && s.authSvc.Config().AIAllowPrivateEndpoints
 	var (
 		maxBytes    int64 = 256 << 20
 		maxMessages       = 2000
@@ -222,33 +247,111 @@ func (s *Server) handleRestoreMyData(w http.ResponseWriter, r *http.Request) {
 		maxBytes = 2 << 30
 		maxMessages = 50000
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+1<<20)
+	mr, err := r.MultipartReader()
+	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid multipart form: "+err.Error(), nil)
 		return
 	}
-	if r.MultipartForm != nil {
-		defer func() { _ = r.MultipartForm.RemoveAll() }()
+
+	const maxFormFieldBytes = 64 << 10
+	fields := make(map[string]string, 4)
+	var (
+		tmpPath  string
+		filename string
+		hasFile  bool
+	)
+	defer func() {
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	for {
+		part, pErr := mr.NextPart()
+		if errors.Is(pErr, io.EOF) {
+			break
+		}
+		if pErr != nil {
+			writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid multipart stream: "+pErr.Error(), nil)
+			return
+		}
+		formName := part.FormName()
+		if formName == "file" {
+			if hasFile {
+				_ = part.Close()
+				continue
+			}
+			filename = part.FileName()
+			tmpFile, cErr := os.CreateTemp("", "bryfo-restore-upload-*.zip")
+			if cErr != nil {
+				_ = part.Close()
+				writeAPIError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to create temp file", nil)
+				return
+			}
+			tmpPath = tmpFile.Name()
+			_ = tmpFile.Chmod(0o600)
+			written, copyErr := io.Copy(tmpFile, io.LimitReader(part, maxBytes+1))
+			_ = part.Close()
+			if closeErr := tmpFile.Close(); closeErr != nil && copyErr == nil {
+				copyErr = closeErr
+			}
+			if copyErr != nil {
+				writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "failed to read upload stream: "+copyErr.Error(), nil)
+				return
+			}
+			if written > maxBytes {
+				limitLabel := "256 MiB"
+				if isLocal {
+					limitLabel = "2 GiB"
+				}
+				writeAPIError(w, http.StatusBadRequest, "INVALID_MIGRATION_ARCHIVE", "import archive exceeds "+limitLabel+" cumulative size limit", nil)
+				return
+			}
+			hasFile = true
+			continue
+		}
+
+		b, rErr := io.ReadAll(io.LimitReader(part, maxFormFieldBytes+1))
+		_ = part.Close()
+		if rErr != nil {
+			writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "failed to read form field: "+rErr.Error(), nil)
+			return
+		}
+		if len(b) > maxFormFieldBytes {
+			writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "form field exceeds size limit", nil)
+			return
+		}
+		switch formName {
+		case "passphrase", "restore_config", "restore_mail", "skip_credentials":
+			fields[formName] = string(b)
+		}
 	}
-	file, header, err := r.FormFile("file")
-	if err != nil {
+
+	if !hasFile || tmpPath == "" {
 		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "file field is required", nil)
 		return
 	}
-	defer func() { _ = file.Close() }()
+	uploadFile, err := os.Open(tmpPath)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to open uploaded archive", nil)
+		return
+	}
+	defer func() { _ = uploadFile.Close() }()
 
-	restoreConfig := parseBoolFormDefault(r.FormValue("restore_config"), true)
-	restoreMail := parseBoolFormDefault(r.FormValue("restore_mail"), true)
-	skipCredentials := parseBoolFormDefault(r.FormValue("skip_credentials"), false)
-	passphrase := r.FormValue("passphrase")
+	restoreConfig := parseBoolFormDefault(fields["restore_config"], true)
+	restoreMail := parseBoolFormDefault(fields["restore_mail"], true)
+	skipCredentials := parseBoolFormDefault(fields["skip_credentials"], false)
+	passphrase := fields["passphrase"]
 
-	summary, err := s.mailSvc.RestoreUserMigrationArchive(r.Context(), sess.UserID, header.Filename, file, mail.MigrationRestoreOptions{
+	summary, err := s.mailSvc.RestoreUserMigrationArchive(r.Context(), sess.UserID, filename, uploadFile, mail.MigrationRestoreOptions{
 		RestoreConfig:   restoreConfig,
 		RestoreMail:     restoreMail,
 		Passphrase:      passphrase,
 		SkipCredentials: skipCredentials,
 		MaxMessages:     maxMessages,
 		MaxArchiveBytes: maxBytes,
+		AllowPrivateAI:  allowPrivateAI,
 	})
 	if err != nil {
 		if errors.Is(err, mail.ErrInvalidMigrationPassphrase) || errors.Is(err, mail.ErrPassphraseTooShort) {
@@ -266,7 +369,7 @@ func (s *Server) handleRestoreMyData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.recordAudit(r, "account.restore", "user", sess.UserID.String(), "success", map[string]any{
-		"filename":         header.Filename,
+		"filename":         filename,
 		"restore_config":   restoreConfig,
 		"restore_mail":     restoreMail,
 		"skip_credentials": skipCredentials,

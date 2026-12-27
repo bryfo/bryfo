@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
 	netmail "net/mail"
@@ -40,7 +41,7 @@ const (
 var zipImportSemaphore = make(chan struct{}, maxConcurrentZipImports)
 
 var (
-	errImportArchiveTooLarge = errors.New("import archive exceeds 256 MiB cumulative size limit")
+	errImportArchiveTooLarge = errors.New("import archive exceeds cumulative size limit")
 	errImportEntryTooLarge   = errors.New("import entry exceeds 35 MiB single-entry limit")
 	errImportTooManyEntries  = errors.New("zip archive exceeds 2000 entries limit")
 	errImportNestedZip       = errors.New("nested zip archives are not allowed")
@@ -1033,6 +1034,33 @@ func writeBase64AttachmentPart(mw *multipart.Writer, att OutgoingAttachment) {
 	}
 }
 
+func formatByteLimitIEC(limit int64) string {
+	const (
+		giB = int64(1 << 30)
+		miB = int64(1 << 20)
+	)
+	if limit >= giB && limit%giB == 0 {
+		return fmt.Sprintf("%d GiB", limit/giB)
+	}
+	if limit >= miB {
+		return fmt.Sprintf("%d MiB", limit/miB)
+	}
+	return fmt.Sprintf("%d bytes", limit)
+}
+
+func formatArchiveTooLargeErr(limit int64) error {
+	return fmt.Errorf("%w (%s)", errImportArchiveTooLarge, formatByteLimitIEC(limit))
+}
+
+func hasNonASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return true
+		}
+	}
+	return false
+}
+
 func synthesizeRichRFC2822Message(
 	fromName, fromEmail string,
 	to, cc []Address,
@@ -1046,7 +1074,7 @@ func synthesizeRichRFC2822Message(
 	cleanFromName := sanitizeSMTPHeaderParam(fromName)
 	cleanFromEmail := sanitizeSMTPHeaderParam(fromEmail)
 	if cleanFromName != "" && cleanFromEmail != "" {
-		hdr.WriteString(fmt.Sprintf("From: %q <%s>\r\n", cleanFromName, cleanFromEmail))
+		hdr.WriteString("From: " + (&netmail.Address{Name: cleanFromName, Address: cleanFromEmail}).String() + "\r\n")
 	} else if cleanFromEmail != "" {
 		hdr.WriteString("From: " + cleanFromEmail + "\r\n")
 	}
@@ -1072,7 +1100,11 @@ func synthesizeRichRFC2822Message(
 			hdr.WriteString("Cc: " + strings.Join(parts, ", ") + "\r\n")
 		}
 	}
-	hdr.WriteString("Subject: " + sanitizeSMTPHeaderParam(subject) + "\r\n")
+	cleanSubj := sanitizeSMTPHeaderParam(subject)
+	if hasNonASCII(cleanSubj) {
+		cleanSubj = mime.QEncoding.Encode("utf-8", cleanSubj)
+	}
+	hdr.WriteString("Subject: " + cleanSubj + "\r\n")
 	hdr.WriteString("Date: " + sentAt.UTC().Format(time.RFC1123Z) + "\r\n")
 	if cleanID := strings.Trim(sanitizeSMTPHeaderParam(rfcMsgID), "<>"); cleanID != "" {
 		hdr.WriteString("Message-ID: <" + cleanID + ">\r\n")
@@ -1188,7 +1220,7 @@ type cumulativeBudgetReader struct {
 
 func (c *cumulativeBudgetReader) Read(p []byte) (int, error) {
 	if *c.used > c.limit {
-		return 0, errImportArchiveTooLarge
+		return 0, formatArchiveTooLargeErr(c.limit)
 	}
 	rem := c.limit - *c.used + 1
 	if int64(len(p)) > rem {
@@ -1197,7 +1229,7 @@ func (c *cumulativeBudgetReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	*c.used += int64(n)
 	if *c.used > c.limit {
-		return n, errImportArchiveTooLarge
+		return n, formatArchiveTooLargeErr(c.limit)
 	}
 	return n, err
 }
@@ -1418,7 +1450,7 @@ func spoolZipReaderAt(r io.Reader) (io.ReaderAt, int64, func(), error) {
 			pages = append(pages, page[:n])
 			totalSize += int64(n)
 			if totalSize > maxImportArchiveBytes {
-				return nil, 0, func() {}, fmt.Errorf("mail.ImportUserEMLOrMBOX: %w", errImportArchiveTooLarge)
+				return nil, 0, func() {}, fmt.Errorf("mail.ImportUserEMLOrMBOX: %w", formatArchiveTooLargeErr(maxImportArchiveBytes))
 			}
 		}
 		if err != nil {
