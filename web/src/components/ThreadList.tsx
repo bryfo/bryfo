@@ -1830,7 +1830,7 @@ export function ThreadList({
         <Chip size="sm" color="accent" variant="soft" className="tabular-nums">
           {t('mail:threadList.selectedCount')} <AnimatedNumber value={checkedArr.length} className="ml-0.5" />
         </Chip>
-        <Separator orientation="vertical" className="h-4" />
+        <Separator orientation="vertical" className="h-4 self-center" />
         <Button
           size="sm"
           variant="ghost"

@@ -1851,7 +1851,7 @@ export function ThreadView({
                   className="hidden lg:inline-flex"
                   onPress={onBack}
                 />
-                <Separator orientation="vertical" className="mx-1 hidden h-4 lg:block" />
+                <Separator orientation="vertical" className="mx-1 hidden h-4 self-center lg:block" />
               </>
             )}
 
@@ -1940,7 +1940,7 @@ export function ThreadView({
               </>
             )}
 
-            <Separator orientation="vertical" className="mx-1 h-4" />
+            <Separator orientation="vertical" className="mx-1 h-4 self-center" />
 
             <Tooltip delay={400}>
               <Tooltip.Trigger>
@@ -2085,7 +2085,7 @@ export function ThreadView({
             )}
 
             {/* AI 一键总结 */}
-            <Separator orientation="vertical" className="mx-1 hidden h-4 @[500px]:block" />
+            <Separator orientation="vertical" className="mx-1 hidden h-4 self-center @[500px]:block" />
             <div className="hidden @[500px]:inline-flex">
               <Tooltip delay={400}>
                 <Tooltip.Trigger>
@@ -2147,7 +2147,7 @@ export function ThreadView({
                     <Tooltip.Content><p className="text-xs">{t('mail:threadView.nextThreadTooltip')}</p></Tooltip.Content>
                   </Tooltip>
                 </div>
-                <Separator orientation="vertical" className="mx-0.5 hidden h-4 @[700px]:block" />
+                <Separator orientation="vertical" className="mx-0.5 hidden h-4 self-center @[700px]:block" />
               </>
             )}
 
@@ -2257,7 +2257,7 @@ export function ThreadView({
               </Dropdown.Popover>
             </Dropdown>
 
-            <Separator orientation="vertical" className="mx-0.5 h-4" />
+            <Separator orientation="vertical" className="mx-0.5 h-4 self-center" />
 
             <Tooltip delay={400}>
               <Tooltip.Trigger>

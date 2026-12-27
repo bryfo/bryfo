@@ -158,4 +158,22 @@ describe('i18n bilingual parity and feature boundaries', () => {
       expect(content, `forbidden window.confirm in ${file}`).not.toMatch(/window\.confirm\s*\(/);
     }
   });
+
+  it('requires explicit cross-axis alignment on fixed-height vertical HeroUI Separators', () => {
+    const files = Object.entries(allTsxSources);
+    let checkedCount = 0;
+    for (const [file, content] of files) {
+      const verticalSeps = content.match(/<Separator\b[^>]*orientation=["']vertical["'][^>]*>/g) ?? [];
+      for (const tag of verticalSeps) {
+        if (/\bh-\d/.test(tag)) {
+          checkedCount++;
+          expect(
+            tag,
+            `vertical <Separator> with fixed height in ${file} must specify self-center (or explicit self-*) to override .separator--vertical self-stretch`,
+          ).toMatch(/\bself-(?:center|start|end|stretch)\b/);
+        }
+      }
+    }
+    expect(checkedCount).toBeGreaterThanOrEqual(6);
+  });
 });
