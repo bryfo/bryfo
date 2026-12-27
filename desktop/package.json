@@ -3,6 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "description": "Bryfo Desktop — Multi-workspace Electron client for Bryfo Cloud, self-hosted instances, and local mode",
+  "author": "Bryfo Contributors",
+  "homepage": "https://bryfo.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bryfo/bryfo.git"
+  },
   "license": "MIT",
   "main": "./out/main/index.js",
   "packageManager": "pnpm@10.32.1",

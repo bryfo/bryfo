@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -134,6 +135,8 @@ process.on('SIGTERM', () => {
       dataDir: path.join(dir, 'data'),
       binaryPathOverride: stubPath,
       readyTimeoutMs: 5000,
+      spawnProcess: ((cmd, args, opts) =>
+        spawn(process.execPath, [cmd, ...(args ?? [])], opts as Parameters<typeof spawn>[2])) as typeof spawn,
     });
 
     const status = await mgr.start(19470);

@@ -107,12 +107,12 @@ jobs:
             goarch: arm64
             eb_args: --linux AppImage deb --arm64
           - label: macos-arm64
-            os: macos-14
+            os: macos-latest
             goos: darwin
             goarch: arm64
             eb_args: --mac dmg zip --arm64
           - label: macos-x64
-            os: macos-14
+            os: macos-latest
             goos: darwin
             goarch: amd64
             eb_args: --mac dmg zip --x64
