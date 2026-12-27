@@ -2,9 +2,11 @@
   "title": "点数与套餐中心",
   "subtitle": "管理你的订阅套餐、双池 AI 点数余额、存储配额、充值订单与卡密兑换。",
   "selfHostedNotice": "当前为自托管模式（self_hosted），未启用商业计费，所有额度与功能默认免费开放。",
+  "localModeNotice": "所有邮件、附件索引与配置均保存在本机 SQLite 数据库，无需外部服务器或订阅额度。",
   "backToMail": "返回邮箱",
   "modeCloud": "云端版",
   "modeSelfHosted": "自托管",
+  "modeLocal": "本地模式（SQLite）",
   "currency": {
     "regionLabel": "结算区域与币种",
     "domesticCny": "国内支付 (CNY ¥)",

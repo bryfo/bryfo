@@ -18,6 +18,7 @@ import {
   toast,
 } from '@heroui/react';
 import { apiRequest } from '@/lib/api/client';
+import { getDesktopBridge } from '@/lib/desktop/bridge';
 import { showErrorToast } from '@/lib/api/errorFeedback';
 import { commercialApi } from '@/shared/api/commercial';
 import { formatLocaleDateTime } from '@/shared/i18n';
@@ -43,7 +44,13 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
     queryFn: commercialApi.getMyAIConfig,
   });
 
-  const [mode, setMode] = useState<'site' | 'byok'>('site');
+  const isLocalMode =
+    providersQuery.data?.deployment_mode === 'local' || Boolean(getDesktopBridge()?.isLocalWorkspace);
+
+  const [mode, setMode] = useState<'site' | 'byok'>(() =>
+    getDesktopBridge()?.isLocalWorkspace ? 'byok' : 'site',
+  );
+  const effectiveMode: 'site' | 'byok' = isLocalMode ? 'byok' : mode;
   const [siteChatModel, setSiteChatModel] = useState('');
   const [byokBaseUrl, setByokBaseUrl] = useState('');
   const [byokApiKey, setByokApiKey] = useState('');
@@ -58,9 +65,15 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
   const [digestEnabled, setDigestEnabled] = useState(false);
 
   useEffect(() => {
+    if (isLocalMode) {
+      setMode('byok');
+    }
+  }, [isLocalMode]);
+
+  useEffect(() => {
     const c = cfgQuery.data?.config;
     if (!c) return;
-    setMode(c.mode === 'byok' ? 'byok' : 'site');
+    setMode(isLocalMode ? 'byok' : c.mode === 'byok' ? 'byok' : 'site');
     setSiteChatModel(c.site_chat_model || '');
     setByokBaseUrl(c.byok_base_url || '');
     setByokChatModel(c.byok_chat_model || '');
@@ -75,7 +88,7 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
   const saveMut = useMutation({
     mutationFn: () =>
       commercialApi.saveMyAIConfig({
-        mode,
+        mode: effectiveMode,
         site_chat_model: siteChatModel.trim(),
         byok_base_url: byokBaseUrl.trim(),
         byok_api_key: byokApiKey.trim() || undefined,
@@ -113,7 +126,7 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
         digest_enabled: digestEnabled,
       }),
     onSuccess: () => {
-      setMode('site');
+      setMode(isLocalMode ? 'byok' : 'site');
       setByokBaseUrl('');
       setByokApiKey('');
       setByokChatModel('');
@@ -123,9 +136,11 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
       void qc.invalidateQueries({ queryKey: ['my-ai-config'] });
       void qc.invalidateQueries({ queryKey: ['ai', 'status'] });
       toast.success(
-        t('settings:myAI.keyCleared', {
-          defaultValue: 'Cleared saved BYOK API key and switched to site AI',
-        }),
+        isLocalMode
+          ? t('settings:myAI.saved')
+          : t('settings:myAI.keyCleared', {
+              defaultValue: 'Cleared saved BYOK API key and switched to site AI',
+            }),
       );
     },
     onError: (err: Error) => showErrorToast(err),
@@ -171,7 +186,7 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
   const isSelfHosted = providersQuery.data?.billing_enabled === false;
   const savedBaseUrl = (cfgQuery.data?.config?.byok_base_url || '').trim();
   const baseUrlModifiedWithSavedKey =
-    mode === 'byok' &&
+    effectiveMode === 'byok' &&
     hasKey &&
     savedBaseUrl !== '' &&
     byokBaseUrl.trim() !== savedBaseUrl &&
@@ -182,29 +197,38 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
       <div>
         <h3 className="text-base font-semibold text-foreground">{t('settings:myAI.title')}</h3>
         <p className="mt-1 text-xs text-muted">
-          {isSelfHosted ? t('settings:myAI.subtitleSelfHosted') : t('settings:myAI.subtitle')}
+          {isLocalMode
+            ? t('settings:myAI.subtitleLocal', {
+                defaultValue:
+                  'Configure your own OpenAI-compatible API to enable AI features in Local Mode.',
+              })
+            : isSelfHosted
+              ? t('settings:myAI.subtitleSelfHosted')
+              : t('settings:myAI.subtitle')}
         </p>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          variant={mode === 'site' ? 'primary' : 'secondary'}
-          onPress={() => setMode('site')}
-        >
-          {t('settings:myAI.modeSite')}
-        </Button>
-        <Button
-          size="sm"
-          variant={mode === 'byok' ? 'primary' : 'secondary'}
-          isDisabled={!allowBYOK}
-          onPress={() => setMode('byok')}
-        >
-          {isSelfHosted ? t('settings:myAI.modeBYOKSelfHosted') : t('settings:myAI.modeBYOK')}
-        </Button>
-      </div>
+      {!isLocalMode && (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant={mode === 'site' ? 'primary' : 'secondary'}
+            onPress={() => setMode('site')}
+          >
+            {t('settings:myAI.modeSite')}
+          </Button>
+          <Button
+            size="sm"
+            variant={mode === 'byok' ? 'primary' : 'secondary'}
+            isDisabled={!allowBYOK}
+            onPress={() => setMode('byok')}
+          >
+            {isSelfHosted ? t('settings:myAI.modeBYOKSelfHosted') : t('settings:myAI.modeBYOK')}
+          </Button>
+        </div>
+      )}
 
-      {!allowBYOK && (
+      {!isLocalMode && !allowBYOK && (
         <Alert status="warning">
           <Alert.Indicator />
           <Alert.Content className="flex w-full flex-wrap items-center justify-between gap-3">
@@ -228,7 +252,7 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
         </Alert>
       )}
 
-      {mode === 'site' ? (
+      {effectiveMode === 'site' ? (
         <div className="flex flex-col gap-3 rounded-2xl bg-surface-secondary p-4 ring-1 ring-inset ring-border/45">
           {isSelfHosted ? (
             <Alert status="accent">

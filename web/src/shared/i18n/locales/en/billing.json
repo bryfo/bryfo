@@ -2,9 +2,11 @@
   "title": "Credits & Plans",
   "subtitle": "Manage your subscription plan, dual-pool AI credits, storage quota, orders, and redeem codes.",
   "selfHostedNotice": "Running in self-hosted mode without commercial billing enabled. All features are unrestricted.",
+  "localModeNotice": "All mail, attachment indexes, and settings stay privately in your local SQLite database with no server or subscription required.",
   "backToMail": "Back to Mail",
   "modeCloud": "Cloud",
   "modeSelfHosted": "Self-Hosted",
+  "modeLocal": "Local Mode (SQLite)",
   "currency": {
     "regionLabel": "Billing Region & Currency",
     "domesticCny": "Domestic Pay (CNY ¥)",

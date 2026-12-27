@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft } from '@gravity-ui/icons';
+import { ChevronLeft, Fingerprint } from '@gravity-ui/icons';
 import { Turnstile, type TurnstileInstance } from '@marsidev/react-turnstile';
 import { Alert, Button, Card, Checkbox, Input, Label, Tabs, TextField, toast } from '@heroui/react';
 import { api, ApiError } from '@/lib/api/client';
+import { getDesktopBridge } from '@/lib/desktop/bridge';
 import { getErrorSeverity, type ErrorSeverity } from '@/lib/api/errorFeedback';
 import type { User } from '@/lib/api/types';
+import { getPasskeyCapabilities, loginWithPasskey } from '@/lib/webauthn/passkeys';
 import { commercialApi } from '@/shared/api/commercial';
 import { ThemeSkinPicker, ThemeSwitcher } from '@/lib/theme';
 import { i18n, normalizeLocale, setLanguagePreference, translateErrorCode } from '@/shared/i18n';
@@ -53,6 +55,9 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
   };
   const [sendingCode, setSendingCode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [passkeysSupported, setPasskeysSupported] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const conditionalAbortRef = useRef<AbortController | null>(null);
   const [error, setError] = useState<{
     message: string;
     code?: string;
@@ -133,6 +138,120 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
   const requireEmailVerify = Boolean(providers?.require_email_verify);
   const turnstileSiteKey = providers?.turnstile_site_key?.trim() || '';
   const smtpReady = Boolean(providers?.system_smtp_configured);
+  const passkeysEnabled = providers?.passkeys_enabled !== false;
+
+  // Detect WebAuthn capability and arm Conditional UI autofill on the dedicated sign-in screen.
+  useEffect(() => {
+    let active = true;
+    conditionalAbortRef.current?.abort();
+    conditionalAbortRef.current = null;
+    if (mode !== 'login' || oidcChallengeToken || !passkeysEnabled) {
+      return;
+    }
+    void getPasskeyCapabilities().then((caps) => {
+      if (!active) return;
+      setPasskeysSupported(caps.supported);
+      if (!caps.conditionalGet) return;
+      const controller = new AbortController();
+      conditionalAbortRef.current = controller;
+      void loginWithPasskey({ conditional: true, signal: controller.signal })
+        .then((user) => {
+          if (active && user) {
+            onSuccess(user);
+          }
+        })
+        .catch((err) => {
+          if (!active || controller.signal.aborted) return;
+          setError({
+            message: err instanceof ApiError ? err.message : t('common:errors.INVALID_CREDENTIALS'),
+            code: err instanceof ApiError ? err.code || undefined : undefined,
+            status: getErrorSeverity(err),
+          });
+        });
+    });
+    return () => {
+      active = false;
+      conditionalAbortRef.current?.abort();
+      conditionalAbortRef.current = null;
+    };
+  }, [mode, oidcChallengeToken, passkeysEnabled, onSuccess, t]);
+
+  const handlePasskeySignIn = async () => {
+    setError(null);
+    // Abort any pending Conditional Get request before triggering explicit passkey modal.
+    conditionalAbortRef.current?.abort();
+    conditionalAbortRef.current = null;
+    setPasskeyBusy(true);
+    try {
+      const user = await loginWithPasskey();
+      if (user) {
+        onSuccess(user);
+      }
+    } catch (err) {
+      setError({
+        message: err instanceof ApiError ? err.message : t('common:errors.INVALID_CREDENTIALS'),
+        code: err instanceof ApiError ? err.code || undefined : undefined,
+        status: getErrorSeverity(err),
+      });
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    const desktop = getDesktopBridge();
+    if (!desktop) return;
+    return desktop.onOAuthDone((payload) => {
+      if (payload.kind !== 'oidc') return;
+      if (payload.error) {
+        setError({ message: payload.error, status: 'danger' });
+        return;
+      }
+      if (!payload.ticket || !payload.codeVerifier) return;
+      setSubmitting(true);
+      setError(null);
+      void api
+        .exchangeDesktopOIDC(payload.ticket, payload.codeVerifier)
+        .then((res) => {
+          if (res.totp_required && res.challenge_token) {
+            setOidcChallengeToken(res.challenge_token);
+            setMode('login');
+            setTotpRequired(false);
+            setTotpCode('');
+            return;
+          }
+          if (res.user) {
+            onSuccess(res.user);
+          }
+        })
+        .catch((err) => {
+          setError({
+            message: err instanceof ApiError ? err.message : t('common:errors.INTERNAL_ERROR'),
+            code: err instanceof ApiError ? err.code || undefined : undefined,
+            status: getErrorSeverity(err),
+          });
+        })
+        .finally(() => {
+          setSubmitting(false);
+        });
+    });
+  }, [onSuccess, t]);
+
+  const handleStartOIDC = () => {
+    const desktop = getDesktopBridge();
+    if (desktop && providers?.desktop_capabilities?.oauth_exchange !== false) {
+      void desktop
+        .startDesktopOAuth({ kind: 'oidc', startPath: '/api/v1/auth/oidc/start' })
+        .catch((err) => {
+          setError({
+            message: err instanceof Error ? err.message : t('common:errors.INTERNAL_ERROR'),
+            status: 'danger',
+          });
+        });
+      return;
+    }
+    window.location.href = '/api/v1/auth/oidc/start';
+  };
 
   const handleSendCode = async (purpose: 'register' | 'reset_password') => {
     setError(null);
@@ -410,7 +529,11 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
               <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-3.5">
                 <TextField isRequired value={email} onChange={setEmail} type="email" name="email">
                   <Label>{t('auth:emailLabel')}</Label>
-                  <Input name="email" placeholder={t('auth:emailPlaceholder')} autoComplete="email" />
+                  <Input
+                    name="email"
+                    placeholder={t('auth:emailPlaceholder')}
+                    autoComplete={mode === 'login' ? 'username webauthn' : 'email'}
+                  />
                 </TextField>
 
                 {mode === 'register' && (
@@ -562,22 +685,35 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
                 )}
               </form>
 
-              {mode === 'login' && providers?.oidc_enabled && (
+              {mode === 'login' && ((passkeysEnabled && passkeysSupported) || providers?.oidc_enabled) && (
                 <>
                   <div className="flex items-center gap-2 text-xs text-muted">
                     <span className="h-px flex-1 bg-border/45" />
                     <span>{t('auth:orContinueWith')}</span>
                     <span className="h-px flex-1 bg-border/45" />
                   </div>
-                  <Button
-                    variant="secondary"
-                    className="w-full"
-                    onPress={() => {
-                      window.location.href = '/api/v1/auth/oidc/start';
-                    }}
-                  >
-                    {t('auth:oidcLogin', { provider: providers.oidc_provider_name || 'SSO' })}
-                  </Button>
+                  <div className="flex flex-col gap-2">
+                    {passkeysEnabled && passkeysSupported && (
+                      <Button
+                        variant="secondary"
+                        className="w-full"
+                        isPending={passkeyBusy}
+                        onPress={() => void handlePasskeySignIn()}
+                      >
+                        <Fingerprint className="size-4" />
+                        {t('auth:passkeyLogin')}
+                      </Button>
+                    )}
+                    {providers?.oidc_enabled && (
+                      <Button
+                        variant="secondary"
+                        className="w-full"
+                        onPress={handleStartOIDC}
+                      >
+                        {t('auth:oidcLogin', { provider: providers.oidc_provider_name || 'SSO' })}
+                      </Button>
+                    )}
+                  </div>
                 </>
               )}
             </>

@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import { ApiError, apiRequest, getStepUpToken } from './client';
 import { getActiveLocale, translateErrorCode } from '@/shared/i18n';
+import { signalCurrentUserDetails } from '@/lib/webauthn/passkeys';
 import type { APIToken, MailAccount, PiModelMatch, AIConfig, User } from './types';
 
 // ============================================================
@@ -1018,13 +1019,17 @@ export function getAdminSecurityPosture(): Promise<{ posture: SecurityPosture24h
   return apiRequest<{ posture: SecurityPosture24h }>('/admin/security/posture');
 }
 
-export function updateOwnProfile(payload: {
+export async function updateOwnProfile(payload: {
   display_name: string;
-}): Promise<{ user: User }> {
-  return apiRequest<{ user: User }>('/auth/profile', {
+}): Promise<{ user: User; rp_id?: string; passkey_user_id?: string }> {
+  const res = await apiRequest<{ user: User; rp_id?: string; passkey_user_id?: string }>('/auth/profile', {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
+  if (res.rp_id && res.passkey_user_id && res.user?.email) {
+    void signalCurrentUserDetails(res.rp_id, res.passkey_user_id, res.user.email, res.user.display_name);
+  }
+  return res;
 }
 
 export function changeOwnPassword(payload: {

@@ -122,10 +122,12 @@
   "nav": {
     "mail": "Mail",
     "accountCenter": "Account Center",
+    "localDataAndMcp": "Data & MCP",
     "billing": "Credits & Plans",
     "admin": "Admin Console",
     "privacyGuide": "Privacy & Data Handling",
     "settings": "Mail Settings",
+    "desktopWorkspaces": "Switch Mode / Workspaces",
     "logout": "Sign out"
   },
   "stepUp": {
@@ -134,6 +136,7 @@
     "passwordLabel": "Account password",
     "totpLabel": "2FA code / recovery code (required when 2FA is enabled)",
     "verify": "Verify & continue",
+    "verifyWithPasskey": "Verify with Passkey",
     "verified": "Identity verified"
   },
   "oidcTotp": {
@@ -236,6 +239,9 @@
     "CONTEXT_CANCELED": "The request was canceled before completion.",
     "INSUFFICIENT_SENT_SAMPLES": "Send at least 3 emails first so AI can learn your writing style.",
     "INVALID_GENERATED_RULE": "Could not build a valid filter rule from that description. Try making the condition more specific.",
+    "INVALID_MIGRATION_PASSPHRASE": "Invalid migration passphrase or fewer than 12 characters. Please check and try again.",
+    "INVALID_MIGRATION_ARCHIVE": "Invalid or corrupted migration archive. Please select a valid Bryfo export (.zip or .json).",
+    "RESTORE_FAILED": "Failed to restore migration archive. Please try again.",
     "INTERNAL_ERROR": "Internal server error. Please try again later.",
     "SERVICE_UNAVAILABLE": "Service temporarily unavailable."
   }

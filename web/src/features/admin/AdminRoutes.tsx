@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Alert, Button, Spinner } from '@heroui/react';
 import { api } from '@/lib/api/client';
+import { getDesktopBridge } from '@/lib/desktop/bridge';
 import { commercialApi } from '@/shared/api/commercial';
 import { loadAdminTranslations } from '@/shared/i18n';
 import { AdminLayout } from './AdminLayout';
@@ -49,7 +50,17 @@ export function AdminRoutes() {
   const { t } = useTranslation(['admin', 'common']);
   const [i18nReady, setI18nReady] = useState(false);
 
+  const isLocalWorkspace = Boolean(getDesktopBridge()?.isLocalWorkspace);
+  const providersQuery = useQuery({
+    queryKey: ['auth', 'providers'],
+    queryFn: api.authProviders,
+    staleTime: 60_000,
+    enabled: !isLocalWorkspace,
+  });
+  const isLocalMode = isLocalWorkspace || providersQuery.data?.deployment_mode === 'local';
+
   useEffect(() => {
+    if (isLocalMode) return;
     let active = true;
     void loadAdminTranslations().then(() => {
       if (active) setI18nReady(true);
@@ -57,21 +68,27 @@ export function AdminRoutes() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [isLocalMode]);
 
   const meQuery = useQuery({
     queryKey: ['auth', 'me'],
     queryFn: api.me,
     staleTime: 30_000,
+    enabled: !isLocalMode,
   });
 
   const policyQuery = useQuery({
     queryKey: ['admin', 'site-policy'],
     queryFn: commercialApi.adminGetSitePolicy,
     staleTime: 60_000,
+    enabled: !isLocalMode && !providersQuery.isLoading,
   });
 
-  if (!i18nReady || meQuery.isLoading || policyQuery.isLoading) {
+  if (isLocalMode) {
+    return <Navigate to="/mail" replace />;
+  }
+
+  if (!i18nReady || providersQuery.isLoading || meQuery.isLoading || policyQuery.isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
         <Spinner size="lg" />

@@ -10,15 +10,26 @@ export interface User {
   screener_enabled?: boolean;
   has_password?: boolean;
   has_oidc?: boolean;
+  has_passkeys?: boolean;
   email_verified_at?: string | null;
   created_at: string;
 }
 
+export interface DesktopCapabilities {
+  oauth_exchange?: boolean;
+  mail_oauth_desktop?: boolean;
+  local_bootstrap?: boolean;
+}
+
 export interface AuthProvidersInfo {
   password_enabled?: boolean;
+  passkeys_enabled?: boolean;
   oidc_enabled: boolean;
   oidc_provider_name: string;
-  deployment_mode?: 'self_hosted' | 'cloud';
+  site_name?: string;
+  server_version?: string;
+  desktop_capabilities?: DesktopCapabilities;
+  deployment_mode?: 'self_hosted' | 'cloud' | 'local';
   billing_enabled?: boolean;
   open_registration?: boolean;
   require_email_verify?: boolean;
@@ -234,6 +245,33 @@ export interface AccountImportResult {
   imported: number;
   skipped: number;
   failed: number;
+}
+
+export type MigrationExportScope = 'config_only' | 'full';
+
+export interface MigrationRestoreSummary {
+  scope: string;
+  accounts_created: number;
+  accounts_updated: number;
+  accounts_credentials_restored: number;
+  auth_required_accounts: string[];
+  labels_restored: number;
+  rules_restored: number;
+  templates_restored: number;
+  contacts_restored: number;
+  trusted_senders_restored: number;
+  screener_senders_restored: number;
+  unsubscribed_restored: number;
+  notes_restored: number;
+  privacy_restored: boolean;
+  ai_config_restored: boolean;
+  ai_key_restored: boolean;
+  alias_key_restored: boolean;
+  has_credentials_vault: boolean;
+  credentials_unlocked: boolean;
+  messages_imported: number;
+  messages_skipped: number;
+  messages_failed: number;
 }
 
 export interface PrivacyHit {

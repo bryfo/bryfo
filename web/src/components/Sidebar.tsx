@@ -86,7 +86,8 @@ interface SidebarProps {
   onOpenAccount?: () => void;
   onOpenBilling?: () => void;
   onOpenAdmin?: () => void;
-  onLogout: () => void;
+  onLogout?: () => void;
+  isLocalMode?: boolean;
 }
 
 // 展开态每项高度 36px + 间距 2px = 38px；迷你栏每项 36px + 间距 4px = 40px
@@ -124,6 +125,7 @@ function SidebarInner({
   onOpenBilling,
   onOpenAdmin,
   onLogout,
+  isLocalMode = false,
 }: Omit<SidebarProps, 'desktopOpen' | 'mobileOpen' | 'onToggleDesktop' | 'onMobileOpenChange'> & {
   idPrefix: string;
   collapsed?: boolean;
@@ -555,7 +557,11 @@ function SidebarInner({
                   isIconOnly
                   size="sm"
                   variant="ghost"
-                  aria-label={t('common:nav.accountCenter')}
+                  aria-label={
+                    isLocalMode
+                      ? t('common:nav.localDataAndMcp', { defaultValue: 'Data & MCP' })
+                      : t('common:nav.accountCenter')
+                  }
                   className="text-muted hover:text-foreground"
                   onPress={onOpenAccount}
                 >
@@ -563,7 +569,11 @@ function SidebarInner({
                 </Button>
               </Tooltip.Trigger>
               <Tooltip.Content placement="right">
-                <p className="text-xs">{t('common:nav.accountCenter')}</p>
+                <p className="text-xs">
+                  {isLocalMode
+                    ? t('common:nav.localDataAndMcp', { defaultValue: 'Data & MCP' })
+                    : t('common:nav.accountCenter')}
+                </p>
               </Tooltip.Content>
             </Tooltip>
           )}
@@ -588,7 +598,7 @@ function SidebarInner({
             </Tooltip>
           )}
 
-          {onOpenAdmin && user.role === 'admin' && (
+          {onOpenAdmin && !isLocalMode && user.role === 'admin' && (
             <Tooltip delay={250}>
               <Tooltip.Trigger>
                 <Button
@@ -626,26 +636,28 @@ function SidebarInner({
             </Tooltip.Content>
           </Tooltip>
 
-          <Tooltip delay={250}>
-            <Tooltip.Trigger>
-              <Button
-                isIconOnly
-                size="sm"
-                variant="ghost"
-                aria-label={t('common:nav.logout')}
-                className="text-muted hover:text-danger"
-                onPress={() => {
-                  onCloseMobile?.();
-                  onLogout();
-                }}
-              >
-                <ArrowRightFromSquare className="size-4" />
-              </Button>
-            </Tooltip.Trigger>
-            <Tooltip.Content placement="right">
-              <p className="text-xs">{t('common:nav.logout')}</p>
-            </Tooltip.Content>
-          </Tooltip>
+          {onLogout && (
+            <Tooltip delay={250}>
+              <Tooltip.Trigger>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t('common:nav.logout')}
+                  className="text-muted hover:text-danger"
+                  onPress={() => {
+                    onCloseMobile?.();
+                    onLogout();
+                  }}
+                >
+                  <ArrowRightFromSquare className="size-4" />
+                </Button>
+              </Tooltip.Trigger>
+              <Tooltip.Content placement="right">
+                <p className="text-xs">{t('common:nav.logout')}</p>
+              </Tooltip.Content>
+            </Tooltip>
+          )}
         </div>
       </div>
     );
@@ -1183,7 +1195,11 @@ function SidebarInner({
                 }}
               >
                 <Person className="size-3.5 shrink-0 text-muted" />
-                <span className="truncate">{t('common:nav.accountCenter')}</span>
+                <span className="truncate">
+                  {isLocalMode
+                    ? t('common:nav.localDataAndMcp', { defaultValue: 'Data & MCP' })
+                    : t('common:nav.accountCenter')}
+                </span>
               </Button>
             )}
             {onOpenBilling && !onOpenAccount && (
@@ -1216,7 +1232,7 @@ function SidebarInner({
             <span className="truncate">{t('common:nav.settings')}</span>
           </Button>
 
-          {onOpenAdmin && user.role === 'admin' && (
+          {onOpenAdmin && !isLocalMode && user.role === 'admin' && (
             <Button
               size="sm"
               variant="ghost"
@@ -1231,26 +1247,28 @@ function SidebarInner({
             </Button>
           )}
 
-          <Tooltip delay={350}>
-            <Tooltip.Trigger>
-              <Button
-                isIconOnly
-                size="sm"
-                variant="ghost"
-                aria-label={t('common:nav.logout')}
-                className="size-7 min-w-7 shrink-0 text-muted hover:text-danger"
-                onPress={() => {
-                  onCloseMobile?.();
-                  onLogout();
-                }}
-              >
-                <ArrowRightFromSquare className="size-3.5" />
-              </Button>
-            </Tooltip.Trigger>
-            <Tooltip.Content>
-              <p className="text-xs">{t('common:nav.logout')}</p>
-            </Tooltip.Content>
-          </Tooltip>
+          {onLogout && (
+            <Tooltip delay={350}>
+              <Tooltip.Trigger>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t('common:nav.logout')}
+                  className="size-7 min-w-7 shrink-0 text-muted hover:text-danger"
+                  onPress={() => {
+                    onCloseMobile?.();
+                    onLogout();
+                  }}
+                >
+                  <ArrowRightFromSquare className="size-3.5" />
+                </Button>
+              </Tooltip.Trigger>
+              <Tooltip.Content>
+                <p className="text-xs">{t('common:nav.logout')}</p>
+              </Tooltip.Content>
+            </Tooltip>
+          )}
         </div>
       </div>
 

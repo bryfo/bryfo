@@ -6,6 +6,7 @@ import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@
 import { Button, Chip, CloseButton, Kbd, Modal, Spinner, toast } from '@heroui/react';
 import { Group, Panel, useDefaultLayout } from 'react-resizable-panels';
 import { api, ApiError, clearStepUpToken, subscribeEvents, type SSEConnectionState } from '@/lib/api/client';
+import { getDesktopBridge, sendDesktopNotification, setDesktopUnreadBadge } from '@/lib/desktop/bridge';
 import { useDirtyGuard } from '@/lib/pwa/dirtyGuard';
 import { showErrorToast } from '@/lib/api/errorFeedback';
 import { copyText } from '@/lib/clipboard';
@@ -340,6 +341,27 @@ export function App() {
     setSearchParams(nextSp, { replace: true });
   }, [searchParams, setSearchParams, dismissBlockingModals, t]);
 
+  // 桌面端深链回调监听（Google / Microsoft XOAUTH2 在系统浏览器授权完成后回到桌面端）
+  useEffect(() => {
+    const desktop = getDesktopBridge();
+    if (!desktop) return;
+    return desktop.onOAuthDone((payload) => {
+      if (payload.kind !== 'mail') return;
+      if (payload.status === 'ok') {
+        toast.success(t('mail:app.oauthConnected', { provider: payload.provider || 'OAuth' }));
+        setAddAccountOpen(false);
+        void qc.invalidateQueries({ queryKey: ['accounts'] });
+        void qc.invalidateQueries({ queryKey: ['folders'] });
+        void qc.invalidateQueries({ queryKey: ['threads'] });
+      } else if (payload.error) {
+        const displayErr = /^[A-Z0-9_]+$/.test(payload.error)
+          ? t(`common:errors.${payload.error}`, { defaultValue: payload.error })
+          : payload.error;
+        showErrorToast(null, t('mail:app.oauthFailed', { error: displayErr }));
+      }
+    });
+  }, [qc, t]);
+
   // 响应外部 React Router / 软深链 URL 变化（?thread= 等）
   useEffect(() => {
     if (
@@ -493,6 +515,8 @@ export function App() {
     retry: false,
   });
   const billingEnabled = providersQuery.data?.billing_enabled !== false;
+  const isLocalMode =
+    providersQuery.data?.deployment_mode === 'local' || Boolean(getDesktopBridge()?.isLocalWorkspace);
   const emergencyReadOnly = providersQuery.data?.emergency_read_only === true;
   const maintenanceBanner = providersQuery.data?.maintenance_banner?.trim() || '';
 
@@ -511,6 +535,16 @@ export function App() {
     queryFn: () => api.unreadSummary(activeScope),
     enabled: !!user,
   });
+
+  useEffect(() => {
+    if (!user) {
+      setDesktopUnreadBadge(0);
+      return;
+    }
+    if (unreadQuery.data) {
+      setDesktopUnreadBadge(unreadQuery.data.total_inbox);
+    }
+  }, [user, unreadQuery.data]);
   const labelsQuery = useQuery({
     queryKey: ['labels'],
     queryFn: api.listLabels,
@@ -782,12 +816,46 @@ export function App() {
         }
         if (type === 'mcp.pending_action') {
           void qc.invalidateQueries({ queryKey: ['mcp', 'pending'] });
+          sendDesktopNotification({
+            title: 'Bryfo',
+            body: t('mail:app.mcpPendingToast'),
+            tag: 'mcp-pending',
+            url: '/mail?mcp_approval=1',
+          });
           toast.warning(t('mail:app.mcpPendingToast'), {
             actionProps: {
               children: t('mail:app.mcpReviewBtn'),
               onPress: openMcpModal,
             },
           });
+          return;
+        }
+        if (type === 'mail.new') {
+          const envelope = rawData as {
+            payload?: { count?: unknown; imported?: unknown; backfill?: unknown; thread_id?: unknown };
+            count?: unknown;
+            imported?: unknown;
+            backfill?: unknown;
+            thread_id?: unknown;
+          } | null;
+          const ev = envelope?.payload ?? envelope ?? {};
+          const count = typeof ev.count === 'number' ? ev.count : 0;
+          if (!ev.imported && !ev.backfill && (count > 0 || typeof ev.thread_id === 'string')) {
+            const targetUrl =
+              typeof ev.thread_id === 'string' && ev.thread_id
+                ? `/mail?thread=${encodeURIComponent(ev.thread_id)}`
+                : '/mail';
+            sendDesktopNotification({
+              title: 'Bryfo',
+              body:
+                count > 1
+                  ? t('mail:app.newMailNotifyCount', { count })
+                  : t('mail:app.newMailNotifySingle'),
+              tag: typeof ev.thread_id === 'string' ? `mail-${ev.thread_id}` : 'mail-new',
+              url: targetUrl,
+            });
+          }
+          refreshAll();
           return;
         }
         if (type === 'mail.otp') {
@@ -804,6 +872,12 @@ export function App() {
           recent.set(key, now);
           void qc.invalidateQueries({ queryKey: ['threads'] }, { cancelRefetch: false });
           void qc.invalidateQueries({ queryKey: ['ai', 'search'] });
+          sendDesktopNotification({
+            title: t('mail:otp.arrived'),
+            body: code,
+            tag: `mail-otp-${threadId}`,
+            url: `/mail?thread=${encodeURIComponent(threadId)}`,
+          });
           const id = toast(t('mail:otp.arrived'), {
             description: code,
             timeout: 10_000,
@@ -865,7 +939,7 @@ export function App() {
             Array.isArray(threadUpdate.thread_ids) &&
             threadUpdate.thread_ids.length > 0
           ) {
-            const actionKey = `${threadUpdate.action}:${[...threadUpdate.thread_ids].sort().join(',')}`;
+            const actionKey = `${threadUpdate.action}:${threadUpdate.thread_ids.toSorted().join(',')}`;
             const localTs = recentLocalActionsRef.current.get(actionKey);
             const isLocalEcho = localTs !== undefined && Date.now() - localTs < 4000;
             if (!isLocalEcho) {
@@ -926,7 +1000,7 @@ export function App() {
 
       // Record local action key to suppress duplicate SSE undo toast
       if (action === 'archive' || action === 'trash' || action === 'spam') {
-        const key = `${action}:${[...ids].sort().join(',')}`;
+        const key = `${action}:${ids.toSorted().join(',')}`;
         recentLocalActionsRef.current.set(key, Date.now());
       }
 
@@ -1426,14 +1500,14 @@ export function App() {
       aiSidebarOpen={aiSidebarOpen}
       desktopSidebarOpen={desktopSidebarOpen}
       aiStatus={aiStatusQuery.data}
-      isAdmin={user.role === 'admin'}
+      isAdmin={user.role === 'admin' && !isLocalMode}
       billingEnabled={billingEnabled}
       classifying={classifying}
       backfilling={backfilling}
       backfillNotice={backfillNotice}
       backfillQuotaError={backfillQuotaError}
       onDismissBackfillQuotaError={() => setBackfillQuotaError(null)}
-      onOpenBilling={billingEnabled ? handleOpenBilling : undefined}
+      onOpenBilling={billingEnabled && !isLocalMode ? handleOpenBilling : undefined}
       onCategoryChange={(cat) => {
         setActiveCategory(cat);
         setSelectedThreadId(null);
@@ -1474,7 +1548,7 @@ export function App() {
       onToggleSidebar={handleToggleSidebar}
       onToggleAI={() => toggleAISidebar()}
       onOpenMCPApprovals={openMcpModal}
-      onOpenAISettings={() => (user.role === 'admin' ? navigate('/admin/ai') : openSettings('my_ai'))}
+      onOpenAISettings={() => (user.role === 'admin' && !isLocalMode ? navigate('/admin/ai') : openSettings('my_ai'))}
       onOpenBYOKSettings={() => openSettings('my_ai')}
       onTriggerClassify={() => void handleTriggerClassify()}
       onCompose={() => openCompose(null, null)}
@@ -1555,12 +1629,12 @@ export function App() {
           embedded={isDesktop}
           selectedThreadId={selectedThreadId}
           selectedThreadSubject={threadDetailQuery.data?.thread.subject}
-          isAdmin={user.role === 'admin'}
+          isAdmin={user.role === 'admin' && !isLocalMode}
           billingEnabled={billingEnabled}
           onClose={() => setAiSidebarOpen(false)}
-          onOpenAISettings={() => (user.role === 'admin' ? navigate('/admin/ai') : openSettings('my_ai'))}
+          onOpenAISettings={() => (user.role === 'admin' && !isLocalMode ? navigate('/admin/ai') : openSettings('my_ai'))}
           onOpenBYOKSettings={() => openSettings('my_ai')}
-          onOpenBilling={billingEnabled ? handleOpenBilling : undefined}
+          onOpenBilling={billingEnabled && !isLocalMode ? handleOpenBilling : undefined}
         />
       </Suspense>
     </ErrorBoundary>
@@ -1602,7 +1676,7 @@ export function App() {
             </Chip>
             <span className="font-medium">{t('mail:app.emergencyReadOnlyBanner')}</span>
           </div>
-          {user.role === 'admin' && (
+          {user.role === 'admin' && !isLocalMode && (
             <Button
               size="sm"
               variant="danger-soft"
@@ -1628,7 +1702,7 @@ export function App() {
             <span className="font-medium break-words">{maintenanceBanner}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            {user.role === 'admin' && (
+            {user.role === 'admin' && !isLocalMode && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -1698,10 +1772,11 @@ export function App() {
           onOpenMCPApprovals={handleOpenMCPApprovals}
           onOpenSubscriptions={openSubscriptions}
           onOpenSettings={handleOpenSettingsAccounts}
+          isLocalMode={isLocalMode}
           onOpenAccount={handleOpenAccount}
-          onOpenBilling={billingEnabled ? handleOpenBilling : undefined}
-          onOpenAdmin={user.role === 'admin' ? handleOpenAdmin : undefined}
-          onLogout={handleLogout}
+          onOpenBilling={billingEnabled && !isLocalMode ? handleOpenBilling : undefined}
+          onOpenAdmin={user.role === 'admin' && !isLocalMode ? handleOpenAdmin : undefined}
+          onLogout={isLocalMode ? undefined : handleLogout}
         />
 
         <main id="main-content" tabIndex={-1} className="flex h-full min-w-0 flex-1 outline-none">

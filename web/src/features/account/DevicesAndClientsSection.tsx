@@ -10,11 +10,13 @@ import { AccountSectionHeader } from './components/QuotaMeter';
 interface DevicesAndClientsSectionProps {
   user: User;
   accounts: MailAccount[];
+  isLocalMode?: boolean;
 }
 
 export function DevicesAndClientsSection({
   user,
   accounts,
+  isLocalMode = false,
 }: DevicesAndClientsSectionProps) {
   const { t } = useTranslation(['settings', 'common']);
   const navigate = useNavigate();
@@ -23,8 +25,21 @@ export function DevicesAndClientsSection({
   return (
     <div className="space-y-5">
       <AccountSectionHeader
-        title={t('settings:accountCenter.devices.title')}
-        lede={t('settings:accountCenter.devices.lede')}
+        title={
+          isLocalMode
+            ? t('settings:accountCenter.devices.localTitle', {
+                defaultValue: 'Local MCP Integration',
+              })
+            : t('settings:accountCenter.devices.title')
+        }
+        lede={
+          isLocalMode
+            ? t('settings:accountCenter.devices.localLede', {
+                defaultValue:
+                  'Create read-only or approval-gated MCP tokens so local AI tools can safely access your mailbox.',
+              })
+            : t('settings:accountCenter.devices.lede')
+        }
       />
 
       {errMsg && (
@@ -36,12 +51,16 @@ export function DevicesAndClientsSection({
         </Alert>
       )}
 
-      {/* Active Browser / PWA Sessions */}
-      <SecuritySettingsPanel user={user} onError={setErrMsg} mode="sessions_only" />
+      {!isLocalMode && (
+        <>
+          {/* Active Browser / PWA Sessions */}
+          <SecuritySettingsPanel user={user} onError={setErrMsg} mode="sessions_only" />
 
-      <p className="px-1 text-xs leading-relaxed text-muted">
-        {t('settings:accountCenter.devices.signOutCalmNote')}
-      </p>
+          <p className="px-1 text-xs leading-relaxed text-muted">
+            {t('settings:accountCenter.devices.signOutCalmNote')}
+          </p>
+        </>
+      )}
 
       {/* Authorized MCP Agent Tokens */}
       <McpSettingsPanel

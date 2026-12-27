@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ArrowRightFromSquare, ShieldKeyhole } from '@gravity-ui/icons';
+import { ArrowRightFromSquare, Fingerprint, ShieldKeyhole } from '@gravity-ui/icons';
 import {
   Alert,
   Button,
@@ -22,8 +22,10 @@ import {
   type StepUpContextValue,
 } from '@/lib/api/adminExtras';
 import { ApiError, setStepUpToken } from '@/lib/api/client';
+import { isPlainEnterSubmit } from '@/lib/ime';
 import { getErrorSeverity, type ErrorSeverity } from '@/lib/api/errorFeedback';
 import type { User } from '@/lib/api/types';
+import { getPasskeyCapabilities, verifyStepUpWithPasskey } from '@/lib/webauthn/passkeys';
 import { commercialApi } from '@/shared/api/commercial';
 
 export { StepUpContext, useStepUp, type StepUpContextValue };
@@ -48,6 +50,8 @@ export function StepUpProvider({
   const [error, setError] = useState<{ message: string; status: ErrorSeverity } | null>(null);
   const [reauthRequired, setReauthRequired] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeysSupported, setPasskeysSupported] = useState(false);
 
   const pendingResolversRef = useRef<Array<(ok: boolean) => void>>([]);
 
@@ -55,7 +59,18 @@ export function StepUpProvider({
   const user = currentUser ?? cachedMe;
   const totpEnabled = Boolean(user?.totp_enabled);
   const hasPassword = user?.has_password !== false;
+  const hasPasskeys = Boolean(user?.has_passkeys);
   const isPureOidcNoTotp = !totpEnabled && user?.has_password === false;
+
+  useEffect(() => {
+    let active = true;
+    void getPasskeyCapabilities().then((caps) => {
+      if (active) setPasskeysSupported(caps.supported);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     activeProviderCount += 1;
@@ -91,6 +106,26 @@ export function StepUpProvider({
       resolve(verified);
     }
   }, []);
+
+  const handleVerifyWithPasskey = useCallback(async () => {
+    setPasskeyBusy(true);
+    setError(null);
+    setReauthRequired(false);
+    try {
+      const ok = await verifyStepUpWithPasskey();
+      if (ok) {
+        toast.success(t('common:stepUp.verified'));
+        closeModal(true);
+      }
+    } catch (err) {
+      setError({
+        message: err instanceof Error ? err.message : t('common:errors.FORBIDDEN'),
+        status: getErrorSeverity(err),
+      });
+    } finally {
+      setPasskeyBusy(false);
+    }
+  }, [t, closeModal]);
 
   const handleVerify = useCallback(async () => {
     if (totpEnabled) {
@@ -232,7 +267,10 @@ export function StepUpProvider({
                         autoComplete="one-time-code"
                         placeholder="000000"
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handleVerify();
+                          if (isPlainEnterSubmit(e)) {
+                            e.preventDefault();
+                            void handleVerify();
+                          }
                         }}
                       />
                     </TextField>
@@ -243,7 +281,10 @@ export function StepUpProvider({
                           variant="primary"
                           autoComplete="current-password"
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter') void handleVerify();
+                            if (isPlainEnterSubmit(e)) {
+                              e.preventDefault();
+                              void handleVerify();
+                            }
                           }}
                         />
                       </TextField>
@@ -257,7 +298,10 @@ export function StepUpProvider({
                         variant="primary"
                         autoComplete="current-password"
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handleVerify();
+                          if (isPlainEnterSubmit(e)) {
+                            e.preventDefault();
+                            void handleVerify();
+                          }
                         }}
                       />
                     </TextField>
@@ -269,13 +313,28 @@ export function StepUpProvider({
                         autoComplete="one-time-code"
                         placeholder="000000"
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handleVerify();
+                          if (isPlainEnterSubmit(e)) {
+                            e.preventDefault();
+                            void handleVerify();
+                          }
                         }}
                       />
                     </TextField>
                   </>
                 )}
               </div>
+            )}
+
+            {hasPasskeys && passkeysSupported && (
+              <Button
+                variant="secondary"
+                className="w-full"
+                isDisabled={busy || passkeyBusy}
+                onPress={() => void handleVerifyWithPasskey()}
+              >
+                <Fingerprint className="size-4" />
+                {passkeyBusy ? t('common:loading') : t('common:stepUp.verifyWithPasskey')}
+              </Button>
             )}
 
             <div className="flex justify-end gap-2 pt-2">

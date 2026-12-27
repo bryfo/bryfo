@@ -554,6 +554,8 @@
     "undoExpired": "撤回窗口已过，邮件可能已发送",
     "mcpPendingToast": "收到一条新的 MCP 敏感操作审批请求",
     "mcpReviewBtn": "去审批",
+    "newMailNotifySingle": "收到一封新邮件",
+    "newMailNotifyCount": "收到 {{count}} 封新邮件",
     "extArchivedLabel": "AI 助手已归档 {{count}} 组会话",
     "extTrashedLabel": "外部操作已将 {{count}} 组会话移入回收站",
     "undoArchiveRestored": "已撤销归档并恢复至收件箱",

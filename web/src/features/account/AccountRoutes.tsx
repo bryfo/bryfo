@@ -19,6 +19,7 @@ import { SubscriptionSection } from '@/features/billing/SubscriptionSection';
 import { useBillingController } from '@/features/billing/useBillingController';
 import { api, apiRequest, clearStepUpToken } from '@/lib/api/client';
 import type { APIToken, User, UserSession } from '@/lib/api/types';
+import { getDesktopBridge } from '@/lib/desktop/bridge';
 import { ThemeSkinPicker, ThemeSwitcher } from '@/lib/theme';
 import { cn, initialsOf } from '@/lib/utils';
 import { LanguageSwitcher } from '@/shared/i18n/LanguageSwitcher';
@@ -45,10 +46,21 @@ export function AccountRoutes() {
     staleTime: 30_000,
   });
 
+  const providersQuery = useQuery({
+    queryKey: ['auth', 'providers'],
+    queryFn: api.authProviders,
+    staleTime: 60_000,
+  });
+
+  const isLocalMode =
+    providersQuery.data?.deployment_mode === 'local' ||
+    Boolean(getDesktopBridge()?.isLocalWorkspace);
+
   const sessionsQuery = useQuery({
     queryKey: ['security', 'sessions'],
     queryFn: () => apiRequest<{ sessions: UserSession[] }>('/security/sessions'),
     staleTime: 30_000,
+    enabled: !isLocalMode,
   });
 
   const mcpTokensQuery = useQuery({
@@ -102,20 +114,32 @@ export function AccountRoutes() {
       label: t('settings:accountCenter.nav.overview'),
       icon: LayoutHeaderCellsLarge,
     },
-    {
-      to: '/account/profile',
-      end: false,
-      label: t('settings:accountCenter.nav.profile'),
-      icon: Person,
-    },
+    ...(!isLocalMode
+      ? [
+          {
+            to: '/account/profile',
+            end: false,
+            label: t('settings:accountCenter.nav.profile'),
+            icon: Person,
+          },
+        ]
+      : []),
     {
       to: '/account/devices',
       end: false,
-      label: t('settings:accountCenter.nav.devices'),
+      label: isLocalMode
+        ? t('settings:accountCenter.nav.localMcp', { defaultValue: 'Local MCP' })
+        : t('settings:accountCenter.nav.devices'),
       icon: Display,
-      badge: activeSessionCount > 0 ? activeSessionCount : undefined,
+      badge: isLocalMode
+        ? mcpTokenCount > 0
+          ? mcpTokenCount
+          : undefined
+        : activeSessionCount > 0
+          ? activeSessionCount
+          : undefined,
     },
-    ...(billingEnabled
+    ...(billingEnabled && !isLocalMode
       ? [
           {
             to: '/account/subscription',
@@ -225,7 +249,7 @@ export function AccountRoutes() {
               <span className="truncate">{t('common:nav.privacyGuide')}</span>
             </button>
 
-            {user.role === 'admin' && (
+            {user.role === 'admin' && !isLocalMode && (
               <button
                 type="button"
                 onClick={() => navigate('/admin')}
@@ -236,14 +260,16 @@ export function AccountRoutes() {
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="flex h-8.5 w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 text-left text-xs text-muted transition-colors hover:bg-danger/10 hover:text-danger"
-            >
-              <ArrowRightFromSquare className="size-3.5 shrink-0" />
-              <span className="truncate">{t('common:nav.logout')}</span>
-            </button>
+            {!isLocalMode && (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex h-8.5 w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 text-left text-xs text-muted transition-colors hover:bg-danger/10 hover:text-danger"
+              >
+                <ArrowRightFromSquare className="size-3.5 shrink-0" />
+                <span className="truncate">{t('common:nav.logout')}</span>
+              </button>
+            )}
           </nav>
         </aside>
 
@@ -271,23 +297,34 @@ export function AccountRoutes() {
                   ctrl={ctrl}
                   activeSessionCount={activeSessionCount}
                   mcpTokenCount={mcpTokenCount}
+                  isLocalMode={isLocalMode}
                 />
               }
             />
-            <Route path="profile" element={<ProfileSecuritySection user={user} />} />
+            <Route
+              path="profile"
+              element={
+                isLocalMode ? (
+                  <Navigate to="/account" replace />
+                ) : (
+                  <ProfileSecuritySection user={user} />
+                )
+              }
+            />
             <Route
               path="devices"
               element={
                 <DevicesAndClientsSection
                   user={user}
                   accounts={accountsQuery.data?.accounts ?? []}
+                  isLocalMode={isLocalMode}
                 />
               }
             />
             <Route
               path="subscription"
               element={
-                billingEnabled ? (
+                billingEnabled && !isLocalMode ? (
                   <div className="space-y-6">
                     <AccountSectionHeader
                       title={t('settings:accountCenter.subscription.title')}
@@ -303,7 +340,7 @@ export function AccountRoutes() {
             <Route
               path="orders"
               element={
-                billingEnabled ? (
+                billingEnabled && !isLocalMode ? (
                   <div className="space-y-6">
                     <AccountSectionHeader
                       title={t('settings:accountCenter.orders.title')}
@@ -316,7 +353,10 @@ export function AccountRoutes() {
                 )
               }
             />
-            <Route path="data" element={<DataSovereigntySection user={user} />} />
+            <Route
+              path="data"
+              element={<DataSovereigntySection user={user} isLocalMode={isLocalMode} />}
+            />
             <Route path="*" element={<Navigate to="/account" replace />} />
           </Routes>
         </main>

@@ -20,6 +20,8 @@ import type {
   MailAccount,
   MailOAuthProviderInfo,
   MCPPendingAction,
+  MigrationExportScope,
+  MigrationRestoreSummary,
   ModelLookupResponse,
   Note,
   PiModelMatch,
@@ -100,6 +102,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
       path === '/auth/totp/recovery-codes' ||
       path === '/auth/account/delete' ||
       path === '/account/export' ||
+      path.startsWith('/account/export?') ||
       path === '/mcp/tokens' ||
       path.startsWith('/mcp/tokens/') ||
       path.startsWith('/mailserver/'))
@@ -160,6 +163,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ challenge_token, totp_code }),
     }),
+  exchangeDesktopOIDC: (ticket: string, code_verifier: string) =>
+    request<{ user?: User; totp_required?: boolean; challenge_token?: string }>('/auth/desktop/exchange', {
+      method: 'POST',
+      body: JSON.stringify({ ticket, code_verifier }),
+    }),
   register: (payload: {
     email: string;
     display_name: string;
@@ -178,12 +186,37 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ confirmation }),
     }),
-  exportAccountArchiveUrl: () => '/api/v1/account/export',
+  exportAccountArchiveUrl: (scope?: MigrationExportScope) =>
+    scope
+      ? `/api/v1/account/export?scope=${encodeURIComponent(scope)}`
+      : '/api/v1/account/export',
   importAccountArchive: (accountId: string, file: File) => {
     const fd = new FormData();
     fd.append('account_id', accountId);
     fd.append('file', file);
     return request<{ result: AccountImportResult }>('/account/import', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  restoreAccountMigration: (opts: {
+    file: File;
+    restoreConfig: boolean;
+    restoreMail: boolean;
+    passphrase?: string;
+    skipCredentials?: boolean;
+  }) => {
+    const fd = new FormData();
+    fd.append('file', opts.file);
+    fd.append('restore_config', opts.restoreConfig ? 'true' : 'false');
+    fd.append('restore_mail', opts.restoreMail ? 'true' : 'false');
+    if (opts.passphrase && opts.passphrase.length > 0) {
+      fd.append('passphrase', opts.passphrase);
+    }
+    if (opts.skipCredentials) {
+      fd.append('skip_credentials', 'true');
+    }
+    return request<{ result: MigrationRestoreSummary }>('/account/restore', {
       method: 'POST',
       body: fd,
     });
@@ -281,6 +314,8 @@ export const api = {
   // Accounts & XOAUTH2
   presets: () => request<{ presets: ProviderPreset[] }>('/accounts/presets'),
   mailOAuthProviders: () => request<{ providers: MailOAuthProviderInfo[] }>('/accounts/oauth/providers'),
+  startDesktopMailOAuth: (provider: string) =>
+    request<{ auth_url: string }>(`/accounts/oauth/${encodeURIComponent(provider)}/start?client=desktop`),
   listAccounts: () => request<{ accounts: MailAccount[] }>('/accounts'),
   addAccount: (payload: {
     email: string;

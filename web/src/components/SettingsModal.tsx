@@ -19,6 +19,7 @@ import {
 import { Alert, CloseButton, Modal, ScrollShadow, Spinner } from '@heroui/react';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { apiRequest } from '@/lib/api/client';
+import { getDesktopBridge } from '@/lib/desktop/bridge';
 import type { Draft, Label, MailAccount, User } from '@/lib/api/types';
 import { cn } from '@/lib/utils';
 
@@ -126,6 +127,8 @@ export function SettingsModal({
     staleTime: 60_000,
   });
   const showBillingLink = providersQuery.data?.billing_enabled !== false;
+  const isLocalMode =
+    providersQuery.data?.deployment_mode === 'local' || Boolean(getDesktopBridge()?.isLocalWorkspace);
 
   useEffect(() => {
     if (isOpen) {
@@ -193,18 +196,22 @@ export function SettingsModal({
                 type="button"
                 onClick={() => {
                   onOpenChange(false);
-                  navigate('/account');
+                  navigate(isLocalMode ? '/account/devices' : '/account');
                 }}
                 className="flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-muted transition-colors hover:bg-default/60 hover:text-foreground sm:w-full"
               >
                 <span className="flex items-center gap-2 truncate">
                   <Person className="size-4 shrink-0 text-muted" />
-                  <span className="truncate">{t('common:nav.accountCenter')}</span>
+                  <span className="truncate">
+                    {isLocalMode
+                      ? t('common:nav.localDataAndMcp', { defaultValue: 'Data & MCP' })
+                      : t('common:nav.accountCenter')}
+                  </span>
                 </span>
                 <ArrowUpRightFromSquare className="size-3.5 shrink-0 opacity-60" />
               </button>
 
-              {showBillingLink && (
+              {showBillingLink && !isLocalMode && (
                 <button
                   type="button"
                   onClick={() => {
@@ -236,7 +243,7 @@ export function SettingsModal({
                 <ArrowUpRightFromSquare className="size-3.5 shrink-0 opacity-60" />
               </button>
 
-              {isAdmin && (
+              {isAdmin && !isLocalMode && (
                 <button
                   type="button"
                   onClick={() => {

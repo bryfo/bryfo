@@ -122,10 +122,12 @@
   "nav": {
     "mail": "收件箱",
     "accountCenter": "个人中心",
+    "localDataAndMcp": "数据与 MCP",
     "billing": "点数与套餐",
     "admin": "管理后台",
     "privacyGuide": "隐私与数据处理",
     "settings": "邮件设置",
+    "desktopWorkspaces": "切换工作区 / 模式",
     "logout": "退出登录"
   },
   "stepUp": {
@@ -134,6 +136,7 @@
     "passwordLabel": "登录密码",
     "totpLabel": "两步验证码 / 恢复码（已开启 2FA 时必填）",
     "verify": "验证并继续",
+    "verifyWithPasskey": "使用通行密钥（Passkey）验证",
     "verified": "二次身份验证通过"
   },
   "oidcTotp": {
@@ -236,6 +239,9 @@
     "CONTEXT_CANCELED": "请求已在完成前取消",
     "INSUFFICIENT_SENT_SAMPLES": "至少需要先发送 3 封邮件，AI 才能总结你的写作风格",
     "INVALID_GENERATED_RULE": "未能从这句话生成有效规则，请把筛选条件写得更具体一些",
+    "INVALID_MIGRATION_PASSPHRASE": "迁移加密口令无效或长度不足 12 位，请检查后重试",
+    "INVALID_MIGRATION_ARCHIVE": "迁移包格式无效或已损坏，请上传有效的 Bryfo 导出文件（.zip / .json）",
+    "RESTORE_FAILED": "迁移数据恢复失败，请重试",
     "INTERNAL_ERROR": "服务器内部异常，请稍后重试",
     "SERVICE_UNAVAILABLE": "服务暂不可用，请稍后重试"
   }

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { isPlainEnterSubmit } from '@/lib/ime';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -8,6 +9,7 @@ import {
   Bell,
   Copy,
   Display,
+  Fingerprint,
   Key,
   Lock,
   Shield,
@@ -47,7 +49,9 @@ import {
   setStepUpToken,
 } from '@/lib/api/client';
 import { getErrorSeverity, type ErrorSeverity } from '@/lib/api/errorFeedback';
-import type { User } from '@/lib/api/types';
+import type { MigrationExportScope, User } from '@/lib/api/types';
+import { getPasskeyCapabilities, verifyStepUpWithPasskey } from '@/lib/webauthn/passkeys';
+import { PasskeyManagementCard } from '@/components/settings/PasskeyManagementCard';
 import { ThemeSkinPicker, ThemeSwitcher } from '@/lib/theme';
 import { commercialApi } from '@/shared/api/commercial';
 import { formatLocaleDateTime, translateErrorCode } from '@/shared/i18n';
@@ -78,6 +82,7 @@ export function InlineStepUpModal({
   const effectiveUser = userProp ?? cachedMe?.user ?? meQuery.data?.user ?? null;
   const totpEnabled = Boolean(effectiveUser?.totp_enabled);
   const hasPassword = effectiveUser?.has_password !== false;
+  const hasPasskeys = Boolean(effectiveUser?.has_passkeys);
   const isPasswordlessOidc = effectiveUser?.has_password === false && !totpEnabled;
 
   const [password, setPassword] = useState('');
@@ -85,6 +90,18 @@ export function InlineStepUpModal({
   const [error, setError] = useState<{ message: string; status: ErrorSeverity } | null>(null);
   const [reauthRequired, setReauthRequired] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeysSupported, setPasskeysSupported] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void getPasskeyCapabilities().then((caps) => {
+      if (active) setPasskeysSupported(caps.supported);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
@@ -94,6 +111,26 @@ export function InlineStepUpModal({
       setReauthRequired(false);
     }
   }, [isOpen]);
+
+  async function handleVerifyPasskey() {
+    setPasskeyBusy(true);
+    setError(null);
+    setReauthRequired(false);
+    try {
+      const ok = await verifyStepUpWithPasskey();
+      if (ok) {
+        toast.success(t('common:stepUp.verified'));
+        onVerified();
+      }
+    } catch (err) {
+      setError({
+        message: err instanceof Error ? err.message : t('common:errors.FORBIDDEN'),
+        status: getErrorSeverity(err),
+      });
+    } finally {
+      setPasskeyBusy(false);
+    }
+  }
 
   async function handleVerify() {
     if (totpEnabled) {
@@ -196,7 +233,10 @@ export function InlineStepUpModal({
                     variant="primary"
                     autoComplete="current-password"
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') void handleVerify();
+                      if (isPlainEnterSubmit(e)) {
+                        e.preventDefault();
+                        void handleVerify();
+                      }
                     }}
                   />
                 </TextField>
@@ -215,11 +255,26 @@ export function InlineStepUpModal({
                     totpEnabled ? t('settings:security.stepUpTotpPlaceholder') : '000000'
                   }
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') void handleVerify();
+                    if (isPlainEnterSubmit(e)) {
+                      e.preventDefault();
+                      void handleVerify();
+                    }
                   }}
                 />
               </TextField>
             </div>
+          )}
+
+          {hasPasskeys && passkeysSupported && (
+            <Button
+              variant="secondary"
+              className="w-full"
+              isDisabled={busy || passkeyBusy}
+              onPress={() => void handleVerifyPasskey()}
+            >
+              <Fingerprint className="size-4" />
+              {passkeyBusy ? t('common:loading') : t('common:stepUp.verifyWithPasskey')}
+            </Button>
           )}
 
           <div className="flex justify-end gap-2 pt-2">
@@ -373,6 +428,7 @@ interface SecuritySettingsPanelProps {
   user: User;
   onError: (msg: string | null) => void;
   mode?: SecurityPanelMode;
+  hideDeleteAccount?: boolean;
 }
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
@@ -514,6 +570,7 @@ export function SecuritySettingsPanel({
   user,
   onError,
   mode = 'full',
+  hideDeleteAccount = false,
 }: SecuritySettingsPanelProps) {
   const showProfileSecurity = mode === 'full' || mode === 'profile_security';
   const showSessions = mode === 'full' || mode === 'sessions_only';
@@ -545,7 +602,11 @@ export function SecuritySettingsPanel({
 
   // Active device sessions & GDPR archive export
   const [revokingSessionHash, setRevokingSessionHash] = useState<string | null>(null);
-  const [exportingArchive, setExportingArchive] = useState(false);
+  const [exportingScope, setExportingScope] = useState<MigrationExportScope | null>(null);
+  const [includeExportCreds, setIncludeExportCreds] = useState(false);
+  const [exportPassphrase, setExportPassphrase] = useState('');
+  const [exportPassphraseErr, setExportPassphraseErr] = useState<string | null>(null);
+  const exportingArchive = exportingScope !== null;
 
   const sessionsQuery = useQuery({
     queryKey: ['security', 'sessions'],
@@ -768,9 +829,21 @@ export function SecuritySettingsPanel({
     }
   }
 
-  async function handleExportArchive() {
+  async function handleExportArchive(scope: MigrationExportScope = 'full') {
     onError(null);
-    setExportingArchive(true);
+    setExportPassphraseErr(null);
+    if (includeExportCreds && exportPassphrase.length < 12) {
+      setExportPassphraseErr(
+        t('settings:migration.passphraseMinError', {
+          defaultValue: 'Passphrase must be at least 12 characters.',
+        }),
+      );
+      return;
+    }
+
+    const useEncryptedPost = includeExportCreds;
+    const passphraseSnapshot = exportPassphrase;
+    setExportingScope(scope);
     try {
       const downloaded = await runWithStepUp(async () => {
         const stepUp = getStepUpToken();
@@ -778,11 +851,25 @@ export function SecuritySettingsPanel({
         if (stepUp) {
           headers['X-Bryfo-Step-Up'] = stepUp;
         }
-        const res = await fetch(api.exportAccountArchiveUrl(), {
-          method: 'GET',
-          credentials: 'include',
-          headers,
-        });
+        const res = useEncryptedPost
+          ? await fetch('/api/v1/account/export', {
+              method: 'POST',
+              credentials: 'include',
+              headers: {
+                ...headers,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                scope,
+                include_credentials: true,
+                passphrase: passphraseSnapshot,
+              }),
+            })
+          : await fetch(api.exportAccountArchiveUrl(scope), {
+              method: 'GET',
+              credentials: 'include',
+              headers,
+            });
         if (!res.ok) {
           let msg = `HTTP ${res.status}`;
           let code = '';
@@ -801,9 +888,10 @@ export function SecuritySettingsPanel({
 
         const cd = res.headers.get('Content-Disposition') || '';
         const match = /filename\*?=(?:UTF-8''|")?([^";\r\n]+)/i.exec(cd);
+        const fallbackPrefix = scope === 'config_only' ? 'bryfo-config' : 'bryfo-export';
         const filename = match?.[1]
           ? decodeURIComponent(match[1].replace(/"/g, '').trim())
-          : `bryfo-export-${new Date().toISOString().slice(0, 10)}.zip`;
+          : `${fallbackPrefix}-${new Date().toISOString().slice(0, 10)}.zip`;
         const blob = await res.blob();
         const blobUrl = URL.createObjectURL(blob);
         try {
@@ -819,12 +907,20 @@ export function SecuritySettingsPanel({
         return true;
       });
       if (downloaded) {
-        toast.success(t('settings:security.exportSuccess'));
+        if (useEncryptedPost) {
+          setExportPassphrase('');
+          setExportPassphraseErr(null);
+        }
+        toast.success(
+          t('settings:migration.exportSuccess', {
+            defaultValue: t('settings:security.exportSuccess'),
+          }),
+        );
       }
     } catch (err) {
       onError(err instanceof Error ? err.message : t('settings:security.exportFailed'));
     } finally {
-      setExportingArchive(false);
+      setExportingScope(null);
     }
   }
 
@@ -973,6 +1069,9 @@ export function SecuritySettingsPanel({
           </Button>
         </div>
       </Surface>
+
+      {/* 2b. Passkeys (WebAuthn passwordless login & Step-Up) */}
+      <PasskeyManagementCard runWithStepUp={runWithStepUp} onError={onError} />
 
       {/* 3. Two-Factor Auth (TOTP 2FA) & 10 One-Time Recovery Codes */}
       <Surface variant="secondary" className="rounded-2xl p-4 space-y-3">
@@ -1327,202 +1426,341 @@ export function SecuritySettingsPanel({
       {showDataDanger && (
         <>
       <Surface variant="secondary" className="divide-y divide-border/45 rounded-2xl !border-0 px-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+        <div className="space-y-3 py-4">
           <div className="flex items-start gap-2.5">
             <ArrowDownToLine className="mt-0.5 size-4 shrink-0 text-accent" />
-            <div>
-              <div className="font-semibold text-foreground">{t('settings:security.exportTitle')}</div>
-              <div className="leading-relaxed text-muted">{t('settings:security.exportDesc')}</div>
-            </div>
-          </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            isPending={exportingArchive}
-            onPress={() => void handleExportArchive()}
-          >
-            {exportingArchive ? (
-              <Spinner size="sm" color="current" />
-            ) : (
-              <ArrowDownToLine className="size-3.5" />
-            )}
-            {t('settings:security.exportButton')}
-          </Button>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 py-4">
-          <div className="flex items-start gap-2.5">
-            <TrashBin className="mt-0.5 size-4 shrink-0 text-danger" />
-            <div>
-              <div className="font-semibold text-danger">{t('settings:security.dangerTitle')}</div>
-              <div className="leading-relaxed text-muted">{t('settings:security.dangerDesc')}</div>
-            </div>
-          </div>
-          <Button size="sm" variant="danger-soft" onPress={openDeleteAccountModal}>
-            <TrashBin className="size-3.5" />
-            {t('settings:security.deleteButton')}
-          </Button>
-        </div>
-      </Surface>
-
-      {/* Permanent Account Deletion Modal */}
-      <Modal.Backdrop
-        isOpen={deleteModalOpen}
-        variant="opaque"
-        onOpenChange={(open) => {
-          if (!open) setDeleteModalOpen(false);
-        }}
-      >
-        <Modal.Container size="sm">
-          <Modal.Dialog aria-label={t('settings:security.deleteModalTitle')} className="space-y-4 p-5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <TrashBin className="size-4 text-danger" />
-                <h3 className="text-sm font-semibold text-danger">
-                  {t('settings:security.deleteModalTitle')}
-                </h3>
+            <div className="min-w-0 space-y-1">
+              <div className="font-semibold text-foreground">
+                {t('settings:migration.exportTitle', {
+                  defaultValue: t('settings:security.exportTitle'),
+                })}
               </div>
-              <CloseButton onPress={() => setDeleteModalOpen(false)} />
+              <div className="text-xs leading-relaxed text-muted">
+                {t('settings:migration.exportDesc', {
+                  defaultValue: t('settings:security.exportDesc'),
+                })}
+              </div>
             </div>
+          </div>
 
-            <Alert status="danger">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Description className="text-xs">
-                  {t('settings:security.deleteModalWarn')}
-                </Alert.Description>
-              </Alert.Content>
-            </Alert>
-
-            <DualImpactChecklist
-              deletedTitle={t('settings:security.deleteImpact.deletedTitle')}
-              deletedItems={[
-                t('settings:security.deleteImpact.deletedAccount'),
-                t('settings:security.deleteImpact.deletedCache'),
-                t('settings:security.deleteImpact.deletedAiAndTokens'),
-              ]}
-              keptTitle={t('settings:security.deleteImpact.keptTitle')}
-              keptItems={[
-                t('settings:security.deleteImpact.keptRemoteMail'),
-                t('settings:security.deleteImpact.keptRemoteFolders'),
-              ]}
-            />
-
-            {deleteErr && (
-              <Alert status="warning">
-                <Alert.Indicator />
-                <Alert.Content className="space-y-2">
-                  <Alert.Description className="text-xs">{deleteErr}</Alert.Description>
-                  {deleteReauthRequired && (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onPress={() => window.location.assign('/api/v1/auth/oidc/start')}
-                    >
-                      <ArrowRightFromSquare className="size-3.5" />
-                      {t('settings:security.stepUpOidcReauthButton')}
-                    </Button>
-                  )}
-                </Alert.Content>
-              </Alert>
-            )}
-
-            {!deleteStepUpOk ? (
-              <div className="space-y-3 rounded-xl border border-border bg-default/30 p-3 text-xs">
-                <div className="font-medium text-foreground">
-                  {isPasswordlessOidc
-                    ? t('settings:security.deleteStepUpOidcPrompt')
-                    : !hasPassword && user.totp_enabled
-                      ? t('settings:security.deleteStepUpTotpPrompt')
-                      : t('settings:security.deleteStepUpPrompt')}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/45 bg-surface px-3 py-2.5">
+            <div className="flex min-w-0 items-start gap-2">
+              <Lock className="mt-0.5 size-3.5 shrink-0 text-muted" />
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-foreground">
+                  {t('settings:migration.includeCredsLabel', {
+                    defaultValue: 'Encrypt mailbox & AI credentials with a temporary passphrase',
+                  })}
                 </div>
-                {isPasswordlessOidc ? (
-                  <p className="leading-relaxed text-muted">
-                    {t('settings:security.stepUpOidcFreshHint')}
-                  </p>
-                ) : (
-                  <>
-                    {hasPassword && (
-                      <TextField
-                        type="password"
-                        value={deleteStepUpPassword}
-                        onChange={setDeleteStepUpPassword}
-                      >
-                        <HeroLabel className="text-xs">
-                          {user.totp_enabled
-                            ? t('settings:security.stepUpPasswordOptionalLabel')
-                            : t('common:stepUp.passwordLabel')}
-                        </HeroLabel>
-                        <Input variant="primary" autoComplete="current-password" />
-                      </TextField>
-                    )}
-                    <TextField value={deleteStepUpTotp} onChange={setDeleteStepUpTotp}>
-                      <HeroLabel className="text-xs">
-                        {user.totp_enabled
-                          ? t('settings:security.stepUpTotpLabel')
-                          : t('common:stepUp.totpLabel')}
-                      </HeroLabel>
-                      <Input
-                        variant="primary"
-                        inputMode={user.totp_enabled ? 'text' : 'numeric'}
-                        placeholder={
-                          user.totp_enabled
-                            ? t('settings:security.stepUpTotpPlaceholder')
-                            : '000000'
-                        }
-                      />
-                    </TextField>
-                  </>
-                )}
-                <Button
-                  fullWidth
-                  size="sm"
-                  variant="primary"
-                  isPending={deleteVerifying}
-                  onPress={() => void handleVerifyDeleteStepUp()}
-                >
-                  {t('common:stepUp.verify')}
-                </Button>
+                <div className="text-[11px] leading-relaxed text-muted">
+                  {t('settings:migration.includeCredsHint', {
+                    defaultValue:
+                      'Allows restoring accounts without re-entering passwords or API keys. Passphrase is never stored.',
+                  })}
+                </div>
               </div>
-            ) : (
-              <Alert status="success">
-                <Alert.Indicator />
-                <Alert.Content>
-                  <Alert.Description className="text-xs">
-                    {t('settings:security.deleteStepUpVerified')}
-                  </Alert.Description>
-                </Alert.Content>
-              </Alert>
-            )}
+            </div>
+            <Switch
+              aria-label={t('settings:migration.includeCredsLabel', {
+                defaultValue: 'Encrypt mailbox & AI credentials with a temporary passphrase',
+              })}
+              isDisabled={exportingArchive}
+              isSelected={includeExportCreds}
+              onChange={(next) => {
+                setIncludeExportCreds(next);
+                setExportPassphraseErr(null);
+                if (!next) {
+                  setExportPassphrase('');
+                }
+              }}
+            >
+              <Switch.Content>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+              </Switch.Content>
+            </Switch>
+          </div>
 
-            <TextField value={deleteConfirmation} onChange={setDeleteConfirmation}>
-              <HeroLabel className="text-xs">
-                {t('settings:security.deleteConfirmLabel', { email: user.email })}
+          {includeExportCreds && (
+            <TextField
+              type="password"
+              value={exportPassphrase}
+              isInvalid={Boolean(exportPassphraseErr)}
+              onChange={(val) => {
+                setExportPassphrase(val);
+                if (exportPassphraseErr && val.length >= 12) {
+                  setExportPassphraseErr(null);
+                }
+              }}
+            >
+              <HeroLabel className="text-xs font-medium text-foreground">
+                {t('settings:migration.passphraseLabel', {
+                  defaultValue: 'Temporary Encryption Passphrase',
+                })}
               </HeroLabel>
               <Input
                 variant="primary"
-                placeholder={t('settings:security.deleteConfirmPlaceholder')}
-                className="font-mono"
+                autoComplete="new-password"
+                disabled={exportingArchive}
+                placeholder={t('settings:migration.passphrasePlaceholder', {
+                  defaultValue: 'At least 12 characters',
+                })}
               />
+              {exportPassphraseErr && (
+                <p className="text-[11px] text-danger">{exportPassphraseErr}</p>
+              )}
             </TextField>
+          )}
 
-            <div className="flex justify-end gap-2 pt-1">
-              <Button size="sm" variant="secondary" onPress={() => setDeleteModalOpen(false)}>
-                {t('common:cancel')}
-              </Button>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-border/45 bg-surface p-3">
+              <div className="space-y-0.5">
+                <div className="text-xs font-semibold text-foreground">
+                  {t('settings:migration.scopeConfigLabel', {
+                    defaultValue: 'Config Bundle (Lightweight)',
+                  })}
+                </div>
+                <div className="text-[11px] leading-relaxed text-muted">
+                  {t('settings:migration.scopeConfigDesc', {
+                    defaultValue: 'Accounts, rules, labels, templates, contacts & privacy settings.',
+                  })}
+                </div>
+              </div>
               <Button
                 size="sm"
-                variant="danger"
-                isPending={deletingAccount}
-                isDisabled={!deleteStepUpOk || !deleteConfirmMatches}
-                onPress={() => void handleDeleteMyAccount()}
+                variant="secondary"
+                className="self-start"
+                isPending={exportingScope === 'config_only'}
+                isDisabled={exportingArchive}
+                onPress={() => void handleExportArchive('config_only')}
               >
-                {t('settings:security.deleteExecuteButton')}
+                {exportingScope === 'config_only' ? (
+                  <Spinner size="sm" color="current" />
+                ) : (
+                  <ArrowDownToLine className="size-3.5" />
+                )}
+                {exportingScope === 'config_only'
+                  ? t('settings:migration.exportingBtn', { defaultValue: 'Exporting...' })
+                  : t('settings:migration.exportConfigBtn', {
+                      defaultValue: 'Export Config Bundle',
+                    })}
               </Button>
             </div>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
+
+            <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-border/45 bg-surface p-3">
+              <div className="space-y-0.5">
+                <div className="text-xs font-semibold text-foreground">
+                  {t('settings:migration.scopeFullLabel', {
+                    defaultValue: 'Full Archive (With Mail)',
+                  })}
+                </div>
+                <div className="text-[11px] leading-relaxed text-muted">
+                  {t('settings:migration.scopeFullDesc', {
+                    defaultValue: 'Complete config bundle plus cached messages and attachments.',
+                  })}
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="self-start"
+                isPending={exportingScope === 'full'}
+                isDisabled={exportingArchive}
+                onPress={() => void handleExportArchive('full')}
+              >
+                {exportingScope === 'full' ? (
+                  <Spinner size="sm" color="current" />
+                ) : (
+                  <ArrowDownToLine className="size-3.5" />
+                )}
+                {exportingScope === 'full'
+                  ? t('settings:migration.exportingBtn', { defaultValue: 'Exporting...' })
+                  : t('settings:migration.exportFullBtn', {
+                      defaultValue: 'Export Full Archive',
+                    })}
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        {!hideDeleteAccount && (
+          <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+            <div className="flex items-start gap-2.5">
+              <TrashBin className="mt-0.5 size-4 shrink-0 text-danger" />
+              <div>
+                <div className="font-semibold text-danger">{t('settings:security.dangerTitle')}</div>
+                <div className="leading-relaxed text-muted">{t('settings:security.dangerDesc')}</div>
+              </div>
+            </div>
+            <Button size="sm" variant="danger-soft" onPress={openDeleteAccountModal}>
+              <TrashBin className="size-3.5" />
+              {t('settings:security.deleteButton')}
+            </Button>
+          </div>
+        )}
+      </Surface>
+
+      {/* Permanent Account Deletion Modal */}
+      {!hideDeleteAccount && (
+        <Modal.Backdrop
+          isOpen={deleteModalOpen}
+          variant="opaque"
+          onOpenChange={(open) => {
+            if (!open) setDeleteModalOpen(false);
+          }}
+        >
+          <Modal.Container size="sm">
+            <Modal.Dialog aria-label={t('settings:security.deleteModalTitle')} className="space-y-4 p-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <TrashBin className="size-4 text-danger" />
+                  <h3 className="text-sm font-semibold text-danger">
+                    {t('settings:security.deleteModalTitle')}
+                  </h3>
+                </div>
+                <CloseButton onPress={() => setDeleteModalOpen(false)} />
+              </div>
+
+              <Alert status="danger">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Description className="text-xs">
+                    {t('settings:security.deleteModalWarn')}
+                  </Alert.Description>
+                </Alert.Content>
+              </Alert>
+
+              <DualImpactChecklist
+                deletedTitle={t('settings:security.deleteImpact.deletedTitle')}
+                deletedItems={[
+                  t('settings:security.deleteImpact.deletedAccount'),
+                  t('settings:security.deleteImpact.deletedCache'),
+                  t('settings:security.deleteImpact.deletedAiAndTokens'),
+                ]}
+                keptTitle={t('settings:security.deleteImpact.keptTitle')}
+                keptItems={[
+                  t('settings:security.deleteImpact.keptRemoteMail'),
+                  t('settings:security.deleteImpact.keptRemoteFolders'),
+                ]}
+              />
+
+              {deleteErr && (
+                <Alert status="warning">
+                  <Alert.Indicator />
+                  <Alert.Content className="space-y-2">
+                    <Alert.Description className="text-xs">{deleteErr}</Alert.Description>
+                    {deleteReauthRequired && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onPress={() => window.location.assign('/api/v1/auth/oidc/start')}
+                      >
+                        <ArrowRightFromSquare className="size-3.5" />
+                        {t('settings:security.stepUpOidcReauthButton')}
+                      </Button>
+                    )}
+                  </Alert.Content>
+                </Alert>
+              )}
+
+              {!deleteStepUpOk ? (
+                <div className="space-y-3 rounded-xl border border-border bg-default/30 p-3 text-xs">
+                  <div className="font-medium text-foreground">
+                    {isPasswordlessOidc
+                      ? t('settings:security.deleteStepUpOidcPrompt')
+                      : !hasPassword && user.totp_enabled
+                        ? t('settings:security.deleteStepUpTotpPrompt')
+                        : t('settings:security.deleteStepUpPrompt')}
+                  </div>
+                  {isPasswordlessOidc ? (
+                    <p className="leading-relaxed text-muted">
+                      {t('settings:security.stepUpOidcFreshHint')}
+                    </p>
+                  ) : (
+                    <>
+                      {hasPassword && (
+                        <TextField
+                          type="password"
+                          value={deleteStepUpPassword}
+                          onChange={setDeleteStepUpPassword}
+                        >
+                          <HeroLabel className="text-xs">
+                            {user.totp_enabled
+                              ? t('settings:security.stepUpPasswordOptionalLabel')
+                              : t('common:stepUp.passwordLabel')}
+                          </HeroLabel>
+                          <Input variant="primary" autoComplete="current-password" />
+                        </TextField>
+                      )}
+                      <TextField value={deleteStepUpTotp} onChange={setDeleteStepUpTotp}>
+                        <HeroLabel className="text-xs">
+                          {user.totp_enabled
+                            ? t('settings:security.stepUpTotpLabel')
+                            : t('common:stepUp.totpLabel')}
+                        </HeroLabel>
+                        <Input
+                          variant="primary"
+                          inputMode={user.totp_enabled ? 'text' : 'numeric'}
+                          placeholder={
+                            user.totp_enabled
+                              ? t('settings:security.stepUpTotpPlaceholder')
+                              : '000000'
+                          }
+                        />
+                      </TextField>
+                    </>
+                  )}
+                  <Button
+                    fullWidth
+                    size="sm"
+                    variant="primary"
+                    isPending={deleteVerifying}
+                    onPress={() => void handleVerifyDeleteStepUp()}
+                  >
+                    {t('common:stepUp.verify')}
+                  </Button>
+                </div>
+              ) : (
+                <Alert status="success">
+                  <Alert.Indicator />
+                  <Alert.Content>
+                    <Alert.Description className="text-xs">
+                      {t('settings:security.deleteStepUpVerified')}
+                    </Alert.Description>
+                  </Alert.Content>
+                </Alert>
+              )}
+
+              <TextField value={deleteConfirmation} onChange={setDeleteConfirmation}>
+                <HeroLabel className="text-xs">
+                  {t('settings:security.deleteConfirmLabel', { email: user.email })}
+                </HeroLabel>
+                <Input
+                  variant="primary"
+                  placeholder={t('settings:security.deleteConfirmPlaceholder')}
+                  className="font-mono"
+                />
+              </TextField>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <Button size="sm" variant="secondary" onPress={() => setDeleteModalOpen(false)}>
+                  {t('common:cancel')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  isPending={deletingAccount}
+                  isDisabled={!deleteStepUpOk || !deleteConfirmMatches}
+                  onPress={() => void handleDeleteMyAccount()}
+                >
+                  {t('settings:security.deleteExecuteButton')}
+                </Button>
+              </div>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      )}
         </>
       )}
     </div>
