@@ -99,28 +99,23 @@ jobs:
           - label: linux-x64
             os: ubuntu-latest
             goos: linux
-            goarch: amd64
-            eb_args: --linux AppImage deb --x64
+            eb_targets: --linux AppImage deb
+            arch_specs: "linux-x64:amd64:--x64"
           - label: linux-arm64
             os: ubuntu-latest
             goos: linux
-            goarch: arm64
-            eb_args: --linux AppImage deb --arm64
-          - label: macos-arm64
+            eb_targets: --linux AppImage deb
+            arch_specs: "linux-arm64:arm64:--arm64"
+          - label: macos
             os: macos-latest
             goos: darwin
-            goarch: arm64
-            eb_args: --mac dmg zip --arm64
-          - label: macos-x64
-            os: macos-latest
-            goos: darwin
-            goarch: amd64
-            eb_args: --mac dmg zip --x64
+            eb_targets: --mac dmg zip
+            arch_specs: "macos-arm64:arm64:--arm64 macos-x64:amd64:--x64"
           - label: windows-x64
             os: windows-latest
             goos: windows
-            goarch: amd64
-            eb_args: --win nsis --x64
+            eb_targets: --win nsis
+            arch_specs: "windows-x64:amd64:--x64"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -174,22 +169,16 @@ jobs:
             fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
           "
 
-      - name: Build pure-Go Bryfo sidecar (${{ matrix.goos }}/${{ matrix.goarch }})
-        working-directory: desktop
-        env:
-          TARGET_GOOS: ${{ matrix.goos }}
-          TARGET_GOARCH: ${{ matrix.goarch }}
-          BRYFO_VERSION: ${{ needs.prepare-web.outputs.version }}
-        run: node scripts/prepare-sidecar.mjs --skip-web
-
       - name: Build Electron bundles
         working-directory: desktop
         run: pnpm build
 
-      - name: Package installers with electron-builder
+      - name: Build sidecar & package installers (${{ matrix.label }})
         working-directory: desktop
         shell: bash
         env:
+          TARGET_GOOS: ${{ matrix.goos }}
+          BRYFO_VERSION: ${{ needs.prepare-web.outputs.version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -211,23 +200,55 @@ jobs:
           if [ -z "${CSC_LINK:-}" ] && [ -z "${WIN_CSC_LINK:-}" ]; then
             export CSC_IDENTITY_AUTO_DISCOVERY=false
           fi
-          pnpm exec electron-builder ${{ matrix.eb_args }} --publish never
 
-      - name: Stage distributable files
-        shell: bash
-        run: |
-          mkdir -p desktop/dist-upload
           shopt -s nullglob
-          for f in desktop/release/*.AppImage desktop/release/*.deb desktop/release/*.dmg desktop/release/*.zip desktop/release/*.exe desktop/release/*.blockmap desktop/release/latest*.yml; do
-            cp "$f" desktop/dist-upload/
+          rm -rf dist-upload
+
+          for spec in ${{ matrix.arch_specs }}; do
+            IFS=':' read -r artifact_label goarch eb_arch <<< "$spec"
+            echo "=== Building ${artifact_label} (${TARGET_GOOS}/${goarch}) ==="
+
+            rm -rf release
+            TARGET_GOARCH="${goarch}" node scripts/prepare-sidecar.mjs --skip-web
+            if command -v file >/dev/null 2>&1; then
+              file resources/bin/*
+            else
+              ls -lh resources/bin
+            fi
+
+            pnpm exec electron-builder ${{ matrix.eb_targets }} "${eb_arch}" --publish never
+
+            mkdir -p "dist-upload/${artifact_label}"
+            for f in release/*.AppImage release/*.deb release/*.dmg release/*.zip release/*.exe release/*.blockmap release/latest*.yml; do
+              cp "$f" "dist-upload/${artifact_label}/"
+            done
+            ls -lh "dist-upload/${artifact_label}"
           done
-          ls -lh desktop/dist-upload
 
       - name: Upload desktop installer artifact (${{ matrix.label }})
+        if: matrix.label != 'macos'
         uses: actions/upload-artifact@v7
         with:
           name: bryfo-desktop-${{ matrix.label }}
-          path: desktop/dist-upload/*
+          path: desktop/dist-upload/${{ matrix.label }}/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload desktop installer artifact (macos-arm64)
+        if: matrix.label == 'macos'
+        uses: actions/upload-artifact@v7
+        with:
+          name: bryfo-desktop-macos-arm64
+          path: desktop/dist-upload/macos-arm64/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload desktop installer artifact (macos-x64)
+        if: matrix.label == 'macos'
+        uses: actions/upload-artifact@v7
+        with:
+          name: bryfo-desktop-macos-x64
+          path: desktop/dist-upload/macos-x64/*
           if-no-files-found: error
           retention-days: 14
 
