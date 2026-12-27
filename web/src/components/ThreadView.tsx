@@ -2612,7 +2612,7 @@ export function ThreadView({
                     .trim();
 
                   return (
-                    <div key={msg.id} className="flex flex-col">
+                    <div key={msg.id} className="bryfo-deferred-card flex flex-col">
                       <button
                         type="button"
                         aria-expanded={false}

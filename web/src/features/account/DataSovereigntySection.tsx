@@ -37,7 +37,7 @@ export function DataSovereigntySection({
       <PersonalPrivacyPanel />
 
       {/* Offline Migration Archive Restore */}
-      <MigrationRestoreCard onError={setErrMsg} />
+      <MigrationRestoreCard />
 
       {/* GDPR Full Archive Export & Account Erasure */}
       <div className="space-y-3 pt-2">

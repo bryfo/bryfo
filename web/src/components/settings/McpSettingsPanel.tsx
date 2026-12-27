@@ -200,7 +200,7 @@ export function McpSettingsPanel({
         </Alert>
       )}
 
-      <Surface variant="secondary" className="divide-y divide-border/45 rounded-2xl !border-0 px-4">
+      <Surface variant="secondary" className="divide-y divide-border/45 rounded-2xl px-4">
         <div className="flex flex-wrap items-center justify-between gap-2 py-3.5">
           <div>
             <div className="font-semibold text-foreground">{t('settings:mcp.endpointTitle')}</div>
@@ -380,7 +380,7 @@ export function McpSettingsPanel({
             <Surface
               key={tok.id}
               variant="secondary"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl !border-0 px-3.5 py-2.5"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-2.5"
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">

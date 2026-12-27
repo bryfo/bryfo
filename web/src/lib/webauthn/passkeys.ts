@@ -1,6 +1,7 @@
 import 'webauthn-polyfills';
 import { ApiError, apiRequest, setStepUpToken } from '@/lib/api/client';
 import type { User } from '@/lib/api/types';
+import { translateErrorCode } from '@/shared/i18n';
 
 export interface PasskeyRecord {
   id: string;
@@ -184,10 +185,14 @@ export function isPasskeyAbortOrCancel(err: unknown): boolean {
   return name === 'NotAllowedError' || name === 'AbortError';
 }
 
+function createWebAuthnError(code: 'WEBAUTHN_NOT_SUPPORTED' | 'WEBAUTHN_SERIALIZE_FAILED', fallback: string): ApiError {
+  return new ApiError(400, translateErrorCode(code, fallback), code);
+}
+
 export async function registerPasskey(name?: string, promotion = false): Promise<PasskeyRecord | null> {
   const pkc = getPKC();
   if (!pkc?.parseCreationOptionsFromJSON || !navigator.credentials?.create) {
-    throw new Error('Passkeys are not supported in this browser');
+    throw createWebAuthnError('WEBAUTHN_NOT_SUPPORTED', 'Passkeys are not supported in this browser');
   }
 
   const begin = await apiRequest<{
@@ -216,7 +221,7 @@ export async function registerPasskey(name?: string, promotion = false): Promise
 
   const encoded = typeof credential.toJSON === 'function' ? credential.toJSON() : null;
   if (!encoded) {
-    throw new Error('Browser failed to serialize passkey attestation');
+    throw createWebAuthnError('WEBAUTHN_SERIALIZE_FAILED', 'Browser failed to serialize passkey attestation');
   }
   const encodedId = typeof encoded.id === 'string' ? encoded.id : credential.id;
 
@@ -244,7 +249,7 @@ export async function loginWithPasskey(opts?: {
   const pkc = getPKC();
   if (!pkc?.parseRequestOptionsFromJSON || !navigator.credentials?.get) {
     if (opts?.conditional) return null;
-    throw new Error('Passkeys are not supported in this browser');
+    throw createWebAuthnError('WEBAUTHN_NOT_SUPPORTED', 'Passkeys are not supported in this browser');
   }
 
   const begin = await apiRequest<{
@@ -274,7 +279,7 @@ export async function loginWithPasskey(opts?: {
 
   const encoded = typeof credential.toJSON === 'function' ? credential.toJSON() : null;
   if (!encoded) {
-    throw new Error('Browser failed to serialize passkey assertion');
+    throw createWebAuthnError('WEBAUTHN_SERIALIZE_FAILED', 'Browser failed to serialize passkey assertion');
   }
   const encodedId = typeof encoded.id === 'string' ? encoded.id : credential.id;
 
@@ -298,7 +303,7 @@ export async function loginWithPasskey(opts?: {
 export async function verifyStepUpWithPasskey(signal?: AbortSignal): Promise<boolean> {
   const pkc = getPKC();
   if (!pkc?.parseRequestOptionsFromJSON || !navigator.credentials?.get) {
-    throw new Error('Passkeys are not supported in this browser');
+    throw createWebAuthnError('WEBAUTHN_NOT_SUPPORTED', 'Passkeys are not supported in this browser');
   }
 
   const begin = await apiRequest<{
@@ -327,7 +332,7 @@ export async function verifyStepUpWithPasskey(signal?: AbortSignal): Promise<boo
 
   const encoded = typeof credential.toJSON === 'function' ? credential.toJSON() : null;
   if (!encoded) {
-    throw new Error('Browser failed to serialize passkey assertion');
+    throw createWebAuthnError('WEBAUTHN_SERIALIZE_FAILED', 'Browser failed to serialize passkey assertion');
   }
   const encodedId = typeof encoded.id === 'string' ? encoded.id : credential.id;
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Fingerprint, Key, Pencil, TrashBin } from '@gravity-ui/icons';
-import { Button, Chip, Input, Spinner, Surface, TextField, toast } from '@heroui/react';
+import { Alert, AlertDialog, Button, Chip, Input, Spinner, Surface, TextField, toast } from '@heroui/react';
 import { isPlainEnterSubmit } from '@/lib/ime';
 import {
   deletePasskey,
@@ -29,6 +29,7 @@ export function PasskeyManagementCard({ runWithStepUp, onError }: PasskeyManagem
   const [editingName, setEditingName] = useState('');
   const [savingRename, setSavingRename] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<PasskeyRecord | null>(null);
 
   const passkeysQuery = useQuery({
     queryKey: ['auth', 'passkeys'],
@@ -95,11 +96,14 @@ export function PasskeyManagementCard({ runWithStepUp, onError }: PasskeyManagem
     }
   };
 
-  const handleDelete = async (pk: PasskeyRecord) => {
+  const handleConfirmDelete = async () => {
+    if (!confirmDelete) return;
+    const pk = confirmDelete;
     setDeletingId(pk.id);
     try {
       const res = await runWithStepUp(() => deletePasskey(pk.id));
       if (res !== undefined) {
+        setConfirmDelete(null);
         toast.success(t('settings:security.passkeys.deletedToast'));
         await qc.invalidateQueries({ queryKey: ['auth', 'passkeys'] });
         await qc.invalidateQueries({ queryKey: ['auth', 'me'] });
@@ -147,6 +151,20 @@ export function PasskeyManagementCard({ runWithStepUp, onError }: PasskeyManagem
           <Spinner size="sm" />
           <span>{t('common:loading')}</span>
         </div>
+      ) : passkeysQuery.isError ? (
+        <Alert status="warning">
+          <Alert.Indicator />
+          <Alert.Content className="flex flex-wrap items-center justify-between gap-2">
+            <Alert.Description className="text-xs">
+              {t('settings:security.passkeyLoadError', {
+                defaultValue: 'Failed to load passkeys. Please try again.',
+              })}
+            </Alert.Description>
+            <Button size="sm" variant="secondary" onPress={() => void passkeysQuery.refetch()}>
+              {t('common:refresh')}
+            </Button>
+          </Alert.Content>
+        </Alert>
       ) : items.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border/70 bg-surface/60 px-3 py-3 text-center text-[11px] text-muted">
           {t('settings:security.passkeys.empty')}
@@ -172,8 +190,15 @@ export function PasskeyManagementCard({ runWithStepUp, onError }: PasskeyManagem
                         <Input
                           variant="primary"
                           autoFocus
+                          maxLength={64}
                           placeholder={t('settings:security.passkeys.renamePlaceholder')}
                           onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setEditingId(null);
+                              setEditingName('');
+                              return;
+                            }
                             if (isPlainEnterSubmit(e)) {
                               e.preventDefault();
                               void handleSaveRename(pk);
@@ -214,6 +239,13 @@ export function PasskeyManagementCard({ runWithStepUp, onError }: PasskeyManagem
                           {t('settings:security.passkeys.syncedBadge')}
                         </Chip>
                       )}
+                      {pk.clone_warning && (
+                        <Chip size="sm" variant="soft" color="warning">
+                          {t('settings:security.passkeyCloneWarning', {
+                            defaultValue: 'Possible clone detected',
+                          })}
+                        </Chip>
+                      )}
                     </div>
                   )}
                   <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted">
@@ -252,7 +284,7 @@ export function PasskeyManagementCard({ runWithStepUp, onError }: PasskeyManagem
                       isIconOnly
                       isDisabled={deletingId === pk.id}
                       aria-label={t('settings:security.passkeys.deleteAria')}
-                      onPress={() => void handleDelete(pk)}
+                      onPress={() => setConfirmDelete(pk)}
                     >
                       <TrashBin className="size-3.5 text-danger" />
                     </Button>
@@ -263,6 +295,48 @@ export function PasskeyManagementCard({ runWithStepUp, onError }: PasskeyManagem
           })}
         </div>
       )}
+
+      <AlertDialog.Backdrop
+        isOpen={!!confirmDelete}
+        variant="opaque"
+        onOpenChange={(open) => {
+          if (!open && !deletingId) setConfirmDelete(null);
+        }}
+      >
+        <AlertDialog.Container size="sm">
+          <AlertDialog.Dialog>
+            <AlertDialog.CloseTrigger />
+            <AlertDialog.Header>
+              <AlertDialog.Icon status="danger" />
+              <AlertDialog.Heading>
+                {t('settings:security.passkeyDeleteConfirmTitle', {
+                  defaultValue: 'Remove passkey?',
+                })}
+              </AlertDialog.Heading>
+            </AlertDialog.Header>
+            <AlertDialog.Body className="text-xs text-muted">
+              {confirmDelete &&
+                t('settings:security.passkeyDeleteConfirmDesc', {
+                  name: confirmDelete.name,
+                  defaultValue:
+                    'Remove "{{name}}" from your account? You will no longer be able to use it to sign in or verify sensitive actions.',
+                })}
+            </AlertDialog.Body>
+            <AlertDialog.Footer>
+              <Button slot="close" variant="secondary" isDisabled={Boolean(deletingId)}>
+                {t('common:cancel')}
+              </Button>
+              <Button
+                variant="danger"
+                isPending={Boolean(deletingId)}
+                onPress={() => void handleConfirmDelete()}
+              >
+                {t('common:delete')}
+              </Button>
+            </AlertDialog.Footer>
+          </AlertDialog.Dialog>
+        </AlertDialog.Container>
+      </AlertDialog.Backdrop>
     </Surface>
   );
 }

@@ -242,6 +242,18 @@
     "INVALID_MIGRATION_PASSPHRASE": "迁移加密口令无效或长度不足 12 位，请检查后重试",
     "INVALID_MIGRATION_ARCHIVE": "迁移包格式无效或已损坏，请上传有效的 Bryfo 导出文件（.zip / .json）",
     "RESTORE_FAILED": "迁移数据恢复失败，请重试",
+    "INVALID_PASSKEY_NAME": "通行密钥名称须为 1–64 个字符，且不能包含控制字符",
+    "PASSKEY_VERIFY_FAILED": "通行密钥校验失败或已过期，请重试",
+    "PASSKEY_NOT_FOUND": "未找到该通行密钥，或已被移除",
+    "NO_PASSKEYS": "当前账号尚未绑定任何通行密钥",
+    "PASSKEY_OWNERSHIP_MISMATCH": "该通行密钥不属于当前登录的账号",
+    "INVALID_PKCE": "桌面端 OAuth PKCE 校验参数无效",
+    "LOCAL_SINGLE_USER": "本地单用户模式不支持该操作",
+    "PASSKEY_ALREADY_EXISTS": "该认证器已为当前账号绑定过通行密钥",
+    "PASSKEY_LAST_FACTOR": "没有其他可用登录方式时，无法移除最后一个通行密钥",
+    "FEATURE_UNAVAILABLE_IN_LOCAL_MODE": "当前本地 SQLite 模式不支持该功能",
+    "WEBAUTHN_NOT_SUPPORTED": "当前浏览器或环境不支持通行密钥（需要 HTTPS 或 localhost）",
+    "WEBAUTHN_SERIALIZE_FAILED": "通行密钥响应数据编码失败，请重试",
     "INTERNAL_ERROR": "服务器内部异常，请稍后重试",
     "SERVICE_UNAVAILABLE": "服务暂不可用，请稍后重试"
   }

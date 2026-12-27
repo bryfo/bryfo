@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Check, Key, Lock, Pencil, Shield } from '@gravity-ui/icons';
+import { Check, Fingerprint, Key, Lock, Pencil, Shield } from '@gravity-ui/icons';
 import { Alert, Button, Chip, Input, Label as HeroLabel, Surface, TextField, toast } from '@heroui/react';
 import { SecuritySettingsPanel } from '@/components/settings/SecuritySettingsPanel';
 import { updateOwnProfile } from '@/lib/api/adminExtras';
@@ -24,6 +24,7 @@ export function ProfileSecuritySection({ user }: { user: User }) {
 
   const hasPassword = user.has_password !== false;
   const hasOidc = Boolean(user.has_oidc);
+  const hasPasskeys = Boolean(user.has_passkeys);
 
   async function handleSaveName() {
     setSavingName(true);
@@ -154,7 +155,7 @@ export function ProfileSecuritySection({ user }: { user: User }) {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <div className="flex items-center justify-between rounded-xl bg-surface px-3 py-2.5 ring-1 ring-inset ring-border/45">
             <span className="flex items-center gap-2 font-medium text-foreground">
               <Lock className="size-3.5 text-accent" />
@@ -164,6 +165,18 @@ export function ProfileSecuritySection({ user }: { user: User }) {
               {hasPassword
                 ? t('common:enabled')
                 : t('settings:accountCenter.methods.notSet')}
+            </Chip>
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl bg-surface px-3 py-2.5 ring-1 ring-inset ring-border/45">
+            <span className="flex items-center gap-2 font-medium text-foreground">
+              <Fingerprint className="size-3.5 text-accent" />
+              {t('settings:security.signInMethodPasskey', { defaultValue: 'Passkeys' })}
+            </span>
+            <Chip size="sm" variant="soft" color={hasPasskeys ? 'success' : 'default'}>
+              {hasPasskeys
+                ? t('settings:security.signInMethodPasskeyOn', { defaultValue: 'Configured' })
+                : t('settings:security.signInMethodPasskeyOff', { defaultValue: 'Not set' })}
             </Chip>
           </div>
 

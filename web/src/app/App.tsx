@@ -76,6 +76,19 @@ const VALID_CATEGORIES = new Set<AICategory>([
   'social',
 ]);
 
+const VALID_SETTINGS_TABS = new Set<SettingsTab>([
+  'accounts',
+  'rules',
+  'labels',
+  'contacts',
+  'templates',
+  'drafts',
+  'my_ai',
+  'personal_privacy',
+  'security',
+  'mcp',
+]);
+
 interface UrlNavState {
   folder: FolderKey;
   folderId: string;
@@ -312,12 +325,15 @@ export function App() {
     }
   }, []);
 
-  // 读取邮箱 OAuth 回调提示与 ?mcp_approval=1 弹窗参数
+  // 读取邮箱 OAuth 回调提示、?mcp_approval=1 以及 ?settings=<tab> 弹窗参数
   useEffect(() => {
     const connected = searchParams.get('oauth_connected');
     const oauthErr = searchParams.get('oauth_error');
     const mcpApproval = searchParams.get('mcp_approval') === '1' || searchParams.get('mcp') === '1';
-    if (!connected && !oauthErr && !mcpApproval) return;
+    const rawSettingsTab = searchParams.get('settings')?.trim() as SettingsTab | undefined;
+    const validSettingsTab =
+      rawSettingsTab && VALID_SETTINGS_TABS.has(rawSettingsTab) ? rawSettingsTab : null;
+    if (!connected && !oauthErr && !mcpApproval && !rawSettingsTab) return;
 
     const nextSp = new URLSearchParams(searchParams);
     if (connected) {
@@ -336,10 +352,17 @@ export function App() {
       nextSp.delete('mcp_approval');
       nextSp.delete('mcp');
     }
+    if (rawSettingsTab !== undefined) {
+      nextSp.delete('settings');
+      if (validSettingsTab) {
+        dismissBlockingModals();
+        openSettings(validSettingsTab);
+      }
+    }
     const nextSearchStr = nextSp.toString() ? `?${nextSp.toString()}` : '';
     lastSyncedSearchRef.current = nextSearchStr;
     setSearchParams(nextSp, { replace: true });
-  }, [searchParams, setSearchParams, dismissBlockingModals, t]);
+  }, [searchParams, setSearchParams, dismissBlockingModals, openSettings, t]);
 
   // 桌面端深链回调监听（Google / Microsoft XOAUTH2 在系统浏览器授权完成后回到桌面端）
   useEffect(() => {
@@ -514,9 +537,9 @@ export function App() {
     staleTime: 60_000,
     retry: false,
   });
-  const billingEnabled = providersQuery.data?.billing_enabled !== false;
   const isLocalMode =
     providersQuery.data?.deployment_mode === 'local' || Boolean(getDesktopBridge()?.isLocalWorkspace);
+  const billingEnabled = providersQuery.data?.billing_enabled === true && !isLocalMode;
   const emergencyReadOnly = providersQuery.data?.emergency_read_only === true;
   const maintenanceBanner = providersQuery.data?.maintenance_banner?.trim() || '';
 
@@ -1507,7 +1530,7 @@ export function App() {
       backfillNotice={backfillNotice}
       backfillQuotaError={backfillQuotaError}
       onDismissBackfillQuotaError={() => setBackfillQuotaError(null)}
-      onOpenBilling={billingEnabled && !isLocalMode ? handleOpenBilling : undefined}
+      onOpenBilling={billingEnabled ? handleOpenBilling : undefined}
       onCategoryChange={(cat) => {
         setActiveCategory(cat);
         setSelectedThreadId(null);
@@ -1634,7 +1657,7 @@ export function App() {
           onClose={() => setAiSidebarOpen(false)}
           onOpenAISettings={() => (user.role === 'admin' && !isLocalMode ? navigate('/admin/ai') : openSettings('my_ai'))}
           onOpenBYOKSettings={() => openSettings('my_ai')}
-          onOpenBilling={billingEnabled && !isLocalMode ? handleOpenBilling : undefined}
+          onOpenBilling={billingEnabled ? handleOpenBilling : undefined}
         />
       </Suspense>
     </ErrorBoundary>
@@ -1774,7 +1797,7 @@ export function App() {
           onOpenSettings={handleOpenSettingsAccounts}
           isLocalMode={isLocalMode}
           onOpenAccount={handleOpenAccount}
-          onOpenBilling={billingEnabled && !isLocalMode ? handleOpenBilling : undefined}
+          onOpenBilling={billingEnabled ? handleOpenBilling : undefined}
           onOpenAdmin={user.role === 'admin' && !isLocalMode ? handleOpenAdmin : undefined}
           onLogout={isLocalMode ? undefined : handleLogout}
         />
@@ -1941,6 +1964,7 @@ export function App() {
             <CommandPalette
               isOpen={commandOpen}
               accounts={accounts}
+              isLocalMode={isLocalMode}
               onOpenChange={setCommandOpen}
               onSelectScope={handleSelectScope}
               onSelectFolder={handleSelectFolder}
@@ -1950,6 +1974,7 @@ export function App() {
               onOpenSubscriptions={openSubscriptions}
               onAddAccount={openAddAccount}
               onOpenSettings={(tab) => openSettings(tab ?? 'accounts')}
+              onOpenAccount={handleOpenAccount}
               onOpenShortcuts={() => setShortcutsOpen(true)}
             />
           </Suspense>

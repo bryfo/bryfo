@@ -1,4 +1,5 @@
 import { type ChangeEvent, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { isPlainEnterSubmit } from '@/lib/ime';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -56,6 +57,7 @@ import {
   type MailAccountExtended,
 } from '@/lib/api/adminExtras';
 import { api, ApiError, apiRequest } from '@/lib/api/client';
+import { getDesktopBridge } from '@/lib/desktop/bridge';
 import { showErrorToast } from '@/lib/api/errorFeedback';
 import type { AccountImportResult, MailAccount, PushPreferences, User } from '@/lib/api/types';
 import {
@@ -102,6 +104,16 @@ export function AccountsSettingsPanel({
 }: AccountsSettingsPanelProps) {
   const { t } = useTranslation(['settings', 'common']);
   const qc = useQueryClient();
+  const navigate = useNavigate();
+
+  const providersQuery = useQuery({
+    queryKey: ['auth', 'providers'],
+    queryFn: api.authProviders,
+    staleTime: 60_000,
+  });
+  const isLocalMode =
+    providersQuery.data?.deployment_mode === 'local' ||
+    Boolean(getDesktopBridge()?.isLocalWorkspace);
 
   // Basic mailbox config edit
   const [editingAccId, setEditingAccId] = useState<string | null>(null);
@@ -164,6 +176,7 @@ export function AccountsSettingsPanel({
   const pushPrefsQuery = useQuery({
     queryKey: ['push', 'preferences'],
     queryFn: () => apiRequest<{ preferences: PushPreferencesWithTimezone }>('/push/preferences'),
+    enabled: !isLocalMode,
   });
 
   const aliasProviderQuery = useQuery({
@@ -1089,7 +1102,40 @@ export function AccountsSettingsPanel({
         )}
       </Surface>
 
+      {/* Migration & Restore Shortcut (Plan M2) */}
+      <Surface variant="secondary" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex items-center gap-2 font-semibold text-foreground">
+            <ArrowUpFromLine className="size-4 shrink-0 text-accent" />
+            <span>
+              {t('settings:migration.restoreTitle', {
+                defaultValue: 'Restore from Migration Archive',
+              })}
+            </span>
+          </div>
+          <p className="text-muted">
+            {t('settings:migration.openFromAccountsHint', {
+              defaultValue: 'Export or restore mailbox accounts, rules, labels, templates, and offline mail.',
+            })}
+          </p>
+        </div>
+        <Button
+          size="sm"
+          variant="secondary"
+          onPress={() => {
+            onCloseModal();
+            navigate('/account/data');
+          }}
+        >
+          <ArrowUpFromLine className="size-3.5" />
+          {t('settings:migration.openFromAccountsBtn', {
+            defaultValue: 'Open Migration & Restore',
+          })}
+        </Button>
+      </Surface>
+
       {/* Web Push Fine-Grained Preferences */}
+      {!isLocalMode && (
       <Surface variant="secondary" className="rounded-2xl p-4 space-y-3.5">
         <div className="flex items-start gap-2">
           <Bell className="mt-0.5 size-4 shrink-0 text-accent" />
@@ -1241,6 +1287,7 @@ export function AccountsSettingsPanel({
           </div>
         )}
       </Surface>
+      )}
 
       <Separator />
 

@@ -16,21 +16,17 @@ import {
   toast,
 } from '@heroui/react';
 import { ApiError, api } from '@/lib/api/client';
+import { isPlainEnterSubmit } from '@/lib/ime';
 import type { MigrationRestoreSummary } from '@/lib/api/types';
-import { translateErrorCode } from '@/shared/i18n';
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+import { formatLocaleBytes, translateErrorCode } from '@/shared/i18n';
+import { useInlineStepUp } from './SecuritySettingsPanel';
 
 export function MigrationRestoreCard({ onError }: { onError?: (msg: string | null) => void }) {
   const { t } = useTranslation(['settings', 'common']);
   const qc = useQueryClient();
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const { runWithStepUp, stepUpElement } = useInlineStepUp();
 
   const [file, setFile] = useState<File | null>(null);
   const [restoreConfig, setRestoreConfig] = useState(true);
@@ -58,12 +54,15 @@ export function MigrationRestoreCard({ onError }: { onError?: (msg: string | nul
     setSummary(null);
     setSubmitting(true);
     try {
-      const res = await api.restoreAccountMigration({
-        file,
-        restoreConfig,
-        restoreMail,
-        passphrase: passphrase || undefined,
-      });
+      const res = await runWithStepUp(() =>
+        api.restoreAccountMigration({
+          file,
+          restoreConfig,
+          restoreMail,
+          passphrase: passphrase || undefined,
+        }),
+      );
+      if (!res) return;
       setSummary(res.result);
       setPassphrase('');
       await Promise.all([
@@ -99,6 +98,7 @@ export function MigrationRestoreCard({ onError }: { onError?: (msg: string | nul
 
   return (
     <Surface variant="secondary" className="space-y-4 rounded-2xl border border-border/50 p-4">
+      {stepUpElement}
       <div className="flex items-start gap-2.5">
         <ArrowUpFromLine className="mt-0.5 size-4 shrink-0 text-accent" />
         <div className="min-w-0 space-y-1">
@@ -133,6 +133,7 @@ export function MigrationRestoreCard({ onError }: { onError?: (msg: string | nul
           <input
             ref={fileInputRef}
             type="file"
+            tabIndex={-1}
             accept=".zip,.json,application/zip,application/json"
             className="sr-only"
             aria-label={t('settings:migration.fileLabel', { defaultValue: 'Archive File' })}
@@ -157,7 +158,7 @@ export function MigrationRestoreCard({ onError }: { onError?: (msg: string | nul
               <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
                 <span className="truncate font-medium text-foreground">{file.name}</span>
                 <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted">
-                  {formatBytes(file.size)}
+                  {formatLocaleBytes(file.size)}
                 </span>
               </div>
             ) : (
@@ -222,6 +223,12 @@ export function MigrationRestoreCard({ onError }: { onError?: (msg: string | nul
               defaultValue: 'Enter the passphrase used during export',
             })}
             disabled={submitting}
+            onKeyDown={(e) => {
+              if (isPlainEnterSubmit(e) && file && (restoreConfig || restoreMail) && !submitting) {
+                e.preventDefault();
+                void handleSubmit();
+              }
+            }}
           />
           <p className="text-[11px] leading-relaxed text-muted">
             {t('settings:migration.restorePassphraseHint', {
@@ -268,10 +275,14 @@ export function MigrationRestoreCard({ onError }: { onError?: (msg: string | nul
                 className="text-[11px] tabular-nums"
               >
                 <ShieldCheck className="size-3" />
-                {t('settings:migration.summaryCredsRestored', {
-                  count: summary.accounts_credentials_restored,
-                  defaultValue: '{{count}} mailbox credentials restored',
-                })}
+                {summary.credentials_unlocked
+                  ? t('settings:migration.summaryCredsRestored', {
+                      count: summary.accounts_credentials_restored,
+                      defaultValue: '{{count}} mailbox credentials restored',
+                    })
+                  : t('settings:migration.summaryCredsLocked', {
+                      defaultValue: 'Credentials vault locked (passphrase not provided)',
+                    })}
               </Chip>
             )}
           </div>
@@ -323,6 +334,74 @@ export function MigrationRestoreCard({ onError }: { onError?: (msg: string | nul
                 defaultValue: 'Messages: {{imported}} imported / {{skipped}} skipped',
               })}
             </Chip>
+            {summary.messages_failed > 0 && (
+              <Chip size="sm" variant="soft" color="warning" className="text-[11px] tabular-nums">
+                {t('settings:migration.summaryFailed', {
+                  count: summary.messages_failed,
+                  defaultValue: '{{count}} failed',
+                })}
+              </Chip>
+            )}
+            {summary.trusted_senders_restored > 0 && (
+              <Chip size="sm" variant="soft" className="text-[11px] tabular-nums">
+                {t('settings:migration.summaryTrustedSenders', {
+                  count: summary.trusted_senders_restored,
+                  defaultValue: '{{count}} trusted senders',
+                })}
+              </Chip>
+            )}
+            {summary.screener_senders_restored > 0 && (
+              <Chip size="sm" variant="soft" className="text-[11px] tabular-nums">
+                {t('settings:migration.summaryScreener', {
+                  count: summary.screener_senders_restored,
+                  defaultValue: '{{count}} screener entries',
+                })}
+              </Chip>
+            )}
+            {summary.unsubscribed_restored > 0 && (
+              <Chip size="sm" variant="soft" className="text-[11px] tabular-nums">
+                {t('settings:migration.summaryUnsubscribed', {
+                  count: summary.unsubscribed_restored,
+                  defaultValue: '{{count}} unsubscribed',
+                })}
+              </Chip>
+            )}
+            {summary.notes_restored > 0 && (
+              <Chip size="sm" variant="soft" className="text-[11px] tabular-nums">
+                {t('settings:migration.summaryNotes', {
+                  count: summary.notes_restored,
+                  defaultValue: '{{count}} notes',
+                })}
+              </Chip>
+            )}
+            {summary.privacy_restored && (
+              <Chip size="sm" variant="soft" color="success" className="text-[11px]">
+                {t('settings:migration.summaryPrivacy', {
+                  defaultValue: 'Privacy dictionary restored',
+                })}
+              </Chip>
+            )}
+            {summary.ai_config_restored && (
+              <Chip size="sm" variant="soft" color="success" className="text-[11px]">
+                {t('settings:migration.summaryAiConfig', {
+                  defaultValue: 'AI config restored',
+                })}
+              </Chip>
+            )}
+            {summary.ai_key_restored && (
+              <Chip size="sm" variant="soft" color="success" className="text-[11px]">
+                {t('settings:migration.summaryAiKey', {
+                  defaultValue: 'AI API key restored',
+                })}
+              </Chip>
+            )}
+            {summary.alias_key_restored && (
+              <Chip size="sm" variant="soft" color="success" className="text-[11px]">
+                {t('settings:migration.summaryAliasKey', {
+                  defaultValue: 'Alias API key restored',
+                })}
+              </Chip>
+            )}
           </div>
 
           {summary.auth_required_accounts.length > 0 && (
@@ -344,7 +423,7 @@ export function MigrationRestoreCard({ onError }: { onError?: (msg: string | nul
                   ))}
                 </div>
                 <div>
-                  <Button size="sm" variant="secondary" onPress={() => navigate('/mail')}>
+                  <Button size="sm" variant="secondary" onPress={() => navigate('/mail?settings=accounts')}>
                     <Key className="size-3.5" />
                     {t('settings:migration.goAuthorizeAccountsBtn', {
                       defaultValue: 'Go to Account Settings',

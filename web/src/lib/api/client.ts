@@ -101,8 +101,10 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
     (path.startsWith('/admin') ||
       path === '/auth/totp/recovery-codes' ||
       path === '/auth/account/delete' ||
+      path.startsWith('/auth/passkeys/') ||
       path === '/account/export' ||
       path.startsWith('/account/export?') ||
+      path === '/account/restore' ||
       path === '/mcp/tokens' ||
       path.startsWith('/mcp/tokens/') ||
       path.startsWith('/mailserver/'))

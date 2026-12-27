@@ -52,6 +52,7 @@ import { useAppTheme } from '@/lib/theme';
 interface CommandPaletteProps {
   isOpen: boolean;
   accounts: MailAccount[];
+  isLocalMode?: boolean;
   onOpenChange: (open: boolean) => void;
   onSelectScope: (scope: string) => void;
   onSelectFolder: (folder: FolderKey) => void;
@@ -61,6 +62,7 @@ interface CommandPaletteProps {
   onOpenSubscriptions?: () => void;
   onAddAccount: () => void;
   onOpenSettings: (tab?: SettingsTab) => void;
+  onOpenAccount?: () => void;
   onOpenShortcuts?: () => void;
 }
 
@@ -75,6 +77,7 @@ interface CommandAction {
 export function CommandPalette({
   isOpen,
   accounts,
+  isLocalMode = false,
   onOpenChange,
   onSelectScope,
   onSelectFolder,
@@ -84,6 +87,7 @@ export function CommandPalette({
   onOpenSubscriptions,
   onAddAccount,
   onOpenSettings,
+  onOpenAccount,
   onOpenShortcuts,
 }: CommandPaletteProps) {
   const { t } = useTranslation(['mail', 'common']);
@@ -152,7 +156,12 @@ export function CommandPalette({
           { id: 'settings-templates', label: t('mail:palette.items.settingsTemplates'), icon: FileCode, run: () => onOpenSettings('templates') },
           { id: 'settings-drafts', label: t('mail:palette.items.settingsDrafts'), icon: FileText, run: () => onOpenSettings('drafts') },
           { id: 'settings-my-ai', label: t('mail:palette.items.settingsMyAI'), icon: Sparkles, run: () => onOpenSettings('my_ai') },
-          { id: 'settings-security', label: t('common:nav.accountCenter'), icon: Shield, run: () => onOpenSettings('security') },
+          {
+            id: 'settings-security',
+            label: t('common:nav.accountCenter'),
+            icon: Shield,
+            run: () => (isLocalMode && onOpenAccount ? onOpenAccount() : onOpenSettings('security')),
+          },
           { id: 'settings-privacy', label: t('mail:palette.items.settingsPrivacy'), icon: ShieldCheck, run: () => onOpenSettings('personal_privacy') },
           { id: 'settings-mcp', label: t('mail:palette.items.settingsMcp'), icon: Terminal, run: () => onOpenSettings('mcp') },
         ] as CommandAction[],
@@ -191,12 +200,14 @@ export function CommandPalette({
     [
       t,
       accounts,
+      isLocalMode,
       onCompose,
       onToggleAI,
       onOpenMCPApprovals,
       onOpenSubscriptions,
       onAddAccount,
       onOpenSettings,
+      onOpenAccount,
       onOpenShortcuts,
       onSelectScope,
       onSelectFolder,

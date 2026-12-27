@@ -4,6 +4,7 @@ import { I18nProvider } from 'react-aria-components';
 import { useQuery } from '@tanstack/react-query';
 import { Spinner } from '@heroui/react';
 import { api } from '@/lib/api/client';
+import { getDesktopBridge } from '@/lib/desktop/bridge';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { PwaUpdatePrompt } from '@/components/PwaUpdatePrompt';
 import { getActiveLocale, i18n, normalizeLocale, type SupportedLocale } from '@/shared/i18n';
@@ -67,6 +68,25 @@ function LegacyBillingRedirect() {
     return <Navigate to="/account" replace />;
   }
   return <Navigate to={`/account/subscription${location.search}`} replace />;
+}
+
+function RequireAdminNonLocal({ children }: { children: React.ReactNode }) {
+  const isLocalWorkspace = Boolean(getDesktopBridge()?.isLocalWorkspace);
+  const providersQuery = useQuery({
+    queryKey: ['auth', 'providers'],
+    queryFn: api.authProviders,
+    retry: false,
+    staleTime: 60_000,
+    enabled: !isLocalWorkspace,
+  });
+
+  if (isLocalWorkspace || providersQuery.data?.deployment_mode === 'local') {
+    return <Navigate to="/mail" replace />;
+  }
+  if (providersQuery.isLoading) {
+    return <RouteLoadingFallback />;
+  }
+  return <RequireAuthenticated requireAdmin>{children}</RequireAuthenticated>;
 }
 
 export function AppRouter() {
@@ -160,9 +180,9 @@ export function AppRouter() {
             <Route
               path="/admin/*"
               element={
-                <RequireAuthenticated requireAdmin>
+                <RequireAdminNonLocal>
                   <AdminRoutes />
-                </RequireAuthenticated>
+                </RequireAdminNonLocal>
               }
             />
             <Route path="/mail/*" element={<App />} />

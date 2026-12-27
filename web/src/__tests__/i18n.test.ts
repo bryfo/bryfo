@@ -38,7 +38,11 @@ const restrictedSources = import.meta.glob<string>(
     '../features/auth/**/*.{ts,tsx}',
     '../features/mail/**/*.{ts,tsx}',
     '../features/billing/**/*.{ts,tsx}',
+    '../features/legal/**/*.{ts,tsx}',
     '../components/**/*.{ts,tsx}',
+    '../shared/**/*.{ts,tsx}',
+    '../lib/**/*.{ts,tsx}',
+    '../app/App.tsx',
   ],
   { query: '?raw', import: 'default', eager: true },
 );

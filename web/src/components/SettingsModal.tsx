@@ -186,7 +186,7 @@ export function SettingsModal({
             <div
               role="tablist"
               aria-label={t('common:nav.settings')}
-              className="bryfo-no-scrollbar flex gap-1 overflow-x-auto pr-4 max-sm:[mask-image:linear-gradient(to_right,black_calc(100%-18px),transparent)] sm:flex-1 sm:flex-col sm:gap-1 sm:pr-0"
+              className="bryfo-no-scrollbar flex gap-1 overflow-x-auto pr-4 sm:flex-1 sm:flex-col sm:gap-1 sm:pr-0"
             >
               {NAV_ITEMS.map(renderNavButton)}
             </div>

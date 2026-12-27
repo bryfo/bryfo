@@ -113,7 +113,7 @@ export function MyAISettingsPanel({ onCloseModal }: MyAISettingsPanelProps = {})
   const clearByokMut = useMutation({
     mutationFn: () =>
       commercialApi.saveMyAIConfig({
-        mode: 'site',
+        mode: isLocalMode ? 'byok' : 'site',
         site_chat_model: siteChatModel.trim(),
         byok_base_url: '',
         byok_api_key: '',

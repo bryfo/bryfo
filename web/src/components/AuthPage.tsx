@@ -138,14 +138,14 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
   const requireEmailVerify = Boolean(providers?.require_email_verify);
   const turnstileSiteKey = providers?.turnstile_site_key?.trim() || '';
   const smtpReady = Boolean(providers?.system_smtp_configured);
-  const passkeysEnabled = providers?.passkeys_enabled !== false;
+  const passkeysEnabled = providersQuery.isSuccess && providers?.passkeys_enabled === true;
 
   // Detect WebAuthn capability and arm Conditional UI autofill on the dedicated sign-in screen.
   useEffect(() => {
     let active = true;
     conditionalAbortRef.current?.abort();
     conditionalAbortRef.current = null;
-    if (mode !== 'login' || oidcChallengeToken || !passkeysEnabled) {
+    if (mode !== 'login' || totpRequired || oidcChallengeToken || !passkeysEnabled) {
       return;
     }
     void getPasskeyCapabilities().then((caps) => {
@@ -160,13 +160,8 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
             onSuccess(user);
           }
         })
-        .catch((err) => {
-          if (!active || controller.signal.aborted) return;
-          setError({
-            message: err instanceof ApiError ? err.message : t('common:errors.INVALID_CREDENTIALS'),
-            code: err instanceof ApiError ? err.code || undefined : undefined,
-            status: getErrorSeverity(err),
-          });
+        .catch(() => {
+          // Suppress silent background conditional-UI errors before user interaction
         });
     });
     return () => {
@@ -174,7 +169,7 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
       conditionalAbortRef.current?.abort();
       conditionalAbortRef.current = null;
     };
-  }, [mode, oidcChallengeToken, passkeysEnabled, onSuccess, t]);
+  }, [mode, totpRequired, oidcChallengeToken, passkeysEnabled, onSuccess]);
 
   const handlePasskeySignIn = async () => {
     setError(null);
@@ -685,7 +680,7 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
                 )}
               </form>
 
-              {mode === 'login' && ((passkeysEnabled && passkeysSupported) || providers?.oidc_enabled) && (
+              {mode === 'login' && !totpRequired && ((passkeysEnabled && passkeysSupported) || providers?.oidc_enabled) && (
                 <>
                   <div className="flex items-center gap-2 text-xs text-muted">
                     <span className="h-px flex-1 bg-border/45" />

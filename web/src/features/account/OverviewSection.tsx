@@ -20,6 +20,7 @@ interface OverviewSectionProps {
   ctrl: BillingController;
   activeSessionCount: number;
   mcpTokenCount: number;
+  accountsCount?: number;
   isLocalMode?: boolean;
 }
 
@@ -28,6 +29,7 @@ export function OverviewSection({
   ctrl,
   activeSessionCount,
   mcpTokenCount,
+  accountsCount = 0,
   isLocalMode = false,
 }: OverviewSectionProps) {
   const { t } = useTranslation(['settings', 'billing', 'common']);
@@ -44,7 +46,7 @@ export function OverviewSection({
       })
     : t('settings:accountCenter.overview.lede');
 
-  const connectedAccounts = entitlements?.connected_accounts_count ?? 0;
+  const connectedAccounts = entitlements?.connected_accounts_count ?? accountsCount;
   const maxAccounts = showBilling ? (entitlements?.plan.max_mail_accounts ?? 0) : 0;
   const classifyUsed = entitlements?.subscription.monthly_classify_used ?? 0;
   const classifyLimit = showBilling

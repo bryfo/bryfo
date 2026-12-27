@@ -50,6 +50,7 @@ import {
 } from '@/lib/api/client';
 import { getErrorSeverity, type ErrorSeverity } from '@/lib/api/errorFeedback';
 import type { MigrationExportScope, User } from '@/lib/api/types';
+import { getDesktopBridge } from '@/lib/desktop/bridge';
 import { getPasskeyCapabilities, verifyStepUpWithPasskey } from '@/lib/webauthn/passkeys';
 import { PasskeyManagementCard } from '@/components/settings/PasskeyManagementCard';
 import { ThemeSkinPicker, ThemeSwitcher } from '@/lib/theme';
@@ -79,6 +80,16 @@ export function InlineStepUpModal({
     enabled: isOpen && !userProp && !cachedMe?.user,
     retry: false,
   });
+  const providersQuery = useQuery({
+    queryKey: ['auth', 'providers'],
+    queryFn: api.authProviders,
+    staleTime: 60_000,
+    enabled: isOpen,
+    retry: false,
+  });
+  const isLocalMode =
+    providersQuery.data?.deployment_mode === 'local' ||
+    Boolean(getDesktopBridge()?.isLocalWorkspace);
   const effectiveUser = userProp ?? cachedMe?.user ?? meQuery.data?.user ?? null;
   const totpEnabled = Boolean(effectiveUser?.totp_enabled);
   const hasPassword = effectiveUser?.has_password !== false;
@@ -196,9 +207,13 @@ export function InlineStepUpModal({
           </div>
 
           <p className="text-xs leading-relaxed text-muted">
-            {isPasswordlessOidc
-              ? t('settings:security.stepUpOidcFreshHint')
-              : t('common:stepUp.description')}
+            {isLocalMode
+              ? t('settings:security.stepUpLocalHint', {
+                  defaultValue: 'Confirm your identity to continue this sensitive action in Local Mode.',
+                })
+              : isPasswordlessOidc
+                ? t('settings:security.stepUpOidcFreshHint')
+                : t('common:stepUp.description')}
           </p>
 
           {error && (
@@ -620,10 +635,23 @@ export function SecuritySettingsPanel({
   const [deleteStepUpTotp, setDeleteStepUpTotp] = useState('');
   const [deleteStepUpOk, setDeleteStepUpOk] = useState(false);
   const [deleteVerifying, setDeleteVerifying] = useState(false);
+  const [deletePasskeyBusy, setDeletePasskeyBusy] = useState(false);
+  const [deletePasskeysSupported, setDeletePasskeysSupported] = useState(false);
   const [deleteReauthRequired, setDeleteReauthRequired] = useState(false);
   const [deleteConfirmation, setDeleteConfirmation] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteErr, setDeleteErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showDataDanger || hideDeleteAccount) return;
+    let active = true;
+    void getPasskeyCapabilities().then((caps) => {
+      if (active) setDeletePasskeysSupported(caps.supported);
+    });
+    return () => {
+      active = false;
+    };
+  }, [showDataDanger, hideDeleteAccount]);
 
   useEffect(() => {
     if ('serviceWorker' in navigator && 'PushManager' in window) {
@@ -972,6 +1000,23 @@ export function SecuritySettingsPanel({
     }
   }
 
+  async function handleVerifyDeleteStepUpWithPasskey() {
+    setDeleteErr(null);
+    setDeleteReauthRequired(false);
+    setDeletePasskeyBusy(true);
+    try {
+      const ok = await verifyStepUpWithPasskey();
+      if (ok) {
+        setDeleteStepUpOk(true);
+        toast.success(t('common:stepUp.verified'));
+      }
+    } catch (err) {
+      setDeleteErr(err instanceof Error ? err.message : t('common:errors.FORBIDDEN'));
+    } finally {
+      setDeletePasskeyBusy(false);
+    }
+  }
+
   const deleteConfirmMatches =
     deleteConfirmation.trim().toUpperCase() === 'DELETE' ||
     deleteConfirmation.trim().toLowerCase() === user.email.toLowerCase();
@@ -1293,7 +1338,7 @@ export function SecuritySettingsPanel({
 
       {/* 4. Active Login Devices & Sessions */}
       {showSessions && (
-      <Surface variant="secondary" className="rounded-2xl !border-0 p-4 space-y-3">
+      <Surface variant="secondary" className="rounded-2xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <Display className="size-4 text-accent" />
@@ -1335,7 +1380,11 @@ export function SecuritySettingsPanel({
               const methodLabel =
                 sess.login_method === 'oidc'
                   ? t('settings:security.sessions.methodOidc')
-                  : t('settings:security.sessions.methodPassword');
+                  : sess.login_method === 'passkey'
+                    ? t('settings:security.methodPasskey', { defaultValue: 'Passkey' })
+                    : sess.login_method === 'local_boot'
+                      ? t('settings:security.methodLocal', { defaultValue: 'Local session' })
+                      : t('settings:security.sessions.methodPassword');
 
               return (
                 <div
@@ -1425,7 +1474,7 @@ export function SecuritySettingsPanel({
       {/* 6. GDPR Export All Mail Data & Permanent Account Deletion (Step-Up Protected) */}
       {showDataDanger && (
         <>
-      <Surface variant="secondary" className="divide-y divide-border/45 rounded-2xl !border-0 px-4">
+      <Surface variant="secondary" className="divide-y divide-border/45 rounded-2xl px-4">
         <div className="space-y-3 py-4">
           <div className="flex items-start gap-2.5">
             <ArrowDownToLine className="mt-0.5 size-4 shrink-0 text-accent" />
@@ -1506,6 +1555,12 @@ export function SecuritySettingsPanel({
                 placeholder={t('settings:migration.passphrasePlaceholder', {
                   defaultValue: 'At least 12 characters',
                 })}
+                onKeyDown={(e) => {
+                  if (isPlainEnterSubmit(e) && !exportingArchive) {
+                    e.preventDefault();
+                    void handleExportArchive('full');
+                  }
+                }}
               />
               {exportPassphraseErr && (
                 <p className="text-[11px] text-danger">{exportPassphraseErr}</p>
@@ -1711,11 +1766,27 @@ export function SecuritySettingsPanel({
                       </TextField>
                     </>
                   )}
+                  {user.has_passkeys && deletePasskeysSupported && (
+                    <Button
+                      fullWidth
+                      size="sm"
+                      variant="secondary"
+                      isPending={deletePasskeyBusy}
+                      isDisabled={deleteVerifying || deletePasskeyBusy}
+                      onPress={() => void handleVerifyDeleteStepUpWithPasskey()}
+                    >
+                      <Fingerprint className="size-4" />
+                      {t('settings:security.passkeyStepUpBtn', {
+                        defaultValue: 'Verify with Passkey',
+                      })}
+                    </Button>
+                  )}
                   <Button
                     fullWidth
                     size="sm"
                     variant="primary"
                     isPending={deleteVerifying}
+                    isDisabled={deleteVerifying || deletePasskeyBusy}
                     onPress={() => void handleVerifyDeleteStepUp()}
                   >
                     {t('common:stepUp.verify')}

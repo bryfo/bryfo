@@ -242,6 +242,18 @@
     "INVALID_MIGRATION_PASSPHRASE": "Invalid migration passphrase or fewer than 12 characters. Please check and try again.",
     "INVALID_MIGRATION_ARCHIVE": "Invalid or corrupted migration archive. Please select a valid Bryfo export (.zip or .json).",
     "RESTORE_FAILED": "Failed to restore migration archive. Please try again.",
+    "INVALID_PASSKEY_NAME": "Passkey name must be 1–64 characters without control characters.",
+    "PASSKEY_VERIFY_FAILED": "Passkey verification failed or expired. Please try again.",
+    "PASSKEY_NOT_FOUND": "This passkey was not found or has already been removed.",
+    "NO_PASSKEYS": "No passkeys are registered on this account yet.",
+    "PASSKEY_OWNERSHIP_MISMATCH": "This passkey does not belong to the currently signed-in account.",
+    "INVALID_PKCE": "Invalid desktop OAuth PKCE challenge or verifier.",
+    "LOCAL_SINGLE_USER": "This action is unavailable in single-user local mode.",
+    "PASSKEY_ALREADY_EXISTS": "A passkey from this authenticator is already registered for your account.",
+    "PASSKEY_LAST_FACTOR": "Cannot remove your last passkey without another active sign-in method.",
+    "FEATURE_UNAVAILABLE_IN_LOCAL_MODE": "This feature is not available in local SQLite mode.",
+    "WEBAUTHN_NOT_SUPPORTED": "This browser or context does not support Passkeys (HTTPS or localhost required).",
+    "WEBAUTHN_SERIALIZE_FAILED": "Failed to encode the passkey response. Please try again.",
     "INTERNAL_ERROR": "Internal server error. Please try again later.",
     "SERVICE_UNAVAILABLE": "Service temporarily unavailable."
   }

@@ -297,6 +297,7 @@ export function AccountRoutes() {
                   ctrl={ctrl}
                   activeSessionCount={activeSessionCount}
                   mcpTokenCount={mcpTokenCount}
+                  accountsCount={accountsQuery.data?.accounts?.length ?? 0}
                   isLocalMode={isLocalMode}
                 />
               }
