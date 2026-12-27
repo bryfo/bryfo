@@ -80,8 +80,8 @@
 - **Playwright Browser Download Guard**: Always set `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` in `Dockerfile`, non-E2E local installs (`make e2e-install`), and CI dependency install steps so ~500 MB browser binaries are not downloaded unnecessarily.
 
 ### 3.3 Locked Baseline Stack
-- **Backend (Go 1.26)**: `chi/v5`, `pgx/v5`, `pgvector-go`, `go-redis/v9`, `asynq`, `go-imap/v2`, `enmime/v2`, `go-mail`, `bluemonday`, `openai-go/v3`, `modelcontextprotocol/go-sdk`, `coreos/go-oidc/v3`, `pquerna/otp`, `webpush-go`, `aws-sdk-go-v2/service/s3`, `go-pay/gopay`, `shopspring/decimal`, `prometheus/client_golang`, `x/crypto`, `x/oauth2`.
-- **Frontend (React 19 + TypeScript 5.8 + Vite 6 + Tailwind CSS v4)**: `@heroui/react` v3, `@heroui/styles` v3, `react-aria-components`, `react-router` v7, `@tanstack/react-query` v5, `i18next` + `react-i18next` + `i18next-browser-languagedetector`, `@tiptap/*` v3 (`immediatelyRender: false`, `shouldRerenderOnTransaction: false`), `@gravity-ui/icons`, `motion`, `react-resizable-panels` v4, `@number-flow/react`, `react-markdown` + `remark-gfm`, `@marsidev/react-turnstile`, `qrcode.react`, `recharts` (admin chunk only), `pdfjs-dist`, `vitest` + `happy-dom`, `@playwright/test`.
+- **Backend (Go 1.26)**: `chi/v5`, `pgx/v5`, `pgvector-go`, `modernc.org/sqlite`, `go-redis/v9`, `asynq`, `go-imap/v2`, `enmime/v2`, `go-mail`, `bluemonday`, `openai-go/v3`, `modelcontextprotocol/go-sdk`, `coreos/go-oidc/v3`, `go-webauthn/webauthn`, `pquerna/otp`, `webpush-go`, `aws-sdk-go-v2/service/s3`, `go-pay/gopay`, `shopspring/decimal`, `prometheus/client_golang`, `x/crypto`, `x/oauth2`.
+- **Frontend (React 19 + TypeScript 5.8 + Vite 6 + Tailwind CSS v4)**: `@heroui/react` v3, `@heroui/styles` v3, `react-aria-components`, `react-router` v7, `@tanstack/react-query` v5, `i18next` + `react-i18next` + `i18next-browser-languagedetector`, `@tiptap/*` v3 (`immediatelyRender: false`, `shouldRerenderOnTransaction: false`), `@gravity-ui/icons`, `motion`, `react-resizable-panels` v4, `@number-flow/react`, `react-markdown` + `remark-gfm`, `@marsidev/react-turnstile`, `qrcode.react`, `webauthn-polyfills`, `recharts` (admin chunk only), `pdfjs-dist`, `vitest` + `happy-dom`, `@playwright/test`.
 
 ---
 
@@ -157,9 +157,12 @@
 - **Distributed OAuth2 Refresh & Sync Locks**: Acquire `lock:oauth:<accountID>` in Valkey before refreshing rotating Google/Microsoft tokens (re-reading DB after lock acquisition), and share a single per-account lock across incremental sync and historical `BackfillAccount`.
 - **RFC 2046 MIME Ordering & Bidirectional Sync**: Serialize `text/plain` before `text/html` in `multipart/alternative` outbound messages, support legacy CJK charset transcoding on ingest, and propagate archive/move/trash/read/star mutations back to IMAP (`MOVE`/`EXPUNGE`).
 
-### 6.2 Database Migrations & Multi-Process State
-- Guard `db.Migrate` with PostgreSQL `pg_advisory_lock` and verify `schema_migrations.checksum` SHA-256 digests.
-- Follow expand-and-contract additive migrations (`00xx_*.sql`); never drop/rename live columns in a single rollout.
+### 6.2 Database Migrations, Dual-DB (`dbx`) Rules & Multi-Process State
+- Guard `db.Migrate` with PostgreSQL `pg_advisory_lock` and verify `schema_migrations.checksum` SHA-256 digests; SQLite personal/core schema lives in `backend/internal/db/migrations/sqlite/` and is applied via `db.MigrateDB` with identical SHA-256 checksum verification (`bryfo migrate` supports both `postgres://` and `sqlite://` DSNs).
+- Follow expand-and-contract additive migrations (`00xx_*.sql`); never drop/rename live columns in a single rollout. Any migration adding or modifying columns on the 34 core personal tables **must** update `migrations/sqlite/` in the same commit — enforced automatically by `TestSQLiteMigrationsAndCoreSchemaParity` (`backend/internal/db/schema_parity_test.go`).
+- **Dual-DB Portability Rules (`internal/mail`, `internal/ai`, `internal/extras`, `internal/settings`, `internal/storage`, `internal/tools`)**:
+  - Use `internal/dbx` (`dbx.DB`, `dbx.Tx`, `dbx.IsNoRows`, `dbx.NowUTC()`, `d.ForUpdate()`, `d.ILike(...)`, `d.InClause(...)`, `d.UTCDateExpr(...)`). Pass explicit `uuid.New()` on UUID primary-key inserts and `json.RawMessage` when writing JSON columns.
+  - Keep core queries in portable standard SQL: never use bare `now()`, `INTERVAL '...'`, `DISTINCT ON`, `LATERAL`, `= ANY($...)`, `ILIKE`, `GREATEST(...)`, `FILTER (WHERE ...)`, PG `::type` casts, `xmax = 0`, `jsonb_*`, `gen_random_uuid()`, or `DELETE ... USING` in shared files. Dialect-specific search/vector code lives strictly in `*_pg.go` / `*_sqlite.go` (e.g., `ai.SearchStore`). Enforced automatically by AST lint `TestDualDBDialectLint` (`backend/internal/dbx/dialect_lint_test.go`).
 - Store all cross-process runtime state (job progress, rate limits, AI slots, session revocation versions) in Valkey rather than Go process globals so split `api` + `worker` topologies stay consistent.
 
 ### 6.3 AI Catalog Matching, High-Dimension `pgvector` & Rate-Limit Backoff
@@ -178,7 +181,8 @@
   - Default fallback locale is **`en`** (browser `zh*` auto-detects to `zh-CN`, persisted in `localStorage` key `bryfo-lang`), wrapped in `react-aria-components` `<I18nProvider>` with live `document.documentElement.lang` updates, `Accept-Language`, and `X-Bryfo-Timezone`.
   - Keep locale dictionaries in `web/src/shared/i18n/locales/{en,zh-CN}/{common,auth,mail,billing,settings,admin}.json` (`admin.json` lazy-loaded only on `/admin/*`), format dates/numbers via `Intl.*`, and keep 100% key parity verified by Vitest.
   - Keep user-facing copy clear and free of internal implementation jargon.
-- **Zero-Flash Multi-Skin Theming**: Maintain semantic color tokens across all **5 skins** (`contrast` [default, first], `default`, `glass`, `mouve`, `brutalism`) and 3 color modes (`light`, `dark`, `system`), initialized synchronously via `theme-init.js` (`bryfo-skin`).
+- **Zero-Flash Multi-Skin Theming**: Maintain semantic color tokens across all **5 skins** (`contrast` [default, first], `default`, `glass`, `mouve`, `brutalism`) and 3 color modes (`light`, `dark`, `system`), initialized synchronously via `theme-init.js` (`bryfo-skin`) and synchronized with `<meta name="color-scheme">` and `:root` CSS `color-scheme`.
+- **Browser Support Policy & IME Safety**: Target modern Evergreen browsers (Baseline 2024+ / `ES2023`) and Electron Chromium. Allow Baseline Newly Available features when paired with lightweight zero-dependency feature detection and graceful degradation; avoid heavy polyfills. Every custom `Enter` `keydown` submit handler on inputs/textareas **must** use `isPlainEnterSubmit(e)` (`web/src/lib/ime.ts`, checking `!e.nativeEvent.isComposing && e.keyCode !== 229`) so CJK IME composition never submits prematurely.
 
 ### 7.2 Overlays & `<ComboBox>` Rules
 - Always pass `variant="opaque"` on `Modal`, `Sheet`, and `AlertDialog` backdrops (`variant="blur"` triggers expensive full-viewport Gaussian blur repaints on every form keystroke).

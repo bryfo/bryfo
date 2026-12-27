@@ -1,0 +1,40 @@
+appId: dev.bryfo.desktop
+productName: Bryfo
+copyright: Copyright © Bryfo Contributors (MIT)
+directories:
+  output: release
+files:
+  - out/**/*
+  - package.json
+extraResources:
+  - from: resources/bin
+    to: bin
+    filter:
+      - "**/*"
+  - from: resources/web-dist
+    to: web-dist
+    filter:
+      - "**/*"
+protocols:
+  - name: Bryfo Protocol
+    schemes:
+      - bryfo
+mac:
+  category: public.app-category.productivity
+  target:
+    - dmg
+    - zip
+win:
+  target:
+    - nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+linux:
+  category: Network;Email
+  target:
+    - AppImage
+    - deb
+publish:
+  provider: github
+  releaseType: release

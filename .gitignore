@@ -4,6 +4,10 @@ web/dist/
 web/.vite/
 web/test-results/
 web/playwright-report/
+desktop/out/
+desktop/dist/
+desktop/release/
+desktop/resources/
 *.tsbuildinfo
 
 # Go build & test artifacts
