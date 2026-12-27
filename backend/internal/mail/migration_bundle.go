@@ -297,10 +297,10 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 	defer accRows.Close()
 	for accRows.Next() {
 		var (
-			ma          migrationAccount
-			aliasesRaw  json.RawMessage
-			secretVer   int
-			secretEnc   []byte
+			ma         migrationAccount
+			aliasesRaw json.RawMessage
+			secretVer  int
+			secretEnc  []byte
 		)
 		if err := accRows.Scan(
 			&ma.ID, &ma.Email, &ma.DisplayName, &ma.ProviderPreset, &ma.AuthType,
@@ -368,9 +368,9 @@ func (s *Service) ExportUserMigrationArchive(ctx context.Context, userID uuid.UU
 	defer ruleRows.Close()
 	for ruleRows.Next() {
 		var (
-			r        migrationRule
-			condRaw  json.RawMessage
-			actRaw   json.RawMessage
+			r       migrationRule
+			condRaw json.RawMessage
+			actRaw  json.RawMessage
 		)
 		if err := ruleRows.Scan(&r.Name, &r.Priority, &r.Enabled, &r.MatchMode, &condRaw, &actRaw); err != nil {
 			return err
@@ -1188,7 +1188,7 @@ func (s *Service) RestoreUserMigrationArchive(
 	}
 
 	var (
-		vaultFile *zip.File
+		vaultFile  *zip.File
 		bundleFile *zip.File
 		metaFile   *zip.File
 		mboxFile   *zip.File

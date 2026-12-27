@@ -110,11 +110,11 @@ func TestMigrationBundleExportAndRestoreEndToEnd(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 
 	const (
-		acc1Secret    = "imap-password-one-secret"
-		acc2Secret    = "imap-password-two-secret"
-		byokSecret    = "sk-byok-migration-secret-999"
-		aliasSecret   = "alias-api-secret-token-777"
-		vaultPass     = "Migrate-Vault-2026!"
+		acc1Secret  = "imap-password-one-secret"
+		acc2Secret  = "imap-password-two-secret"
+		byokSecret  = "sk-byok-migration-secret-999"
+		aliasSecret = "alias-api-secret-token-777"
+		vaultPass   = "Migrate-Vault-2026!"
 	)
 
 	// Seed source user with all 12 personal data domains + privacy_alias_configs.

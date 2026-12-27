@@ -240,17 +240,17 @@ func (s *sqliteDB) beginSQLite(ctx context.Context, immediate bool) (Tx, error) 
 		return nil, normalizeErr(err)
 	}
 	return &sqliteTx{
-		conn: conn,
+		conn:  conn,
 		spSeq: &atomic.Int64{},
 	}, nil
 }
 
 type sqliteTx struct {
-	conn      *sql.Conn
-	spName    string // empty for root tx, non-empty for nested savepoint tx
-	spSeq     *atomic.Int64
-	mu        sync.Mutex
-	closed    bool
+	conn   *sql.Conn
+	spName string // empty for root tx, non-empty for nested savepoint tx
+	spSeq  *atomic.Int64
+	mu     sync.Mutex
+	closed bool
 }
 
 func (t *sqliteTx) Dialect() Dialect { return NewDialect(DialectSQLite) }

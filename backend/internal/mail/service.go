@@ -2160,10 +2160,10 @@ func recomputeThreadTx(ctx context.Context, tx dbx.Tx, threadID uuid.UUID) error
 	)
 	for rows.Next() {
 		var (
-			isDraft, isRead, starred      bool
-			sentAt, receivedAt            time.Time
-			snippet, fromName, fromEmail  string
-			role                          string
+			isDraft, isRead, starred     bool
+			sentAt, receivedAt           time.Time
+			snippet, fromName, fromEmail string
+			role                         string
 		)
 		if err := rows.Scan(&isDraft, &isRead, &starred, &sentAt, &receivedAt, &snippet, &fromName, &fromEmail, &role); err != nil {
 			rows.Close()
