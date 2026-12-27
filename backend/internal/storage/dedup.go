@@ -255,7 +255,7 @@ func (d *DedupStore) Delete(key string) error {
 	err := d.db.QueryRow(ctx, `
 		UPDATE blob_objects
 		SET ref_count = CASE WHEN ref_count > 1 THEN ref_count - 1 ELSE 0 END,
-		    zeroed_at = CASE WHEN ref_count <= 1 THEN $2 ELSE NULL END
+		    zeroed_at = CASE WHEN ref_count <= 1 THEN COALESCE(zeroed_at, $2) ELSE NULL END
 		WHERE storage_key = $1
 		RETURNING ref_count
 	`, key, now).Scan(&remaining)

@@ -1364,7 +1364,7 @@ test.describe('Comprehensive UI/UX Expert Audit Suite', () => {
     await page.getByRole('tab', { name: 'Sign in' }).click();
     await page.locator('input[name="email"]').fill('user@example.test');
     await page.locator('input[name="password"]').fill('correct-horse-battery');
-    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 
     await expect(page.locator('input[name="totp_code"]')).toBeVisible();
     await auditViewportAndI18n(page, 'Auth TOTP Mobile EN', { expectEnglishOnly: true });
