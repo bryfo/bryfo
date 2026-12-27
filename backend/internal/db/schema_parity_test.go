@@ -204,4 +204,32 @@ func TestSQLiteMigrationsAndCoreSchemaParity(t *testing.T) {
 	if err := database.QueryRow(ctx, `SELECT message_id FROM messages_fts WHERE messages_fts MATCH $1 AND user_id = $2`, `"invoice"`, uid).Scan(&matchedID); err != nil || matchedID != msgID {
 		t.Fatalf("FTS5 trigram Latin search failed: id=%q err=%v", matchedID, err)
 	}
+
+	// Verify key NOT NULL expectations on user_push_preferences (enforced by 0003_push_prefs_notnull.sql).
+	pushNotNull := map[string]bool{}
+	rows, err := database.Query(ctx, `PRAGMA table_info(user_push_preferences)`)
+	if err != nil {
+		t.Fatalf("PRAGMA table_info(user_push_preferences): %v", err)
+	}
+	for rows.Next() {
+		var (
+			cid     int
+			name    string
+			colType string
+			notNull int
+			dflt    any
+			pk      int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			rows.Close()
+			t.Fatalf("scan pragma(user_push_preferences): %v", err)
+		}
+		pushNotNull[strings.ToLower(name)] = notNull == 1
+	}
+	rows.Close()
+	for _, col := range []string{"quiet_hours_start", "quiet_hours_end", "disabled_account_ids", "timezone", "locale"} {
+		if !pushNotNull[col] {
+			t.Errorf("user_push_preferences.%s expected NOT NULL in SQLite schema", col)
+		}
+	}
 }

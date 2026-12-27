@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"time"
 
+	"bryfo/internal/dbx"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
@@ -84,11 +86,31 @@ func (kr *KeyRing) ReencryptVersionPrefixed(blob []byte) ([]byte, bool, error) {
 	return out, true, nil
 }
 
+func tableExistsInTx(ctx context.Context, tx dbx.Tx, tableName string) bool {
+	var exists int
+	var query string
+	if tx.Dialect().IsSQLite() {
+		query = `SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $1 LIMIT 1`
+	} else {
+		query = `SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1 LIMIT 1`
+	}
+	err := tx.QueryRow(ctx, query, tableName).Scan(&exists)
+	return err == nil && exists == 1
+}
+
 // RotateDatabaseKeys 在单个事务中将 mail_accounts.secret_enc（含密码与 XOAUTH2 凭据）、
-// system_settings.secret_enc 及 users.totp_secret_enc 重加密至 KeyRing 最新密钥版本。
+// system_settings.secret_enc 及 users.totp_secret_enc 重加密至 KeyRing 最新密钥版本（PostgreSQL 兼容入口）。
 func RotateDatabaseKeys(ctx context.Context, pool *pgxpool.Pool, kr *KeyRing, dryRun bool) (*RotationReport, error) {
 	if pool == nil {
 		return nil, fmt.Errorf("crypto.RotateDatabaseKeys: nil database pool")
+	}
+	return RotateDatabaseKeysDB(ctx, dbx.WrapPG(pool), kr, dryRun)
+}
+
+// RotateDatabaseKeysDB 在单个事务中将全部加密表重加密至 KeyRing 最新密钥版本，同时支持 PostgreSQL 与 SQLite。
+func RotateDatabaseKeysDB(ctx context.Context, database dbx.DB, kr *KeyRing, dryRun bool) (*RotationReport, error) {
+	if database == nil {
+		return nil, fmt.Errorf("crypto.RotateDatabaseKeys: nil database handle")
 	}
 	if kr == nil {
 		return nil, fmt.Errorf("crypto.RotateDatabaseKeys: nil keyring")
@@ -99,11 +121,13 @@ func RotateDatabaseKeys(ctx context.Context, pool *pgxpool.Pool, kr *KeyRing, dr
 		DryRun:        dryRun,
 	}
 
-	tx, err := pool.Begin(ctx)
+	tx, err := database.BeginWrite(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("crypto.RotateDatabaseKeys: begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	now := dbx.NowUTC()
 
 	// 1. mail_accounts (secret_key_version, secret_enc — 涵盖密码与 OAuth2 令牌密文)
 	type mailAccountRow struct {
@@ -115,7 +139,7 @@ func RotateDatabaseKeys(ctx context.Context, pool *pgxpool.Pool, kr *KeyRing, dr
 	rows, err := tx.Query(ctx, `
 		SELECT id, secret_key_version, secret_enc
 		FROM mail_accounts
-		WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0
+		WHERE secret_enc IS NOT NULL AND length(secret_enc) > 0
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("crypto.RotateDatabaseKeys: query mail_accounts: %w", err)
@@ -147,9 +171,9 @@ func RotateDatabaseKeys(ctx context.Context, pool *pgxpool.Pool, kr *KeyRing, dr
 		if !dryRun {
 			tag, err := tx.Exec(ctx, `
 				UPDATE mail_accounts
-				SET secret_key_version = $1, secret_enc = $2, updated_at = now()
+				SET secret_key_version = $1, secret_enc = $2, updated_at = $6
 				WHERE id = $3 AND secret_key_version = $4 AND secret_enc = $5
-			`, newVer, newCT, r.id, r.ver, r.enc)
+			`, newVer, newCT, r.id, r.ver, r.enc, now)
 			if err != nil {
 				return nil, fmt.Errorf("crypto.RotateDatabaseKeys: update mail_accounts(%s): %w", r.id, err)
 			}
@@ -171,7 +195,7 @@ func RotateDatabaseKeys(ctx context.Context, pool *pgxpool.Pool, kr *KeyRing, dr
 	rows, err = tx.Query(ctx, `
 		SELECT key, secret_ver, secret_enc
 		FROM system_settings
-		WHERE is_secret = TRUE AND secret_enc IS NOT NULL AND octet_length(secret_enc) > 0
+		WHERE is_secret = TRUE AND secret_enc IS NOT NULL AND length(secret_enc) > 0
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("crypto.RotateDatabaseKeys: query system_settings: %w", err)
@@ -203,9 +227,9 @@ func RotateDatabaseKeys(ctx context.Context, pool *pgxpool.Pool, kr *KeyRing, dr
 		if !dryRun {
 			tag, err := tx.Exec(ctx, `
 				UPDATE system_settings
-				SET secret_ver = $1, secret_enc = $2, updated_at = now()
+				SET secret_ver = $1, secret_enc = $2, updated_at = $6
 				WHERE key = $3 AND secret_ver = $4 AND secret_enc = $5
-			`, newVer, newCT, r.key, r.ver, r.enc)
+			`, newVer, newCT, r.key, r.ver, r.enc, now)
 			if err != nil {
 				return nil, fmt.Errorf("crypto.RotateDatabaseKeys: update system_settings(%s): %w", r.key, err)
 			}
@@ -226,7 +250,7 @@ func RotateDatabaseKeys(ctx context.Context, pool *pgxpool.Pool, kr *KeyRing, dr
 	rows, err = tx.Query(ctx, `
 		SELECT id, totp_secret_enc
 		FROM users
-		WHERE totp_secret_enc IS NOT NULL AND octet_length(totp_secret_enc) > 4
+		WHERE totp_secret_enc IS NOT NULL AND length(totp_secret_enc) > 4
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("crypto.RotateDatabaseKeys: query users: %w", err)
@@ -258,9 +282,9 @@ func RotateDatabaseKeys(ctx context.Context, pool *pgxpool.Pool, kr *KeyRing, dr
 		if !dryRun {
 			if _, err := tx.Exec(ctx, `
 				UPDATE users
-				SET totp_secret_enc = $1, updated_at = now()
+				SET totp_secret_enc = $1, updated_at = $3
 				WHERE id = $2
-			`, newBlob, r.id); err != nil {
+			`, newBlob, r.id, now); err != nil {
 				return nil, fmt.Errorf("crypto.RotateDatabaseKeys: update users(%s): %w", r.id, err)
 			}
 		}
@@ -273,13 +297,12 @@ func RotateDatabaseKeys(ctx context.Context, pool *pgxpool.Pool, kr *KeyRing, dr
 		ver    int
 		enc    []byte
 	}
-	var aliasTable *string
-	if err := tx.QueryRow(ctx, `SELECT to_regclass('public.privacy_alias_configs')::text`).Scan(&aliasTable); err == nil && aliasTable != nil {
+	if tableExistsInTx(ctx, tx, "privacy_alias_configs") {
 		var aliasRows []aliasRow
 		rows, err = tx.Query(ctx, `
 			SELECT user_id, api_key_version, api_key_enc
 			FROM privacy_alias_configs
-			WHERE api_key_enc IS NOT NULL AND octet_length(api_key_enc) > 0
+			WHERE api_key_enc IS NOT NULL AND length(api_key_enc) > 0
 		`)
 		if err != nil {
 			return nil, fmt.Errorf("crypto.RotateDatabaseKeys: query privacy_alias_configs: %w", err)
@@ -311,9 +334,9 @@ func RotateDatabaseKeys(ctx context.Context, pool *pgxpool.Pool, kr *KeyRing, dr
 			if !dryRun {
 				if _, err := tx.Exec(ctx, `
 					UPDATE privacy_alias_configs
-					SET api_key_version = $1, api_key_enc = $2, updated_at = now()
+					SET api_key_version = $1, api_key_enc = $2, updated_at = $4
 					WHERE user_id = $3
-				`, newVer, newCT, r.userID); err != nil {
+				`, newVer, newCT, r.userID, now); err != nil {
 					return nil, fmt.Errorf("crypto.RotateDatabaseKeys: update privacy_alias_configs(%s): %w", r.userID, err)
 				}
 			}
@@ -327,13 +350,12 @@ func RotateDatabaseKeys(ctx context.Context, pool *pgxpool.Pool, kr *KeyRing, dr
 		ver    int
 		enc    []byte
 	}
-	var userAITable *string
-	if err := tx.QueryRow(ctx, `SELECT to_regclass('public.user_ai_configs')::text`).Scan(&userAITable); err == nil && userAITable != nil {
+	if tableExistsInTx(ctx, tx, "user_ai_configs") {
 		var aiRows []userAIRow
 		rows, err = tx.Query(ctx, `
 			SELECT user_id, byok_api_key_version, byok_api_key_enc
 			FROM user_ai_configs
-			WHERE byok_api_key_enc IS NOT NULL AND octet_length(byok_api_key_enc) > 0
+			WHERE byok_api_key_enc IS NOT NULL AND length(byok_api_key_enc) > 0
 		`)
 		if err != nil {
 			return nil, fmt.Errorf("crypto.RotateDatabaseKeys: query user_ai_configs: %w", err)
@@ -365,9 +387,9 @@ func RotateDatabaseKeys(ctx context.Context, pool *pgxpool.Pool, kr *KeyRing, dr
 			if !dryRun {
 				if _, err := tx.Exec(ctx, `
 					UPDATE user_ai_configs
-					SET byok_api_key_version = $1, byok_api_key_enc = $2, updated_at = now()
+					SET byok_api_key_version = $1, byok_api_key_enc = $2, updated_at = $4
 					WHERE user_id = $3
-				`, newVer, newCT, r.userID); err != nil {
+				`, newVer, newCT, r.userID, now); err != nil {
 					return nil, fmt.Errorf("crypto.RotateDatabaseKeys: update user_ai_configs(%s): %w", r.userID, err)
 				}
 			}

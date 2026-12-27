@@ -146,9 +146,15 @@ func (s *Service) resolveAIRoute(ctx context.Context, userID uuid.UUID, feature 
 			s.logger.Warn("ai.resolveAIRoute: load user_ai_configs failed", "user_id", userID, "err", err)
 		}
 		userCfg = uc
+	} else if s.db != nil && userID != uuid.Nil {
+		uc, err := s.GetPersonalAIConfig(ctx, userID, true)
+		if err != nil && s.logger != nil {
+			s.logger.Warn("ai.resolveAIRoute: load personal user_ai_configs failed", "user_id", userID, "err", err)
+		}
+		userCfg = uc
 	}
 
-	// 模式 B：用户 BYOK（0 扣点，强制走公网 netguard 客户端，永不受 AI_ALLOW_PRIVATE_ENDPOINTS 放行）
+	// 模式 B：用户 BYOK（0 扣点；cloud/self_hosted 强制公网 netguard，仅 local 模式且允许私网时放行本机 Ollama/vLLM）
 	if userCfg != nil && userCfg.Mode == "byok" {
 		if !userCfg.AllowBYOK {
 			return nil, billing.ErrBYOKNotAllowed
@@ -159,7 +165,8 @@ func (s *Service) resolveAIRoute(ctx context.Context, userID uuid.UUID, feature 
 			}
 			return nil, fmt.Errorf("please configure your custom Base URL and API Key in Settings -> My AI")
 		}
-		if err := billing.ValidatePublicURLContext(ctx, userCfg.BYOKBaseURL); err != nil {
+		allowPrivateBYOK := s.allowPrivateBYOK()
+		if err := validateBYOKURLContext(ctx, userCfg.BYOKBaseURL, allowPrivateBYOK); err != nil {
 			return nil, err
 		}
 		model := strings.TrimSpace(userCfg.BYOKChatModel)
@@ -191,7 +198,7 @@ func (s *Service) resolveAIRoute(ctx context.Context, userID uuid.UUID, feature 
 			APIKey:          userCfg.BYOKAPIKeyPlain,
 			Model:           model,
 			UserAgent:       userCfg.BYOKUserAgent,
-			ForcePublicOnly: true,
+			ForcePublicOnly: !allowPrivateBYOK,
 			Billed:          false,
 			RequestID:       uuid.NewString(),
 			Release:         slotRelease,
@@ -357,15 +364,30 @@ func (s *Service) ProbeBYOKModels(ctx context.Context, userID uuid.UUID, baseURL
 		if err != nil {
 			return nil, err
 		}
-		return s.ProbeUserBYOKModels(ctx, resolvedBase, resolvedKey, resolvedUA)
+		return s.probeUserBYOKModelsWithPolicy(ctx, resolvedBase, resolvedKey, resolvedUA, false)
 	}
-	return s.ProbeUserBYOKModels(ctx, baseURL, apiKey, userAgent)
+	allowPrivate := s.allowPrivateBYOK()
+	if s.db != nil && userID != uuid.Nil {
+		resolvedBase, resolvedKey, resolvedUA, err := s.ResolvePersonalBYOKProbeCredentials(ctx, userID, baseURL, apiKey)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(userAgent) != "" {
+			resolvedUA = strings.TrimSpace(userAgent)
+		}
+		return s.probeUserBYOKModelsWithPolicy(ctx, resolvedBase, resolvedKey, resolvedUA, allowPrivate)
+	}
+	return s.probeUserBYOKModelsWithPolicy(ctx, baseURL, apiKey, userAgent, allowPrivate)
 }
 
 // ProbeUserBYOKModels 为普通用户个人 BYOK 配置探测 /models，始终强制公网直连（allowPrivate = false）防 SSRF。
 func (s *Service) ProbeUserBYOKModels(ctx context.Context, baseURL, apiKey, userAgent string) (*ProbeModelsResult, error) {
+	return s.probeUserBYOKModelsWithPolicy(ctx, baseURL, apiKey, userAgent, false)
+}
+
+func (s *Service) probeUserBYOKModelsWithPolicy(ctx context.Context, baseURL, apiKey, userAgent string, allowPrivate bool) (*ProbeModelsResult, error) {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if err := billing.ValidatePublicURLContext(ctx, baseURL); err != nil {
+	if err := validateBYOKURLContext(ctx, baseURL, allowPrivate); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(apiKey) == "" {
@@ -380,8 +402,8 @@ func (s *Service) ProbeUserBYOKModels(ctx context.Context, baseURL, apiKey, user
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
 	req.Header.Set("Accept", "application/json")
 
-	// 严格强制 allowPrivate = false（底层委托 netguard.NewSafeHTTPClient）
-	httpCli := newHTTPClientWithPolicy(userAgent, 15*time.Second, false, 1, 200*time.Millisecond)
+	// cloud/self_hosted 强制 allowPrivate = false；仅 local 模式且 allowPrivateEndpoints = true 时允许本机 Ollama/vLLM
+	httpCli := newHTTPClientWithPolicy(userAgent, 15*time.Second, allowPrivate, 1, 200*time.Millisecond)
 	resp, err := httpCli.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("probe BYOK models failed: %w", err)

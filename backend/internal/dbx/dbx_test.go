@@ -3,6 +3,9 @@ package dbx
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +16,12 @@ import (
 func TestDetectDialectAndDialectHelpers(t *testing.T) {
 	if got := DetectDialect("sqlite:///tmp/bryfo.db"); got != DialectSQLite {
 		t.Fatalf("expected sqlite, got %s", got)
+	}
+	if got := DetectDialect("sqlite:/tmp/bryfo.db"); got != DialectSQLite {
+		t.Fatalf("expected sqlite for sqlite: prefix, got %s", got)
+	}
+	if got := DetectDialect("sqlite::memory:"); got != DialectSQLite {
+		t.Fatalf("expected sqlite for sqlite::memory:, got %s", got)
 	}
 	if got := DetectDialect(":memory:"); got != DialectSQLite {
 		t.Fatalf("expected sqlite, got %s", got)
@@ -197,5 +206,42 @@ func TestSQLiteSavepointAndConcurrentDualPool(t *testing.T) {
 	close(errCh)
 	for err := range errCh {
 		t.Fatalf("concurrent dual-pool error: %v", err)
+	}
+}
+
+func TestSQLiteURIPathEncodingWithSpecialChars(t *testing.T) {
+	// Ensure #, ?, %, and spaces are percent-encoded properly.
+	dsn, isMem, filePath, err := normalizeSQLiteDSN("sqlite:///tmp/my dir/100% #data?.db")
+	if err != nil {
+		t.Fatalf("normalizeSQLiteDSN failed: %v", err)
+	}
+	if isMem {
+		t.Fatal("expected file DB, got in-memory")
+	}
+	if filePath != "/tmp/my dir/100% #data?.db" {
+		t.Fatalf("unexpected raw filePath: %q", filePath)
+	}
+	wantPrefix := "file:/tmp/my%20dir/100%25%20%23data%3F.db?"
+	if !strings.HasPrefix(dsn, wantPrefix) {
+		t.Fatalf("expected DSN prefix %q, got %q", wantPrefix, dsn)
+	}
+
+	// Open a real SQLite file inside a directory containing spaces, '#', and '%'.
+	baseDir := filepath.Join(t.TempDir(), "Bryfo Data #1 100%")
+	dbFile := filepath.Join(baseDir, "local mail#test.db")
+	db, err := OpenSQLite(context.Background(), "sqlite://"+dbFile)
+	if err != nil {
+		t.Fatalf("OpenSQLite special path failed: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(context.Background(), `CREATE TABLE t (v TEXT NOT NULL); INSERT INTO t (v) VALUES ('ok')`); err != nil {
+		t.Fatalf("write special path DB failed: %v", err)
+	}
+	var got string
+	if err := db.QueryRow(context.Background(), `SELECT v FROM t`).Scan(&got); err != nil || got != "ok" {
+		t.Fatalf("read special path DB failed: got=%q err=%v", got, err)
+	}
+	if _, err := os.Stat(dbFile); err != nil {
+		t.Fatalf("expected DB file created at exact path %q: %v", dbFile, err)
 	}
 }

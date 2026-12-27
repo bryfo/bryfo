@@ -22,6 +22,7 @@ var (
 		"settings",
 		"storage",
 		"tools",
+		"crypto",
 	}
 
 	sqlCueRe = regexp.MustCompile(`(?i)\b(?:SELECT|INSERT\s+INTO|UPDATE\s+\w+|DELETE\s+FROM|RETURNING)\b`)
@@ -39,8 +40,12 @@ var (
 		{"ILIKE operator", regexp.MustCompile(`(?i)\bilike\b`), "use db.Dialect().ILike(col, argIdx)"},
 		{"hardcoded FOR UPDATE", regexp.MustCompile(`(?i)\bfor\s+update\b`), "use tx.Dialect().ForUpdate() or tx.Dialect().ForUpdateSkipLocked()"},
 		{"GREATEST()", regexp.MustCompile(`(?i)\bgreatest\s*\(`), "use standard SQL CASE WHEN a > b THEN a ELSE b END"},
+		{"LEAST()", regexp.MustCompile(`(?i)\bleast\s*\(`), "use standard SQL CASE WHEN a < b THEN a ELSE b END"},
+		{"octet_length()", regexp.MustCompile(`(?i)\boctet_length\s*\(`), "use portable length() for BLOB/bytea byte counts"},
+		{"to_regclass()", regexp.MustCompile(`(?i)\bto_regclass\s*\(`), "query sqlite_master / information_schema.tables based on tx.Dialect()"},
+		{"cardinality()", regexp.MustCompile(`(?i)\bcardinality\s*\(`), "compute slice/array lengths in Go"},
 		{"FILTER (WHERE ...)", regexp.MustCompile(`(?i)\bfilter\s*\(\s*where\b`), "use COALESCE(SUM(CASE WHEN ... THEN 1 ELSE 0 END), 0)"},
-		{"PG :: type cast", regexp.MustCompile(`(?i)::(?:int|integer|bigint|text|jsonb|uuid|float8|date|boolean)\b`), "use standard CAST(expr AS type) or typed Go parameters"},
+		{"PG :: type cast", regexp.MustCompile(`(?i)::(?:int|integer|bigint|text|jsonb|uuid|float8|date|boolean|timestamptz|bytea)\b`), "use standard CAST(expr AS type) or typed Go parameters"},
 		{"PG xmax system column", regexp.MustCompile(`(?i)\bxmax\s*=`), "check existence explicitly or inspect RowsAffected()"},
 		{"PG jsonb_array_elements", regexp.MustCompile(`(?i)\bjsonb_array_elements\b`), "parse JSON columns in Go"},
 		{"PG jsonb_agg", regexp.MustCompile(`(?i)\bjsonb_agg\b`), "aggregate JSON arrays in Go"},

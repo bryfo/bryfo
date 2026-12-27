@@ -279,9 +279,30 @@ func (s *Server) handleStepUpVerify(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"token": token, "expires_in": ttl})
 }
 
+func (s *Server) deploymentMode() string {
+	if s != nil && s.authSvc != nil {
+		if cfg := s.authSvc.Config(); cfg != nil && strings.TrimSpace(cfg.DeploymentMode) != "" {
+			return strings.ToLower(strings.TrimSpace(cfg.DeploymentMode))
+		}
+	}
+	return "self_hosted"
+}
+
 func (s *Server) handleGetMyAIConfig(w http.ResponseWriter, r *http.Request) {
 	sess := auth.SessionFromContext(r.Context())
 	if s.billingSvc == nil {
+		if s.aiSvc != nil {
+			cfg, err := s.aiSvc.GetPersonalAIConfig(r.Context(), sess.UserID, false)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"config":      cfg,
+				"site_models": []billing.AIModelPricing{},
+			})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"config":      billing.UserAIConfig{UserID: sess.UserID, Mode: "site", AllowBYOK: true},
 			"site_models": []billing.AIModelPricing{},
@@ -302,16 +323,24 @@ func (s *Server) handleGetMyAIConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSaveMyAIConfig(w http.ResponseWriter, r *http.Request) {
 	sess := auth.SessionFromContext(r.Context())
-	if s.billingSvc == nil {
-		writeAPIError(w, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "billing service unavailable", nil)
-		return
-	}
 	var upd billing.UserAIConfigUpdate
 	if err := decodeJSON(r, &upd); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid json", nil)
 		return
 	}
-	cfg, err := s.billingSvc.SaveUserAIConfig(r.Context(), sess.UserID, upd)
+	var (
+		cfg *billing.UserAIConfig
+		err error
+	)
+	if s.billingSvc == nil {
+		if s.aiSvc == nil {
+			writeAPIError(w, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "AI service unavailable", nil)
+			return
+		}
+		cfg, err = s.aiSvc.SavePersonalAIConfig(r.Context(), sess.UserID, upd)
+	} else {
+		cfg, err = s.billingSvc.SaveUserAIConfig(r.Context(), sess.UserID, upd)
+	}
 	if err != nil {
 		if writeBillingDomainError(w, err) {
 			return
@@ -541,11 +570,34 @@ func (s *Server) handleProbeMyBYOKModels(w http.ResponseWriter, r *http.Request)
 func (s *Server) handleBillingSummary(w http.ResponseWriter, r *http.Request) {
 	sess := auth.SessionFromContext(r.Context())
 	if s.billingSvc == nil {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"deployment_mode":   "self_hosted",
+		mode := s.deploymentMode()
+		resp := map[string]any{
+			"deployment_mode":   mode,
 			"billing_enabled":   false,
 			"payment_providers": []any{},
-		})
+		}
+		if mode == "local" {
+			var connectedAccounts int
+			if s.mailSvc != nil {
+				if accs, err := s.mailSvc.ListAccounts(r.Context(), sess.UserID); err == nil {
+					connectedAccounts = len(accs)
+				}
+			} else if s.dbxDB != nil {
+				_ = s.dbxDB.QueryRow(r.Context(), `SELECT COUNT(*) FROM mail_accounts WHERE user_id = $1`, sess.UserID).Scan(&connectedAccounts)
+			}
+			var storageUsedBytes int64
+			if s.dbxDB != nil {
+				_ = s.dbxDB.QueryRow(r.Context(), `SELECT COALESCE(storage_used_bytes, 0) FROM users WHERE id = $1`, sess.UserID).Scan(&storageUsedBytes)
+			}
+			resp["entitlements"] = &billing.UserEntitlements{
+				DeploymentMode:         mode,
+				BillingEnabled:         false,
+				ConnectedAccountsCount: connectedAccounts,
+				StorageUsedBytes:       storageUsedBytes,
+				Buckets:                []billing.CreditBucket{},
+			}
+		}
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 	ent, err := s.billingSvc.GetEntitlements(r.Context(), sess.UserID)
@@ -880,7 +932,7 @@ func (s *Server) handlePaymentCallback(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
 	if s.billingSvc == nil {
-		writeJSON(w, http.StatusOK, &billing.AdminOverview{DeploymentMode: "self_hosted", Trend: []billing.AdminOverviewDay{}})
+		writeJSON(w, http.StatusOK, &billing.AdminOverview{DeploymentMode: s.deploymentMode(), Trend: []billing.AdminOverviewDay{}})
 		return
 	}
 	ov, err := s.billingSvc.GetAdminOverview(r.Context(), days)

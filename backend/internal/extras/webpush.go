@@ -187,7 +187,7 @@ func (p *PushService) GetPushPreferences(ctx context.Context, userID uuid.UUID) 
 	var disabledRaw []byte
 	var updatedAt time.Time
 	err := p.db.QueryRow(ctx, `
-		SELECT enabled, primary_only, hide_preview, quiet_hours_start, quiet_hours_end,
+		SELECT enabled, primary_only, hide_preview, COALESCE(quiet_hours_start, ''), COALESCE(quiet_hours_end, ''),
 		       COALESCE(NULLIF(timezone, ''), 'UTC'), COALESCE(locale, ''), disabled_account_ids, updated_at
 		FROM user_push_preferences
 		WHERE user_id = $1
@@ -293,7 +293,7 @@ func (p *PushService) SavePushPreferences(ctx context.Context, userID uuid.UUID,
 			locale = CASE WHEN $8 = '' THEN COALESCE(user_push_preferences.locale, '') ELSE EXCLUDED.locale END,
 			disabled_account_ids = EXCLUDED.disabled_account_ids,
 			updated_at = $11
-		RETURNING enabled, primary_only, hide_preview, quiet_hours_start, quiet_hours_end, timezone, COALESCE(locale, ''), disabled_account_ids, updated_at
+		RETURNING enabled, primary_only, hide_preview, COALESCE(quiet_hours_start, ''), COALESCE(quiet_hours_end, ''), timezone, COALESCE(locale, ''), disabled_account_ids, updated_at
 	`, userID, in.Enabled, in.PrimaryOnly, in.HidePreview, start, end, insertTZ, normLocale, string(disabledJSON), rawTZ, now).Scan(
 		&out.Enabled,
 		&out.PrimaryOnly,

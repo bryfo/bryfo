@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"bryfo/internal/dbx"
 )
@@ -213,6 +214,18 @@ func appendSearchSQLWithDialect(d dbx.Dialect, q ParsedSearchQuery, conds []stri
 		argIdx++
 	}
 	for _, term := range q.FreeText {
+		if d.IsSQLite() {
+			if ftsExpr, ok := formatSQLiteFTSTerm(term); ok {
+				conds = append(conds, fmt.Sprintf(`EXISTS (
+			SELECT 1 FROM messages_fts
+			JOIN messages m ON m.id = messages_fts.message_id
+			WHERE m.thread_id = t.id AND messages_fts.user_id = t.user_id AND messages_fts MATCH $%d
+		)`, argIdx))
+				args = append(args, ftsExpr)
+				argIdx++
+				continue
+			}
+		}
 		conds = append(conds, fmt.Sprintf(`EXISTS (
 			SELECT 1 FROM messages m
 			WHERE m.thread_id = t.id AND %s
@@ -221,4 +234,15 @@ func appendSearchSQLWithDialect(d dbx.Dialect, q ParsedSearchQuery, conds []stri
 		argIdx++
 	}
 	return conds, args, argIdx
+}
+
+// formatSQLiteFTSTerm safely double-quotes a search term for SQLite FTS5 trigram MATCH.
+// Returns ("", false) for terms shorter than 3 runes because the trigram tokenizer requires >= 3 chars.
+func formatSQLiteFTSTerm(term string) (string, bool) {
+	clean := strings.TrimSpace(strings.ReplaceAll(term, "\x00", " "))
+	if utf8.RuneCountInString(clean) < 3 {
+		return "", false
+	}
+	escaped := strings.ReplaceAll(clean, `"`, `""`)
+	return `"` + escaped + `"`, true
 }

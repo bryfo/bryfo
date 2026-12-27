@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"bryfo/internal/dbx"
+
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -408,4 +411,152 @@ func startMiniRESPServer(t *testing.T) (string, func()) {
 	}()
 
 	return ln.Addr().String(), func() { _ = ln.Close() }
+}
+
+func TestRotateDatabaseKeysDBOnSQLite(t *testing.T) {
+	ctx := context.Background()
+	database := dbx.OpenTestSQLite(t)
+
+	// Create minimal schemas matching SQLite core tables for all 5 encrypted tables.
+	if _, err := database.Exec(ctx, `
+		CREATE TABLE users (
+			id TEXT PRIMARY KEY,
+			totp_secret_enc BLOB,
+			updated_at TEXT NOT NULL
+		);
+		CREATE TABLE mail_accounts (
+			id TEXT PRIMARY KEY,
+			secret_key_version INTEGER NOT NULL,
+			secret_enc BLOB NOT NULL,
+			updated_at TEXT NOT NULL
+		);
+		CREATE TABLE system_settings (
+			key TEXT PRIMARY KEY,
+			is_secret INTEGER NOT NULL DEFAULT 0,
+			secret_ver INTEGER NOT NULL DEFAULT 0,
+			secret_enc BLOB,
+			updated_at TEXT NOT NULL
+		);
+		CREATE TABLE privacy_alias_configs (
+			user_id TEXT PRIMARY KEY,
+			api_key_version INTEGER NOT NULL,
+			api_key_enc BLOB,
+			updated_at TEXT NOT NULL
+		);
+		CREATE TABLE user_ai_configs (
+			user_id TEXT PRIMARY KEY,
+			byok_api_key_version INTEGER NOT NULL,
+			byok_api_key_enc BLOB,
+			updated_at TEXT NOT NULL
+		);
+	`); err != nil {
+		t.Fatalf("create sqlite tables: %v", err)
+	}
+
+	k1 := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x31}, 32))
+	k2 := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x42}, 32))
+	kr1, err := NewKeyRing("1:" + k1)
+	if err != nil {
+		t.Fatalf("NewKeyRing v1: %v", err)
+	}
+	kr2, err := NewKeyRing("1:" + k1 + ",2:" + k2)
+	if err != nil {
+		t.Fatalf("NewKeyRing v1+v2: %v", err)
+	}
+	kr2Only, err := NewKeyRing("2:" + k2)
+	if err != nil {
+		t.Fatalf("NewKeyRing v2-only: %v", err)
+	}
+
+	uid := uuid.New()
+	accID := uuid.New()
+	now := dbx.NowUTC()
+
+	encV1 := func(secret string) (int, []byte) {
+		t.Helper()
+		v, ct, err := kr1.Encrypt([]byte(secret))
+		if err != nil {
+			t.Fatalf("encrypt: %v", err)
+		}
+		return v, ct
+	}
+	tv, tct := encV1("TOTP-SECRET-1234")
+	totpBlob := make([]byte, 4+len(tct))
+	binary.BigEndian.PutUint32(totpBlob[:4], uint32(tv))
+	copy(totpBlob[4:], tct)
+
+	av, act := encV1("imap-secret")
+	sv, sct := encV1("ai-site-secret")
+	pv, pct := encV1("alias-api-secret")
+	bv, bct := encV1("byok-api-secret")
+
+	mustExec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := database.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("exec failed: %v\nsql: %s", err, q)
+		}
+	}
+	mustExec(`INSERT INTO users (id, totp_secret_enc, updated_at) VALUES ($1, $2, $3)`, uid, totpBlob, now)
+	mustExec(`INSERT INTO mail_accounts (id, secret_key_version, secret_enc, updated_at) VALUES ($1, $2, $3, $4)`, accID, av, act, now)
+	mustExec(`INSERT INTO system_settings (key, is_secret, secret_ver, secret_enc, updated_at) VALUES ('ai_api_key', TRUE, $1, $2, $3)`, sv, sct, now)
+	mustExec(`INSERT INTO privacy_alias_configs (user_id, api_key_version, api_key_enc, updated_at) VALUES ($1, $2, $3, $4)`, uid, pv, pct, now)
+	mustExec(`INSERT INTO user_ai_configs (user_id, byok_api_key_version, byok_api_key_enc, updated_at) VALUES ($1, $2, $3, $4)`, uid, bv, bct, now)
+
+	// Dry run must report all 5 rows needing rotation without mutating DB.
+	dryRep, err := RotateDatabaseKeysDB(ctx, database, kr2, true)
+	if err != nil {
+		t.Fatalf("dry-run RotateDatabaseKeysDB: %v", err)
+	}
+	if dryRep.TotalScanned() != 5 || dryRep.TotalRotated() != 5 || dryRep.TotalSkipped() != 0 {
+		t.Fatalf("unexpected dry-run report: %+v", dryRep)
+	}
+	var stillVer int
+	if err := database.QueryRow(ctx, `SELECT secret_key_version FROM mail_accounts WHERE id = $1`, accID).Scan(&stillVer); err != nil || stillVer != 1 {
+		t.Fatalf("dry-run must not mutate mail_accounts version, got %d err=%v", stillVer, err)
+	}
+
+	// Live rotation must upgrade all 5 tables to v2.
+	rep, err := RotateDatabaseKeysDB(ctx, database, kr2, false)
+	if err != nil {
+		t.Fatalf("live RotateDatabaseKeysDB: %v", err)
+	}
+	if rep.TotalScanned() != 5 || rep.TotalRotated() != 5 || rep.TotalSkipped() != 0 {
+		t.Fatalf("unexpected live report: %+v", rep)
+	}
+
+	// Second live rotation must skip all 5 rows.
+	rep2, err := RotateDatabaseKeysDB(ctx, database, kr2, false)
+	if err != nil {
+		t.Fatalf("second RotateDatabaseKeysDB: %v", err)
+	}
+	if rep2.TotalScanned() != 5 || rep2.TotalRotated() != 0 || rep2.TotalSkipped() != 5 {
+		t.Fatalf("expected all 5 skipped on re-run, got %+v", rep2)
+	}
+
+	// Verify all 5 secrets decrypt cleanly with v2-only keyring.
+	var gotBlob []byte
+	if err := database.QueryRow(ctx, `SELECT totp_secret_enc FROM users WHERE id = $1`, uid).Scan(&gotBlob); err != nil {
+		t.Fatalf("read rotated totp: %v", err)
+	}
+	if dec, err := kr2Only.Decrypt(int(binary.BigEndian.Uint32(gotBlob[:4])), gotBlob[4:]); err != nil || string(dec) != "TOTP-SECRET-1234" {
+		t.Fatalf("decrypt rotated totp failed: %q err=%v", string(dec), err)
+	}
+	checkRow := func(q string, want string, args ...any) {
+		t.Helper()
+		var v int
+		var ct []byte
+		if err := database.QueryRow(ctx, q, args...).Scan(&v, &ct); err != nil {
+			t.Fatalf("query rotated row: %v", err)
+		}
+		if v != 2 {
+			t.Fatalf("expected version 2, got %d for %s", v, want)
+		}
+		if dec, err := kr2Only.Decrypt(v, ct); err != nil || string(dec) != want {
+			t.Fatalf("decrypt %s failed: %q err=%v", want, string(dec), err)
+		}
+	}
+	checkRow(`SELECT secret_key_version, secret_enc FROM mail_accounts WHERE id = $1`, "imap-secret", accID)
+	checkRow(`SELECT secret_ver, secret_enc FROM system_settings WHERE key = 'ai_api_key'`, "ai-site-secret")
+	checkRow(`SELECT api_key_version, api_key_enc FROM privacy_alias_configs WHERE user_id = $1`, "alias-api-secret", uid)
+	checkRow(`SELECT byok_api_key_version, byok_api_key_enc FROM user_ai_configs WHERE user_id = $1`, "byok-api-secret", uid)
 }

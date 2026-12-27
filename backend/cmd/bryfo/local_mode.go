@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,6 +23,7 @@ import (
 	"bryfo/internal/localbus"
 	"bryfo/internal/mail"
 	mcpserver "bryfo/internal/mcp"
+	"bryfo/internal/netguard"
 	"bryfo/internal/queue"
 	"bryfo/internal/settings"
 	"bryfo/internal/sse"
@@ -72,6 +75,13 @@ func runLocalMode(
 	if err != nil {
 		return fmt.Errorf("init local blob store: %w", err)
 	}
+	if wErr := localStore.ProbeWritable(); wErr != nil {
+		logger.Warn(
+			"local blob storage directory is not writable; mail sync and attachment storage will fail until directory permissions are fixed",
+			"blob_dir", cfg.BlobDir,
+			"err", wErr,
+		)
+	}
 	dedupStore := storage.NewDedupStoreWithDB(localStore, database, nil)
 	var blobs storage.Store = dedupStore
 
@@ -79,6 +89,50 @@ func runLocalMode(
 	authSvc := auth.NewServiceWithDB(database, nil, keyring, cfg, logger)
 	authSvc.SetSettingsStore(settingsStore)
 	authSvc.SetSSEHub(sseHub)
+
+	var (
+		ssrfDedupMu sync.Mutex
+		ssrfDedup   = make(map[string]time.Time)
+	)
+	netguard.SetBlockedObserver(func(bctx context.Context, target, ip string) {
+		if bctx == nil {
+			bctx = context.Background()
+		}
+		var actorID *uuid.UUID
+		actorEmail := ""
+		actorKey := "anon"
+		if sess := auth.SessionFromContext(bctx); sess != nil {
+			uid := sess.UserID
+			actorID = &uid
+			actorEmail = sess.Email
+			actorKey = uid.String()
+		}
+		clientIP := auth.ClientIPFromContext(bctx)
+		dedupKey := clientIP + "|" + actorKey + "|" + target
+		now := time.Now()
+		ssrfDedupMu.Lock()
+		if exp, exists := ssrfDedup[dedupKey]; exists && now.Before(exp) {
+			ssrfDedupMu.Unlock()
+			return
+		}
+		if len(ssrfDedup) > 512 {
+			for k, exp := range ssrfDedup {
+				if !now.Before(exp) {
+					delete(ssrfDedup, k)
+				}
+			}
+		}
+		ssrfDedup[dedupKey] = now.Add(15 * time.Second)
+		ssrfDedupMu.Unlock()
+
+		logger.Warn("security.ssrf.blocked",
+			"target", target,
+			"resolved_ip", ip,
+			"client_ip", clientIP,
+			"actor_id", actorID,
+			"actor_email", actorEmail,
+		)
+	})
 
 	if cfg.BootstrapAdminEmail != "" && cfg.BootstrapAdminPassword != "" {
 		if err := authSvc.EnsureBootstrapAdmin(ctx, cfg.BootstrapAdminEmail, cfg.BootstrapAdminPassword, cfg.BootstrapAdminName); err != nil {
@@ -95,6 +149,7 @@ func runLocalMode(
 
 	aiSvc := ai.NewServiceWithDB(database, settingsStore, sseHub, logger)
 	aiSvc.SetLocalKV(localKV)
+	aiSvc.SetLocalMode(true)
 	aiSvc.SetKeyRing(keyring)
 	aiSvc.SetAllowPrivateEndpoints(cfg.AIAllowPrivateEndpoints)
 	aiSvc.SetAIDisabledChecker(func(actx context.Context) bool {
@@ -193,6 +248,27 @@ func runLocalMode(
 	mcpserver.SetMCPDisabledChecker(isMCPDisabled)
 	toolSvc.SetMCPDisabledChecker(isMCPDisabled)
 
+	authSvc.SetUserDisconnectHook(func(dctx context.Context, userID uuid.UUID) {
+		if dctx == nil {
+			dctx = context.Background()
+		}
+		_ = sseHub.DisconnectUser(dctx, userID)
+	})
+	authSvc.SetUserContainmentHook(func(cctx context.Context, userID uuid.UUID) {
+		if cctx == nil {
+			cctx = context.Background()
+		}
+		tctx, cancel := context.WithTimeout(context.WithoutCancel(cctx), 10*time.Second)
+		defer cancel()
+		_ = sseHub.DisconnectUser(tctx, userID)
+		if cErr := mailSvc.ContainmentFreezeUserMail(tctx, userID); cErr != nil {
+			logger.Warn("containment freeze user mail failed", "user_id", userID, "err", cErr)
+		}
+		if _, cErr := toolSvc.RejectAllPendingActionsForUser(tctx, userID); cErr != nil {
+			logger.Warn("reject pending mcp actions on user containment failed", "user_id", userID, "err", cErr)
+		}
+	})
+
 	settingsStore.OnChange(func(_ string) {
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
@@ -212,6 +288,18 @@ func runLocalMode(
 		return fmt.Errorf("start imap idle manager: %w", err)
 	}
 
+	if os.Getenv("BRYFO_WATCH_STDIN_EOF") == "1" {
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			select {
+			case <-ctx.Done():
+			default:
+				logger.Info("parent stdin closed; initiating graceful local shutdown")
+				stop()
+			}
+		}()
+	}
+
 	var shuttingDown atomic.Bool
 	router := api.NewRouter(
 		authSvc, mailSvc, extSvc, bimiSvc, pushSvc,
@@ -220,6 +308,7 @@ func runLocalMode(
 		api.WithDedupStore(dedupStore),
 		api.WithBlobStore(blobs),
 		api.WithDBReadiness(database, shuttingDown.Load),
+		api.WithLocalShutdown(stop),
 	)
 	httpSrv := &http.Server{
 		Addr:              cfg.ListenAddr,

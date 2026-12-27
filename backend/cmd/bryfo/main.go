@@ -836,14 +836,14 @@ func runRotateKeysCLI(args []string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	pool, err := db.ConnectWithMaxConns(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
+	database, err := dbx.Open(ctx, cfg.DatabaseURL, dbx.OpenOptions{MaxConns: cfg.DBMaxConns})
 	if err != nil {
-		slog.Error("rotate-keys: connect postgres failed", "err", err)
+		slog.Error("rotate-keys: connect database failed", "err", err)
 		return 1
 	}
-	defer pool.Close()
+	defer func() { _ = database.Close() }()
 
-	report, err := crypto.RotateDatabaseKeys(ctx, pool, keyring, *dryRun)
+	report, err := crypto.RotateDatabaseKeysDB(ctx, database, keyring, *dryRun)
 	if err != nil {
 		slog.Error("rotate-keys: failed", "err", err)
 		return 1

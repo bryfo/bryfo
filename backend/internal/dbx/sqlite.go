@@ -85,7 +85,7 @@ func normalizeSQLiteDSN(raw string) (dsn string, isMemory bool, filePath string,
 	}
 
 	lower := strings.ToLower(trimmed)
-	if lower == ":memory:" || lower == "sqlite://:memory:" || lower == "sqlite3://:memory:" {
+	if lower == ":memory:" || lower == "sqlite://:memory:" || lower == "sqlite3://:memory:" || lower == "sqlite::memory:" {
 		id := sqliteMemSeq.Add(1)
 		memDSN := fmt.Sprintf(
 			"file:bryfo_mem_%d?mode=memory&cache=shared&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)",
@@ -115,13 +115,15 @@ func normalizeSQLiteDSN(raw string) (dsn string, isMemory bool, filePath string,
 		filePath = trimmed[len("sqlite://"):]
 	} else if strings.HasPrefix(lower, "sqlite3://") {
 		filePath = trimmed[len("sqlite3://"):]
+	} else if strings.HasPrefix(lower, "sqlite:") {
+		filePath = trimmed[len("sqlite:"):]
 	} else {
 		filePath = trimmed
 	}
 
 	// Strip optional query portion if user passed sqlite:///path/db?foo=bar
 	extraQuery := ""
-	if qIdx := strings.IndexByte(filePath, '?'); qIdx >= 0 {
+	if qIdx := strings.IndexByte(filePath, '?'); qIdx >= 0 && strings.Contains(filePath[qIdx+1:], "=") {
 		extraQuery = filePath[qIdx+1:]
 		filePath = filePath[:qIdx]
 	}
@@ -146,7 +148,19 @@ func normalizeSQLiteDSN(raw string) (dsn string, isMemory bool, filePath string,
 	for _, p := range pragmas {
 		q.Add("_pragma", p)
 	}
-	return "file:" + filePath + "?" + q.Encode(), false, filePath, nil
+	encodedPath := encodeSQLiteURIPath(filepath.ToSlash(filePath))
+	return "file:" + encodedPath + "?" + q.Encode(), false, filePath, nil
+}
+
+// encodeSQLiteURIPath percent-encodes characters that carry special meaning in SQLite file: URIs
+// while preserving path separators and Windows drive letters.
+func encodeSQLiteURIPath(p string) string {
+	return strings.NewReplacer(
+		"%", "%25",
+		"#", "%23",
+		"?", "%3F",
+		" ", "%20",
+	).Replace(p)
 }
 
 func (s *sqliteDB) Dialect() Dialect  { return NewDialect(DialectSQLite) }

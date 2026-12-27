@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"bryfo/internal/billing"
 	"bryfo/internal/dbx"
 	"bryfo/internal/i18n"
 	"bryfo/internal/privacy"
@@ -321,31 +322,39 @@ func (s *Service) GetEffectiveUserStatus(ctx context.Context, userID uuid.UUID) 
 	}
 	res.SiteConfigured = siteConfigured
 
+	var userCfg *billing.UserAIConfig
 	if s.billing != nil && userID != uuid.Nil {
-		userCfg, err := s.billing.GetUserAIConfig(ctx, userID, false)
+		uc, err := s.billing.GetUserAIConfig(ctx, userID, false)
 		if err != nil && s.logger != nil {
 			s.logger.Warn("ai.GetEffectiveUserStatus: load user_ai_configs failed", "user_id", userID, "err", err)
 		}
-		if userCfg != nil {
-			res.AllowBYOK = userCfg.AllowBYOK
-			if userCfg.Mode == "byok" && userCfg.AllowBYOK {
-				res.Mode = "byok"
-				chatModel := strings.TrimSpace(userCfg.BYOKChatModel)
-				classifyModel := strings.TrimSpace(userCfg.BYOKClassifyModel)
-				if classifyModel == "" {
-					classifyModel = chatModel
-				}
-				res.ChatModel = chatModel
-				res.ClassifyModel = classifyModel
-				res.Configured = strings.TrimSpace(userCfg.BYOKBaseURL) != "" && userCfg.BYOKHasAPIKey && chatModel != ""
-				return res, nil
+		userCfg = uc
+	} else if s.db != nil && userID != uuid.Nil {
+		uc, err := s.GetPersonalAIConfig(ctx, userID, false)
+		if err != nil && s.logger != nil {
+			s.logger.Warn("ai.GetEffectiveUserStatus: load personal user_ai_configs failed", "user_id", userID, "err", err)
+		}
+		userCfg = uc
+	}
+	if userCfg != nil {
+		res.AllowBYOK = userCfg.AllowBYOK
+		if userCfg.Mode == "byok" && userCfg.AllowBYOK {
+			res.Mode = "byok"
+			chatModel := strings.TrimSpace(userCfg.BYOKChatModel)
+			classifyModel := strings.TrimSpace(userCfg.BYOKClassifyModel)
+			if classifyModel == "" {
+				classifyModel = chatModel
 			}
-			if sel := strings.TrimSpace(userCfg.SiteChatModel); sel != "" {
-				if !s.billing.IsEnabled() {
-					siteChatModel = sel
-				} else if _, verr := s.billing.ValidateUserSiteModel(ctx, userID, "chat", sel); verr == nil {
-					siteChatModel = sel
-				}
+			res.ChatModel = chatModel
+			res.ClassifyModel = classifyModel
+			res.Configured = strings.TrimSpace(userCfg.BYOKBaseURL) != "" && userCfg.BYOKHasAPIKey && chatModel != ""
+			return res, nil
+		}
+		if sel := strings.TrimSpace(userCfg.SiteChatModel); sel != "" {
+			if s.billing == nil || !s.billing.IsEnabled() {
+				siteChatModel = sel
+			} else if _, verr := s.billing.ValidateUserSiteModel(ctx, userID, "chat", sel); verr == nil {
+				siteChatModel = sel
 			}
 		}
 	}

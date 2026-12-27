@@ -75,6 +75,7 @@ func DetectDialect(dsn string) DialectName {
 	lower := strings.ToLower(strings.TrimSpace(dsn))
 	if strings.HasPrefix(lower, "sqlite://") ||
 		strings.HasPrefix(lower, "sqlite3://") ||
+		strings.HasPrefix(lower, "sqlite:") ||
 		strings.HasPrefix(lower, "file:") ||
 		lower == ":memory:" {
 		return DialectSQLite
