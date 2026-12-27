@@ -133,6 +133,42 @@ jobs:
       - name: Dependency audit (high+ advisory gate)
         run: pnpm audit --audit-level=high
 
+  desktop:
+    name: Desktop (typecheck, Vitest, Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 10.32.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: Install dependencies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: pnpm install --frozen-lockfile
+
+      - name: TypeScript check
+        run: pnpm typecheck
+
+      - name: Run desktop unit tests
+        run: pnpm test
+
+      - name: Build Electron bundles
+        run: pnpm build
+
   security:
     name: Security (Trivy FS scan)
     runs-on: ubuntu-latest

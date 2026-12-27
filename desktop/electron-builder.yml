@@ -1,7 +1,9 @@
 appId: dev.bryfo.desktop
 productName: Bryfo
 copyright: Copyright © Bryfo Contributors (MIT)
+artifactName: "Bryfo-${version}-${os}-${arch}.${ext}"
 directories:
+  buildResources: build
   output: release
 files:
   - out/**/*
@@ -20,21 +22,42 @@ protocols:
     schemes:
       - bryfo
 mac:
+  icon: build/icon.png
   category: public.app-category.productivity
+  hardenedRuntime: true
+  gatekeeperAssess: false
   target:
-    - dmg
-    - zip
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
 win:
+  icon: build/icon.ico
   target:
-    - nsis
+    - target: nsis
+      arch:
+        - x64
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
+  perMachine: false
 linux:
+  icon: build/icon.png
   category: Network;Email
+  maintainer: Bryfo Contributors <noreply@bryfo.com>
   target:
-    - AppImage
-    - deb
+    - target: AppImage
+      arch:
+        - x64
+        - arm64
+    - target: deb
+      arch:
+        - x64
+        - arm64
 publish:
   provider: github
   releaseType: release

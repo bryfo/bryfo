@@ -1,0 +1,322 @@
+name: Build & Release Desktop App
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+      - "desktop-v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version override (e.g. 0.3.0; defaults to desktop/package.json)"
+        required: false
+        default: ""
+      publish_release:
+        description: "Create or update a GitHub Release draft with the built installers"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare-web:
+    name: Build shared Web SPA bundle
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      release_tag: ${{ steps.ver.outputs.release_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Resolve release version
+        id: ver
+        shell: bash
+        run: |
+          pkg_ver="$(node -p "require('./desktop/package.json').version")"
+          raw_input="${{ github.event.inputs.version }}"
+          ref_name="${GITHUB_REF_NAME:-}"
+          if [[ "${GITHUB_REF}" == refs/tags/desktop-v* ]]; then
+            ver="${ref_name#desktop-v}"
+            tag="${ref_name}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            ver="${ref_name#v}"
+            tag="${ref_name}"
+          elif [[ -n "${raw_input}" ]]; then
+            ver="${raw_input#v}"
+            tag="desktop-v${ver}"
+          else
+            ver="${pkg_ver}"
+            tag="desktop-v${ver}"
+          fi
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Resolved Bryfo Desktop version=${ver} tag=${tag}"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 10.32.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install web dependencies
+        working-directory: web
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: pnpm install --frozen-lockfile
+
+      - name: Build web production bundle
+        working-directory: web
+        run: pnpm build
+
+      - name: Upload shared web/dist artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: bryfo-web-dist
+          path: web/dist
+          retention-days: 1
+
+  build-desktop:
+    name: Package Desktop (${{ matrix.label }})
+    needs: prepare-web
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x64
+            os: ubuntu-latest
+            goos: linux
+            goarch: amd64
+            eb_args: --linux AppImage deb --x64
+          - label: linux-arm64
+            os: ubuntu-latest
+            goos: linux
+            goarch: arm64
+            eb_args: --linux AppImage deb --arm64
+          - label: macos-arm64
+            os: macos-14
+            goos: darwin
+            goarch: arm64
+            eb_args: --mac dmg zip --arm64
+          - label: macos-x64
+            os: macos-14
+            goos: darwin
+            goarch: amd64
+            eb_args: --mac dmg zip --x64
+          - label: windows-x64
+            os: windows-latest
+            goos: windows
+            goarch: amd64
+            eb_args: --win nsis --x64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Go (via backend/go.mod)
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 10.32.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: Download shared web/dist bundle
+        uses: actions/download-artifact@v7
+        with:
+          name: bryfo-web-dist
+          path: desktop/resources/web-dist
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: pnpm install --frozen-lockfile
+
+      - name: TypeScript check & unit tests
+        working-directory: desktop
+        run: |
+          pnpm typecheck
+          pnpm test
+
+      - name: Sync desktop package version
+        working-directory: desktop
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.prepare-web.outputs.version }}
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            pkg.version = process.env.RELEASE_VERSION;
+            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          "
+
+      - name: Build pure-Go Bryfo sidecar (${{ matrix.goos }}/${{ matrix.goarch }})
+        working-directory: desktop
+        env:
+          TARGET_GOOS: ${{ matrix.goos }}
+          TARGET_GOARCH: ${{ matrix.goarch }}
+          BRYFO_VERSION: ${{ needs.prepare-web.outputs.version }}
+        run: node scripts/prepare-sidecar.mjs --skip-web
+
+      - name: Build Electron bundles
+        working-directory: desktop
+        run: pnpm build
+
+      - name: Package installers with electron-builder
+        working-directory: desktop
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if [ -z "${CSC_LINK:-}" ] && [ -z "${WIN_CSC_LINK:-}" ]; then
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          pnpm exec electron-builder ${{ matrix.eb_args }} --publish never
+
+      - name: Stage distributable files
+        shell: bash
+        run: |
+          mkdir -p desktop/dist-upload
+          shopt -s nullglob
+          for f in desktop/release/*.AppImage desktop/release/*.deb desktop/release/*.dmg desktop/release/*.zip desktop/release/*.exe desktop/release/*.blockmap desktop/release/latest*.yml; do
+            cp "$f" desktop/dist-upload/
+          done
+          ls -lh desktop/dist-upload
+
+      - name: Upload desktop installer artifact (${{ matrix.label }})
+        uses: actions/upload-artifact@v7
+        with:
+          name: bryfo-desktop-${{ matrix.label }}
+          path: desktop/dist-upload/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-release:
+    name: Publish GitHub Release assets & SHA-256 checksums
+    needs: [prepare-web, build-desktop]
+    if: startsWith(github.ref, 'refs/tags/') || github.event.inputs.publish_release == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: bryfo-desktop-*
+          path: raw-artifacts
+
+      - name: Collect installers and merge multi-arch updater manifests
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const rawRoot = "raw-artifacts";
+            const outDir = "release-assets";
+            const ymlGroups = new Map();
+            for (const dir of fs.readdirSync(rawRoot)) {
+              const fullDir = path.join(rawRoot, dir);
+              if (!fs.statSync(fullDir).isDirectory()) continue;
+              for (const file of fs.readdirSync(fullDir)) {
+                const src = path.join(fullDir, file);
+                if (/^latest.*\.yml$/.test(file)) {
+                  const list = ymlGroups.get(file) || [];
+                  list.push(fs.readFileSync(src, "utf8"));
+                  ymlGroups.set(file, list);
+                } else {
+                  fs.copyFileSync(src, path.join(outDir, file));
+                }
+              }
+            }
+            for (const [name, contents] of ymlGroups.entries()) {
+              if (contents.length === 1) {
+                fs.writeFileSync(path.join(outDir, name), contents[0]);
+                continue;
+              }
+              // Merge files: blocks from multi-arch electron-builder manifests while keeping top-level metadata.
+              const fileBlocks = [];
+              let header = "";
+              let footer = "";
+              for (const text of contents) {
+                const m = text.match(/^([\s\S]*?\nfiles:\n)((?:  - [\s\S]*?)(?=\n[a-zA-Z0-9_-]+:|\s*$))([\s\S]*)$/);
+                if (m) {
+                  if (!header) header = m[1];
+                  fileBlocks.push(m[2].replace(/\s+$/, ""));
+                  if (!footer) footer = m[3];
+                }
+              }
+              if (header && fileBlocks.length > 0) {
+                fs.writeFileSync(path.join(outDir, name), header + fileBlocks.join("\n") + footer);
+              } else {
+                fs.writeFileSync(path.join(outDir, name), contents[0]);
+              }
+            }
+          '
+
+      - name: Generate SHA256SUMS-desktop.txt
+        working-directory: release-assets
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=( *.AppImage *.deb *.dmg *.zip *.exe )
+          if [ ${#files[@]} -gt 0 ]; then
+            sha256sum "${files[@]}" > SHA256SUMS-desktop.txt
+          fi
+          ls -lh
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare-web.outputs.release_tag }}
+          RELEASE_VERSION: ${{ needs.prepare-web.outputs.version }}
+          IS_TAG_TRIGGER: ${{ startsWith(github.ref, 'refs/tags/') }}
+        shell: bash
+        run: |
+          if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" release-assets/* --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            extra_flags=()
+            if [ "${IS_TAG_TRIGGER}" != "true" ]; then
+              extra_flags+=(--draft)
+            fi
+            if [[ "${RELEASE_VERSION}" == *-* ]]; then
+              extra_flags+=(--prerelease)
+            fi
+            gh release create "${RELEASE_TAG}" release-assets/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Bryfo ${RELEASE_TAG}" \
+              --generate-notes \
+              "${extra_flags[@]}"
+          fi
