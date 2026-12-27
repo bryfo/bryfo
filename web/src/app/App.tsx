@@ -6,7 +6,14 @@ import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@
 import { Button, Chip, CloseButton, Kbd, Modal, Spinner, toast } from '@heroui/react';
 import { Group, Panel, useDefaultLayout } from 'react-resizable-panels';
 import { api, ApiError, clearStepUpToken, subscribeEvents, type SSEConnectionState } from '@/lib/api/client';
-import { getDesktopBridge, sendDesktopNotification, setDesktopUnreadBadge } from '@/lib/desktop/bridge';
+import {
+  getDesktopBridge,
+  registerMobileBackHandler,
+  sendDesktopNotification,
+  setDesktopUnreadBadge,
+  syncNativeAppearance,
+} from '@/lib/desktop/bridge';
+import { useAppTheme } from '@/lib/theme';
 import { useDirtyGuard } from '@/lib/pwa/dirtyGuard';
 import { showErrorToast } from '@/lib/api/errorFeedback';
 import { copyText } from '@/lib/clipboard';
@@ -165,7 +172,8 @@ function extractThreadIdFromUrl(rawUrl: string): { threadId: string | null; open
 }
 
 export function App() {
-  const { t } = useTranslation(['mail', 'common']);
+  const { t, i18n } = useTranslation(['mail', 'common']);
+  const { skin, resolvedTheme } = useAppTheme();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
@@ -1341,6 +1349,62 @@ export function App() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
+  const activeLang = i18n.resolvedLanguage || i18n.language || 'en';
+  useEffect(() => {
+    syncNativeAppearance({ skin, resolvedTheme, lang: activeLang });
+  }, [skin, resolvedTheme, activeLang]);
+
+  const mobileBackHandlerRef = useRef<() => boolean>(() => false);
+  mobileBackHandlerRef.current = () => {
+    if (composeOpen) {
+      setComposeOpen(false);
+      setEditingDraft(null);
+      setComposePrefill(null);
+      return true;
+    }
+    if (settingsOpen) {
+      setSettingsOpen(false);
+      return true;
+    }
+    if (addAccountOpen) {
+      setAddAccountOpen(false);
+      return true;
+    }
+    if (aiSidebarOpen) {
+      setAiSidebarOpen(false);
+      return true;
+    }
+    if (mobileSidebarOpen) {
+      setMobileSidebarOpen(false);
+      return true;
+    }
+    if (commandOpen) {
+      setCommandOpen(false);
+      return true;
+    }
+    if (subscriptionsOpen) {
+      setSubscriptionsOpen(false);
+      return true;
+    }
+    if (mcpModalOpen) {
+      setMcpModalOpen(false);
+      return true;
+    }
+    if (shortcutsOpen) {
+      setShortcutsOpen(false);
+      return true;
+    }
+    if (!isDesktop && selectedThreadId) {
+      setSelectedThreadId(null);
+      return true;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    return registerMobileBackHandler(() => mobileBackHandlerRef.current());
+  }, []);
+
   const layoutMain = useDefaultLayout({
     id: 'bryfo-workspace-main-v1',
     panelIds: ['thread-list', 'thread-view'],
@@ -1679,7 +1743,7 @@ export function App() {
   return (
     <div
       data-network-status={isOnline ? 'online' : 'offline'}
-      className="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground"
+      className="bryfo-safe-area-shell flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground"
     >
       <a
         href="#main-content"

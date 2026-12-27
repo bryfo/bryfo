@@ -7,16 +7,20 @@ import {
   getDesktopBridge,
   hasDesktopWorkspaceSwitcher,
   isDesktopApp,
+  isMobileNativeApp,
   openDesktopSettings,
   openDesktopWorkspaceSwitcher,
+  registerMobileBackHandler,
   sendDesktopNotification,
   setDesktopUnreadBadge,
+  syncNativeAppearance,
   type BryfoDesktopBridge,
 } from '@/lib/desktop/bridge';
 
 afterEach(() => {
   cleanup();
   delete window.__BRYFO_DESKTOP__;
+  delete window.__BRYFO_HANDLE_BACK__;
 });
 
 function fakeKeyEvent(overrides: {
@@ -153,5 +157,105 @@ describe('DesktopBridge', () => {
     expect(hasDesktopWorkspaceSwitcher()).toBe(true);
     expect(openDesktopWorkspaceSwitcher()).toBe(false);
     expect(openDesktopSettings()).toBe(false);
+  });
+
+  it('detects mobile native platforms via isMobileNativeApp', () => {
+    expect(isMobileNativeApp()).toBe(false);
+
+    const makeBridge = (platform: BryfoDesktopBridge['platform']): BryfoDesktopBridge => ({
+      platform,
+      appVersion: '0.1.0',
+      isLocalWorkspace: false,
+      setUnreadBadge: vi.fn(),
+      notify: vi.fn(),
+      openExternal: vi.fn().mockResolvedValue(undefined),
+      startDesktopOAuth: vi.fn().mockResolvedValue(undefined),
+      onOAuthDone: vi.fn(() => () => {}),
+    });
+
+    for (const desktopPlatform of ['linux', 'darwin', 'win32'] as const) {
+      window.__BRYFO_DESKTOP__ = makeBridge(desktopPlatform);
+      expect(isMobileNativeApp()).toBe(false);
+    }
+
+    for (const mobilePlatform of ['android', 'ios'] as const) {
+      window.__BRYFO_DESKTOP__ = makeBridge(mobilePlatform);
+      expect(isMobileNativeApp()).toBe(true);
+    }
+  });
+
+  it('dispatches registerMobileBackHandler in LIFO order and cleans up window.__BRYFO_HANDLE_BACK__', () => {
+    const order: string[] = [];
+    const baseHandler = vi.fn(() => {
+      order.push('base');
+      return true;
+    });
+    const middleHandler = vi.fn(() => {
+      order.push('middle');
+      return false;
+    });
+    const topHandler = vi.fn(() => {
+      order.push('top');
+      return true;
+    });
+
+    const unregBase = registerMobileBackHandler(baseHandler);
+    const unregMiddle = registerMobileBackHandler(middleHandler);
+    const unregTop = registerMobileBackHandler(topHandler);
+
+    expect(typeof window.__BRYFO_HANDLE_BACK__).toBe('function');
+    expect(window.__BRYFO_HANDLE_BACK__?.()).toBe(true);
+    expect(order).toEqual(['top']);
+
+    order.length = 0;
+    unregTop();
+    // Double unsubscribe should be idempotent
+    unregTop();
+    expect(window.__BRYFO_HANDLE_BACK__?.()).toBe(true);
+    expect(order).toEqual(['middle', 'base']);
+
+    order.length = 0;
+    unregBase();
+    expect(window.__BRYFO_HANDLE_BACK__?.()).toBe(false);
+    expect(order).toEqual(['middle']);
+
+    unregMiddle();
+    expect(window.__BRYFO_HANDLE_BACK__).toBeUndefined();
+  });
+
+  it('delegates syncNativeAppearance safely and catches bridge errors', () => {
+    expect(() =>
+      syncNativeAppearance({ skin: 'contrast', resolvedTheme: 'dark', lang: 'en' }),
+    ).not.toThrow();
+
+    const syncAppearance = vi.fn();
+    window.__BRYFO_DESKTOP__ = {
+      platform: 'android',
+      appVersion: '0.1.0',
+      isLocalWorkspace: false,
+      setUnreadBadge: vi.fn(),
+      notify: vi.fn(),
+      openExternal: vi.fn().mockResolvedValue(undefined),
+      startDesktopOAuth: vi.fn().mockResolvedValue(undefined),
+      onOAuthDone: vi.fn(() => () => {}),
+      syncAppearance,
+    };
+
+    syncNativeAppearance({ skin: 'glass', resolvedTheme: 'light', lang: 'zh-CN' });
+    expect(syncAppearance).toHaveBeenCalledWith({
+      skin: 'glass',
+      resolvedTheme: 'light',
+      lang: 'zh-CN',
+    });
+
+    window.__BRYFO_DESKTOP__ = {
+      ...window.__BRYFO_DESKTOP__,
+      syncAppearance: vi.fn(() => {
+        throw new Error('sync failed');
+      }),
+    };
+    expect(() =>
+      syncNativeAppearance({ skin: 'default', resolvedTheme: 'dark', lang: 'en' }),
+    ).not.toThrow();
   });
 });

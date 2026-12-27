@@ -53,6 +53,11 @@ import { AnimatedNumber } from '@/components/ui/MotionPrimitives';
 import { api } from '@/lib/api/client';
 import { showErrorToast } from '@/lib/api/errorFeedback';
 import type { CustomFolder, FolderKey, Label, MailAccount, UnreadSummary, User } from '@/lib/api/types';
+import {
+  hasDesktopWorkspaceSwitcher,
+  isMobileNativeApp,
+  openDesktopWorkspaceSwitcher,
+} from '@/lib/desktop/bridge';
 import { ThemeSkinPicker, ThemeSwitcher } from '@/lib/theme';
 import { cn, initialsOf } from '@/lib/utils';
 
@@ -1168,6 +1173,21 @@ function SidebarInner({
           <ThemeSwitcher compact idPrefix={`${idPrefix}sidebar-theme`} />
           <ThemeSkinPicker compact idPrefix={`${idPrefix}sidebar-skin`} />
         </div>
+        {isMobileNativeApp() && hasDesktopWorkspaceSwitcher() && (
+          <Button
+            fullWidth
+            size="sm"
+            variant="ghost"
+            className="h-7 justify-start gap-1.5 px-2 text-xs text-muted hover:text-foreground"
+            onPress={() => {
+              onCloseMobile?.();
+              openDesktopWorkspaceSwitcher();
+            }}
+          >
+            <Layers className="size-3.5 shrink-0" />
+            <span className="truncate">{t('common:nav.desktopWorkspaces')}</span>
+          </Button>
+        )}
         {(onOpenSubscriptions || onOpenAccount || onOpenBilling) && (
           <div className="flex items-center gap-1">
             {onOpenSubscriptions && (
@@ -1454,7 +1474,7 @@ export const Sidebar = memo(function Sidebar({
         <Drawer.Content placement="left">
           <Drawer.Dialog
             aria-label={t('mail:sidebar.navMenuAria')}
-            className="w-[280px] max-w-[85vw] p-0 sm:w-[280px]"
+            className="bryfo-safe-area-shell w-[280px] max-w-[85vw] p-0 sm:w-[280px]"
             style={{ touchAction: 'pan-y' }}
           >
             <SidebarInner
