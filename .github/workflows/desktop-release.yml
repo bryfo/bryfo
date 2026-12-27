@@ -255,7 +255,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release assets & SHA-256 checksums
     needs: [prepare-web, build-desktop]
-    if: startsWith(github.ref, 'refs/tags/') || github.event.inputs.publish_release == true
+    if: startsWith(github.ref, 'refs/tags/') || inputs.publish_release == true || github.event.inputs.publish_release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -325,6 +325,14 @@ jobs:
             sha256sum "${files[@]}" > SHA256SUMS-desktop.txt
           fi
           ls -lh
+          if [ -f SHA256SUMS-desktop.txt ]; then
+            echo "=== SHA256SUMS-desktop.txt ==="
+            cat SHA256SUMS-desktop.txt
+          fi
+          if [ -f latest-mac.yml ]; then
+            echo "=== merged latest-mac.yml ==="
+            cat latest-mac.yml
+          fi
 
       - name: Create or update GitHub Release
         env:
@@ -339,7 +347,7 @@ jobs:
           else
             extra_flags=()
             if [ "${IS_TAG_TRIGGER}" != "true" ]; then
-              extra_flags+=(--draft)
+              extra_flags+=(--draft --target "${GITHUB_SHA}")
             fi
             if [[ "${RELEASE_VERSION}" == *-* ]]; then
               extra_flags+=(--prerelease)
