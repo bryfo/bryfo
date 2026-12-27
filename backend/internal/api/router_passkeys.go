@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"bryfo/internal/auth"
 
@@ -13,19 +14,29 @@ import (
 	"github.com/google/uuid"
 )
 
+func (s *Server) requirePasskeysEnabled(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.isLocalMode() {
+			writeAPIError(w, http.StatusForbidden, "LOCAL_SINGLE_USER", "passkeys are disabled in local single-user mode", nil)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *Server) registerPublicPasskeyRoutes(r chi.Router) {
-	r.Post("/auth/passkeys/login/begin", s.handlePasskeyLoginBegin)
-	r.Post("/auth/passkeys/login/finish", s.handlePasskeyLoginFinish)
+	r.With(s.requirePasskeysEnabled).Post("/auth/passkeys/login/begin", s.handlePasskeyLoginBegin)
+	r.With(s.requirePasskeysEnabled).Post("/auth/passkeys/login/finish", s.handlePasskeyLoginFinish)
 }
 
 func (s *Server) registerAuthenticatedPasskeyRoutes(r chi.Router) {
-	r.Get("/auth/passkeys", s.handleListPasskeys)
-	r.With(s.requireStepUp).Post("/auth/passkeys/register/begin", s.handlePasskeyRegisterBegin)
-	r.With(s.requireStepUp).Post("/auth/passkeys/register/finish", s.handlePasskeyRegisterFinish)
-	r.Patch("/auth/passkeys/{id}", s.handleRenamePasskey)
-	r.With(s.requireStepUp).Delete("/auth/passkeys/{id}", s.handleDeletePasskey)
-	r.Post("/auth/passkeys/step-up/begin", s.handlePasskeyStepUpBegin)
-	r.Post("/auth/passkeys/step-up/finish", s.handlePasskeyStepUpFinish)
+	r.With(s.requirePasskeysEnabled).Get("/auth/passkeys", s.handleListPasskeys)
+	r.With(s.requirePasskeysEnabled, s.requireStepUp).Post("/auth/passkeys/register/begin", s.handlePasskeyRegisterBegin)
+	r.With(s.requirePasskeysEnabled, s.requireStepUp).Post("/auth/passkeys/register/finish", s.handlePasskeyRegisterFinish)
+	r.With(s.requirePasskeysEnabled).Patch("/auth/passkeys/{id}", s.handleRenamePasskey)
+	r.With(s.requirePasskeysEnabled, s.requireStepUp).Delete("/auth/passkeys/{id}", s.handleDeletePasskey)
+	r.With(s.requirePasskeysEnabled).Post("/auth/passkeys/step-up/begin", s.handlePasskeyStepUpBegin)
+	r.With(s.requirePasskeysEnabled).Post("/auth/passkeys/step-up/finish", s.handlePasskeyStepUpFinish)
 }
 
 func (s *Server) handleListPasskeys(w http.ResponseWriter, r *http.Request) {
@@ -40,6 +51,12 @@ func (s *Server) handleListPasskeys(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
 	sess := auth.SessionFromContext(r.Context())
+	if s.effectiveRedis() == nil {
+		if err := s.authSvc.CheckPasskeyActionRateLimit(r.Context(), "register_begin", sess.UserID, s.clientIP(r), 15, 15*time.Minute); err != nil {
+			writeAPIError(w, http.StatusTooManyRequests, "RATE_LIMITED", err.Error(), nil)
+			return
+		}
+	}
 	var body struct {
 		Promotion bool `json:"promotion"`
 	}
@@ -51,10 +68,17 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 	}
 	challengeID, options, err := s.authSvc.BeginPasskeyRegistration(r.Context(), sess.UserID, body.Promotion)
 	if err != nil {
-		if s.logger != nil {
-			s.logger.Error("passkey register begin failed", "user_id", sess.UserID, "err", err)
+		switch {
+		case errors.Is(err, auth.ErrFeatureUnavailableInLocalMode):
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
+		case errors.Is(err, auth.ErrWebAuthnUnavailable):
+			writeAPIError(w, http.StatusServiceUnavailable, "WEBAUTHN_UNAVAILABLE", err.Error(), nil)
+		default:
+			if s.logger != nil {
+				s.logger.Error("passkey register begin failed", "user_id", sess.UserID, "err", err)
+			}
+			writeErr(w, http.StatusInternalServerError, "failed to start passkey registration")
 		}
-		writeErr(w, http.StatusInternalServerError, "failed to start passkey registration")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -82,6 +106,12 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		s.recordAudit(r, "auth.passkey.registered", "passkey", "", "failure", map[string]any{"reason": err.Error()})
 		switch {
+		case errors.Is(err, auth.ErrFeatureUnavailableInLocalMode):
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
+		case errors.Is(err, auth.ErrWebAuthnUnavailable):
+			writeAPIError(w, http.StatusServiceUnavailable, "WEBAUTHN_UNAVAILABLE", err.Error(), nil)
+		case errors.Is(err, auth.ErrPasskeyAlreadyExists):
+			writeAPIError(w, http.StatusConflict, "PASSKEY_ALREADY_EXISTS", err.Error(), nil)
 		case errors.Is(err, auth.ErrInvalidPasskeyName):
 			writeAPIError(w, http.StatusBadRequest, "INVALID_PASSKEY_NAME", err.Error(), nil)
 		case errors.Is(err, auth.ErrPasskeyChallengeInvalid), errors.Is(err, auth.ErrInvalidCredentials):
@@ -139,11 +169,14 @@ func (s *Server) handleDeletePasskey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.authSvc.DeletePasskey(r.Context(), sess.UserID, passkeyID); err != nil {
-		if errors.Is(err, auth.ErrPasskeyNotFound) {
+		switch {
+		case errors.Is(err, auth.ErrPasskeyNotFound):
 			writeAPIError(w, http.StatusNotFound, "PASSKEY_NOT_FOUND", err.Error(), nil)
-			return
+		case errors.Is(err, auth.ErrPasskeyLastFactor):
+			writeAPIError(w, http.StatusConflict, "PASSKEY_LAST_FACTOR", err.Error(), nil)
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to delete passkey")
 		}
-		writeErr(w, http.StatusInternalServerError, "failed to delete passkey")
 		return
 	}
 	s.recordAudit(r, "auth.passkey.deleted", "passkey", passkeyID.String(), "success", nil)
@@ -165,6 +198,10 @@ func (s *Server) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request)
 	challengeID, options, err := s.authSvc.BeginPasskeyLogin(r.Context(), ip)
 	if err != nil {
 		switch {
+		case errors.Is(err, auth.ErrFeatureUnavailableInLocalMode):
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
+		case errors.Is(err, auth.ErrWebAuthnUnavailable):
+			writeAPIError(w, http.StatusServiceUnavailable, "WEBAUTHN_UNAVAILABLE", err.Error(), nil)
 		case errors.Is(err, auth.ErrIPBlocked):
 			writeAPIError(w, http.StatusForbidden, "IP_BLOCKED", err.Error(), nil)
 		case errors.Is(err, auth.ErrRateLimited):
@@ -204,6 +241,10 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 			"reason": err.Error(),
 		})
 		switch {
+		case errors.Is(err, auth.ErrFeatureUnavailableInLocalMode):
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
+		case errors.Is(err, auth.ErrWebAuthnUnavailable):
+			writeAPIError(w, http.StatusServiceUnavailable, "WEBAUTHN_UNAVAILABLE", err.Error(), nil)
 		case errors.Is(err, auth.ErrIPBlocked):
 			writeAPIError(w, http.StatusForbidden, "IP_BLOCKED", err.Error(), nil)
 		case errors.Is(err, auth.ErrRateLimited):
@@ -241,16 +282,27 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handlePasskeyStepUpBegin(w http.ResponseWriter, r *http.Request) {
 	sess := auth.SessionFromContext(r.Context())
-	challengeID, options, err := s.authSvc.BeginPasskeyStepUp(r.Context(), sess.UserID, sess.SessionID)
-	if err != nil {
-		if errors.Is(err, auth.ErrNoPasskeysRegistered) {
-			writeAPIError(w, http.StatusBadRequest, "NO_PASSKEYS", err.Error(), nil)
+	if s.effectiveRedis() == nil {
+		if err := s.authSvc.CheckPasskeyActionRateLimit(r.Context(), "stepup_begin", sess.UserID, s.clientIP(r), 15, 15*time.Minute); err != nil {
+			writeAPIError(w, http.StatusTooManyRequests, "RATE_LIMITED", err.Error(), nil)
 			return
 		}
-		if s.logger != nil {
-			s.logger.Error("passkey step-up begin failed", "user_id", sess.UserID, "err", err)
+	}
+	challengeID, options, err := s.authSvc.BeginPasskeyStepUp(r.Context(), sess.UserID, sess.SessionID)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrFeatureUnavailableInLocalMode):
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
+		case errors.Is(err, auth.ErrWebAuthnUnavailable):
+			writeAPIError(w, http.StatusServiceUnavailable, "WEBAUTHN_UNAVAILABLE", err.Error(), nil)
+		case errors.Is(err, auth.ErrNoPasskeysRegistered):
+			writeAPIError(w, http.StatusBadRequest, "NO_PASSKEYS", err.Error(), nil)
+		default:
+			if s.logger != nil {
+				s.logger.Error("passkey step-up begin failed", "user_id", sess.UserID, "err", err)
+			}
+			writeErr(w, http.StatusInternalServerError, "failed to start passkey verification")
 		}
-		writeErr(w, http.StatusInternalServerError, "failed to start passkey verification")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -280,6 +332,10 @@ func (s *Server) handlePasskeyStepUpFinish(w http.ResponseWriter, r *http.Reques
 			"reason": err.Error(),
 		})
 		switch {
+		case errors.Is(err, auth.ErrFeatureUnavailableInLocalMode):
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
+		case errors.Is(err, auth.ErrWebAuthnUnavailable):
+			writeAPIError(w, http.StatusServiceUnavailable, "WEBAUTHN_UNAVAILABLE", err.Error(), nil)
 		case errors.Is(err, auth.ErrRateLimited):
 			writeAPIError(w, http.StatusTooManyRequests, "RATE_LIMITED", err.Error(), nil)
 		case errors.Is(err, auth.ErrPasskeyNotFound):

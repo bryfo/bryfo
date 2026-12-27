@@ -369,10 +369,10 @@ func (s *Service) ListUserSessions(ctx context.Context, userID uuid.UUID) ([]Use
 		}
 	}
 	if s.db == nil {
-		if s.rdb == nil && s.coreDB() != nil {
+		if s.rdb == nil {
 			return s.listLocalSessions(userID, currentHash), nil
 		}
-		return nil, fmt.Errorf("auth.ListUserSessions: database unavailable")
+		return nil, ErrFeatureUnavailableInLocalMode
 	}
 
 	rows, err := s.db.Query(ctx, `
@@ -410,7 +410,7 @@ func (s *Service) ListUserSessions(ctx context.Context, userID uuid.UUID) ([]Use
 // AdminListUserSessions 管理员查看目标用户近 7 天活跃设备会话列表（同步惰性清扫 Redis 已过期 sid）。
 func (s *Service) AdminListUserSessions(ctx context.Context, targetUserID uuid.UUID) ([]UserSession, error) {
 	if s.db == nil {
-		return nil, fmt.Errorf("auth.AdminListUserSessions: database unavailable")
+		return nil, ErrFeatureUnavailableInLocalMode
 	}
 	var exists bool
 	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)`, targetUserID).Scan(&exists); err != nil {
@@ -463,12 +463,16 @@ func (s *Service) RevokeUserSessionByHashWithReason(ctx context.Context, userID 
 			}
 		}
 	}
+	foundInLocal := false
+	if s.rdb == nil {
+		foundInLocal = s.revokeLocalSessionByHash(userID, sessionHash)
+	}
 	_ = s.revokeStepUpBySessionHash(ctx, userID, sessionHash)
 	if s.sseHub != nil {
 		_ = s.sseHub.DisconnectSession(ctx, userID, sessionHash)
 	}
 
-	if !foundInDB && !foundInRedis {
+	if !foundInDB && !foundInRedis && !foundInLocal {
 		return ErrSessionNotFound
 	}
 	return nil

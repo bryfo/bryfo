@@ -210,6 +210,29 @@ func (s *Service) revokeLocalSession(sid string) (uuid.UUID, bool) {
 	return uid, true
 }
 
+func (s *Service) revokeLocalSessionByHash(userID uuid.UUID, sessionHash string) bool {
+	if s == nil || userID == uuid.Nil || sessionHash == "" {
+		return false
+	}
+	s.localSessMu.Lock()
+	defer s.localSessMu.Unlock()
+	found := false
+	for sid, ent := range s.localSessions {
+		if ent == nil || ent.sess.UserID != userID {
+			continue
+		}
+		sh := ent.sess.SessionIDHash
+		if sh == "" {
+			sh = HashSessionID(sid)
+		}
+		if strings.EqualFold(sh, sessionHash) {
+			delete(s.localSessions, sid)
+			found = true
+		}
+	}
+	return found
+}
+
 func (s *Service) revokeAllLocalSessions(userID uuid.UUID) int {
 	if s == nil || userID == uuid.Nil {
 		return 0

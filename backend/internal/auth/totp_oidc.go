@@ -304,6 +304,9 @@ func (s *Service) consumeRecoveryCode(ctx context.Context, userID uuid.UUID, cod
 
 // SetupTOTP 生成待绑定 TOTP 密钥并暂存 Redis（10 分钟过期），绝不直接覆盖数据库已启用密钥。
 func (s *Service) SetupTOTP(ctx context.Context, userID uuid.UUID) (*TOTPSetupResponse, error) {
+	if s.rdb == nil || s.db == nil {
+		return nil, ErrFeatureUnavailableInLocalMode
+	}
 	u, err := s.GetUserByID(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -316,7 +319,7 @@ func (s *Service) SetupTOTP(ctx context.Context, userID uuid.UUID) (*TOTPSetupRe
 
 func (s *Service) setupPendingTOTPForEmail(ctx context.Context, userID uuid.UUID, email string) (*TOTPSetupResponse, error) {
 	if s.rdb == nil {
-		return nil, fmt.Errorf("auth.SetupTOTP: redis is not configured")
+		return nil, ErrFeatureUnavailableInLocalMode
 	}
 	key, err := totp.Generate(totp.GenerateOpts{
 		Issuer:      "Bryfo",
@@ -348,8 +351,8 @@ func (s *Service) EnableTOTPWithIP(ctx context.Context, userID uuid.UUID, code, 
 	if err := s.checkCredentialRateLimit(ctx, "totp_enable", userID, clientIP); err != nil {
 		return nil, err
 	}
-	if s.rdb == nil {
-		return nil, fmt.Errorf("auth.EnableTOTP: redis is not configured")
+	if s.rdb == nil || s.db == nil {
+		return nil, ErrFeatureUnavailableInLocalMode
 	}
 	var alreadyEnabled bool
 	if err := s.db.QueryRow(ctx, `SELECT totp_enabled FROM users WHERE id = $1`, userID).Scan(&alreadyEnabled); err != nil {
@@ -425,6 +428,9 @@ func (s *Service) EnableTOTPWithIP(ctx context.Context, userID uuid.UUID, code, 
 
 // VerifyTOTP 验证用户提交的 6 位 TOTP 码（防重放）或一次性恢复码（核销）。
 func (s *Service) VerifyTOTP(ctx context.Context, userID uuid.UUID, code string) (bool, error) {
+	if s.db == nil {
+		return false, ErrFeatureUnavailableInLocalMode
+	}
 	var enabled bool
 	var enc []byte
 	err := s.db.QueryRow(ctx, `SELECT totp_enabled, totp_secret_enc FROM users WHERE id = $1`, userID).Scan(&enabled, &enc)
@@ -483,7 +489,7 @@ func (s *Service) DisableTOTPWithIP(ctx context.Context, userID uuid.UUID, code,
 		_, enabled, enc, err = s.stepUpCredsFetcher(ctx, userID)
 	} else {
 		if s.db == nil {
-			return fmt.Errorf("auth.DisableTOTP: database unavailable")
+			return ErrFeatureUnavailableInLocalMode
 		}
 		err = s.db.QueryRow(ctx, `SELECT email, totp_enabled, totp_secret_enc FROM users WHERE id = $1`, userID).Scan(&email, &enabled, &enc)
 	}
@@ -537,7 +543,7 @@ func (s *Service) DisableTOTPWithIP(ctx context.Context, userID uuid.UUID, code,
 func (s *Service) AdminDisableUserTOTP(ctx context.Context, adminID, targetUserID uuid.UUID) error {
 	_ = adminID
 	if s.db == nil {
-		return fmt.Errorf("auth.AdminDisableUserTOTP: database unavailable")
+		return ErrFeatureUnavailableInLocalMode
 	}
 	if targetUserID == uuid.Nil {
 		return ErrUserNotFound
@@ -595,7 +601,7 @@ func (s *Service) RegenerateRecoveryCodesVerified(ctx context.Context, userID uu
 		passHash, enabled, totpEnc, err = s.stepUpCredsFetcher(ctx, userID)
 	} else {
 		if s.db == nil {
-			return nil, fmt.Errorf("auth.RegenerateRecoveryCodes: database unavailable")
+			return nil, ErrFeatureUnavailableInLocalMode
 		}
 		var rawHash *string
 		err = s.db.QueryRow(ctx, `SELECT email, totp_enabled, totp_secret_enc, password_hash FROM users WHERE id = $1`, userID).Scan(&email, &enabled, &totpEnc, &rawHash)
@@ -810,6 +816,9 @@ func (s *Service) StartOIDCSession(ctx context.Context) (string, string, error) 
 }
 
 func (s *Service) startOIDCInternal(ctx context.Context, withBrowserBinding, desktopMode bool, desktopChallenge string) (string, string, error) {
+	if s == nil || s.rdb == nil {
+		return "", "", ErrFeatureUnavailableInLocalMode
+	}
 	_, oc, _, err := s.discoverOIDC(ctx)
 	if err != nil {
 		return "", "", err
@@ -1115,6 +1124,9 @@ func (s *Service) CompleteOIDC(ctx context.Context, state, code string) (*Sessio
 // CompleteOIDCWithOptions 显式接收站点自动注册策略、应急只读熔断与当前 Cookie 会话，
 // 防御未验证账号静默激活、匿名回调接管本地密码账号、跳过 TOTP 二次认证及重登孤儿会话。
 func (s *Service) CompleteOIDCWithOptions(ctx context.Context, code, state, ip, ua string, opts OIDCCompleteOptions) (*OIDCCompleteResult, error) {
+	if s == nil || s.rdb == nil {
+		return nil, ErrFeatureUnavailableInLocalMode
+	}
 	state = strings.TrimSpace(state)
 	code = strings.TrimSpace(code)
 	if state == "" || code == "" {
@@ -1187,6 +1199,9 @@ func (s *Service) CompleteOIDCWithOptions(ctx context.Context, code, state, ip, 
 		displayName = strings.Split(email, "@")[0]
 	}
 
+	if s.db == nil {
+		return nil, ErrFeatureUnavailableInLocalMode
+	}
 	providerKey := "oidc:" + strings.TrimSpace(ocfg.IssuerURL)
 	var userID uuid.UUID
 	hasIdentity := true
@@ -1418,7 +1433,7 @@ func (s *Service) CompleteOIDCTOTP(ctx context.Context, challengeToken, totpCode
 		}
 	} else {
 		if s.db == nil {
-			return nil, nil, fmt.Errorf("auth.CompleteOIDCTOTP: database unavailable")
+			return nil, nil, ErrFeatureUnavailableInLocalMode
 		}
 		var loaded User
 		err = s.db.QueryRow(ctx, `
@@ -1496,6 +1511,9 @@ func (s *Service) CompleteOIDCTOTP(ctx context.Context, challengeToken, totpCode
 // 若本地同邮箱账号 email_verified_at IS NULL 且无既有 OIDC 绑定，清空其旧 password_hash=”、清除潜在抢注 TOTP、
 // 吊销其全部旧 api_tokens（及关联 pending 动作），再完成 OIDC 绑定与 email_verified_at=now()。
 func (s *Service) linkExistingOIDCUserSafely(ctx context.Context, userID uuid.UUID, providerKey, subject, email string) (bool, error) {
+	if s.db == nil {
+		return false, ErrFeatureUnavailableInLocalMode
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("auth.CompleteOIDC: begin tx: %w", err)
@@ -1685,7 +1703,7 @@ func (s *Service) ListAPITokens(ctx context.Context, userID uuid.UUID) ([]APITok
 // AdminListUserAPITokens 管理员查看指定用户全部 MCP API Token（含创建 IP、最后调用 IP 与 UA 取证字段）。
 func (s *Service) AdminListUserAPITokens(ctx context.Context, targetUserID uuid.UUID) ([]APIToken, error) {
 	if s.db == nil {
-		return nil, fmt.Errorf("auth.AdminListUserAPITokens: database unavailable")
+		return nil, ErrFeatureUnavailableInLocalMode
 	}
 	var exists bool
 	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)`, targetUserID).Scan(&exists); err != nil {
@@ -1700,7 +1718,7 @@ func (s *Service) AdminListUserAPITokens(ctx context.Context, targetUserID uuid.
 // AdminRevokeUserAPIToken 管理员吊销指定用户的单个 MCP API Token 并拒绝该 Token 待审批操作。
 func (s *Service) AdminRevokeUserAPIToken(ctx context.Context, targetUserID, tokenID uuid.UUID) error {
 	if s.db == nil {
-		return fmt.Errorf("auth.AdminRevokeUserAPIToken: database unavailable")
+		return ErrFeatureUnavailableInLocalMode
 	}
 	tag, err := s.db.Exec(ctx, `
 		UPDATE api_tokens

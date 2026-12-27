@@ -19,6 +19,7 @@ import (
 	"bryfo/internal/dbx"
 
 	"github.com/fxamacker/cbor/v2"
+	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/google/uuid"
 )
 
@@ -268,6 +269,9 @@ func TestPasskeysRegistrationLoginStepUpOwnershipAndManagementSQLite(t *testing.
 	if err != nil {
 		t.Fatalf("BeginPasskeyStepUp: %v", err)
 	}
+	if stepOpts.UserVerification != protocol.VerificationRequired {
+		t.Fatalf("Step-Up userVerification = %q, want %q", stepOpts.UserVerification, protocol.VerificationRequired)
+	}
 	if len(stepOpts.AllowedCredentials) != 1 || base64.RawURLEncoding.EncodeToString(stepOpts.AllowedCredentials[0].CredentialID) != created.CredentialID {
 		t.Fatalf("Step-Up allowCredentials must be strictly scoped to Alice's credential, got %+v", stepOpts.AllowedCredentials)
 	}
@@ -304,11 +308,175 @@ func TestPasskeysRegistrationLoginStepUpOwnershipAndManagementSQLite(t *testing.
 	if err != nil || renamed.Name != "MacBook Touch ID" {
 		t.Fatalf("RenamePasskey = (%+v, %v)", renamed, err)
 	}
+	// Deleting the sole passkey on a passwordless account without OIDC MUST fail to prevent self-lockout.
+	if err := svc.DeletePasskey(ctx, aliceID, created.ID); !errors.Is(err, ErrPasskeyLastFactor) {
+		t.Fatalf("expected ErrPasskeyLastFactor deleting last factor, got %v", err)
+	}
+	// Once the account has a second sign-in factor (local password), deleting the passkey succeeds.
+	if _, err := d.Exec(ctx, `UPDATE users SET password_hash = 'argon2id$test' WHERE id = $1`, aliceID); err != nil {
+		t.Fatalf("set password_hash: %v", err)
+	}
 	if err := svc.DeletePasskey(ctx, aliceID, created.ID); err != nil {
 		t.Fatalf("DeletePasskey: %v", err)
 	}
 	listAfter, err := svc.ListPasskeys(ctx, aliceID)
 	if err != nil || len(listAfter.Passkeys) != 0 {
 		t.Fatalf("expected 0 passkeys after delete, got (%+v, %v)", listAfter, err)
+	}
+	svc.Stop()
+}
+
+func TestPasskeysHardeningDuplicateCloneWarningAndOriginGuard(t *testing.T) {
+	ctx := context.Background()
+	d := dbx.OpenTestSQLite(t)
+	if err := db.MigrateDB(ctx, d, nil); err != nil {
+		t.Fatalf("MigrateDB: %v", err)
+	}
+	rawKey := make([]byte, 32)
+	_, _ = rand.Read(rawKey)
+	kr, err := crypto.NewKeyRing("v1:" + base64.StdEncoding.EncodeToString(rawKey))
+	if err != nil {
+		t.Fatalf("NewKeyRing: %v", err)
+	}
+
+	const rpID = "mail.bryfo.example"
+	const origin = "https://mail.bryfo.example"
+	svc := NewServiceWithDB(d, nil, kr, &config.Config{
+		DeploymentMode: "self_hosted",
+		AppPublicURL:   origin,
+	}, nil)
+	defer svc.Stop()
+
+	var cloneEvents []AuditEvent
+	svc.SetAlertObserver(func(_ context.Context, evt AuditEvent) {
+		if evt.Action == "auth.passkey.clone_warning" {
+			cloneEvents = append(cloneEvents, evt)
+		}
+	})
+
+	now := dbx.NowUTC()
+	uid := uuid.New()
+	if _, err := d.Exec(ctx, `
+		INSERT INTO users (id, email, display_name, role, is_active, settings_json, created_at, updated_at)
+		VALUES ($1, 'clone@bryfo.example', 'Clone Test', 'member', TRUE, '{}', $2, $2)
+	`, uid, now); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+
+	authDev := newVirtualAuthenticator(t, rpID, origin)
+	authDev.signCount = 5
+
+	regID, regOpts, err := svc.BeginPasskeyRegistration(ctx, uid, false)
+	if err != nil {
+		t.Fatalf("BeginPasskeyRegistration: %v", err)
+	}
+	regJSON := authDev.buildRegistrationJSON(t, base64.RawURLEncoding.EncodeToString(regOpts.Challenge))
+	rec, err := svc.FinishPasskeyRegistration(ctx, uid, regID, "Primary Key", regJSON)
+	if err != nil {
+		t.Fatalf("FinishPasskeyRegistration: %v", err)
+	}
+
+	// Duplicate credential_id insert maps to ErrPasskeyAlreadyExists (409).
+	dupID, dupOpts, err := svc.BeginPasskeyRegistration(ctx, uid, false)
+	if err != nil {
+		t.Fatalf("BeginPasskeyRegistration dup: %v", err)
+	}
+	dupJSON := authDev.buildRegistrationJSON(t, base64.RawURLEncoding.EncodeToString(dupOpts.Challenge))
+	if _, err := svc.FinishPasskeyRegistration(ctx, uid, dupID, "Dup Key", dupJSON); !errors.Is(err, ErrPasskeyAlreadyExists) {
+		t.Fatalf("expected ErrPasskeyAlreadyExists, got %v", err)
+	}
+
+	// Trigger CloneWarning by regressing signCount from 5 to 2 (buildAssertionJSON increments to 3).
+	authDev.signCount = 2
+	loginID, loginOpts, err := svc.BeginPasskeyLogin(ctx, "203.0.113.10")
+	if err != nil {
+		t.Fatalf("BeginPasskeyLogin: %v", err)
+	}
+	assertJSON := authDev.buildAssertionJSON(t, base64.RawURLEncoding.EncodeToString(loginOpts.Challenge), uid[:])
+	if _, _, err := svc.FinishPasskeyLogin(ctx, loginID, assertJSON, "203.0.113.10", "CloneBrowser/1.0"); err != nil {
+		t.Fatalf("FinishPasskeyLogin with lower signCount: %v", err)
+	}
+	if len(cloneEvents) != 1 {
+		t.Fatalf("expected 1 auth.passkey.clone_warning event, got %d", len(cloneEvents))
+	}
+	evt := cloneEvents[0]
+	if evt.TargetID != rec.ID.String() || evt.IPAddress != "203.0.113.10" || evt.Metadata["credential_id"] != rec.CredentialID || evt.Metadata["user_id"] != uid.String() {
+		t.Fatalf("unexpected clone_warning event: %+v", evt)
+	}
+
+	// StandardAuditActions must include all passkey audit events.
+	actionSet := make(map[string]bool, len(StandardAuditActions))
+	for _, a := range StandardAuditActions {
+		actionSet[a] = true
+	}
+	for _, want := range []string{
+		"auth.passkey.registered",
+		"auth.passkey.renamed",
+		"auth.passkey.deleted",
+		"auth.passkey.clone_warning",
+	} {
+		if !actionSet[want] {
+			t.Fatalf("StandardAuditActions missing %q", want)
+		}
+	}
+
+	// Origin & local mode guards.
+	localSvc := NewServiceWithDB(d, nil, kr, &config.Config{
+		DeploymentMode: "local",
+		AppPublicURL:   "http://127.0.0.1:8080",
+	}, nil)
+	defer localSvc.Stop()
+	if localSvc.IsWebAuthnAvailable() {
+		t.Fatal("expected IsWebAuthnAvailable=false in local mode")
+	}
+	if _, _, err := localSvc.BeginPasskeyLogin(ctx, "127.0.0.1"); !errors.Is(err, ErrFeatureUnavailableInLocalMode) {
+		t.Fatalf("expected ErrFeatureUnavailableInLocalMode in local mode, got %v", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		cfg  *config.Config
+		want bool
+	}{
+		{
+			name: "127.0.0.1 app url incompatible with localhost rp_id",
+			cfg:  &config.Config{DeploymentMode: "self_hosted", AppPublicURL: "http://127.0.0.1:8080"},
+			want: false,
+		},
+		{
+			name: "explicit localhost rp_id paired with 127.0.0.1 origin",
+			cfg:  &config.Config{DeploymentMode: "self_hosted", WebAuthnRPID: "localhost", WebAuthnRPOrigins: []string{"http://127.0.0.1:8080"}},
+			want: false,
+		},
+		{
+			name: "mismatched domain origin",
+			cfg:  &config.Config{DeploymentMode: "self_hosted", WebAuthnRPID: "example.com", WebAuthnRPOrigins: []string{"https://other.com"}},
+			want: false,
+		},
+		{
+			name: "http localhost valid",
+			cfg:  &config.Config{DeploymentMode: "self_hosted", AppPublicURL: "http://localhost:8080"},
+			want: true,
+		},
+		{
+			name: "subdomain matches rp_id",
+			cfg:  &config.Config{DeploymentMode: "self_hosted", WebAuthnRPID: "bryfo.example", WebAuthnRPOrigins: []string{"https://mail.bryfo.example"}},
+			want: true,
+		},
+	} {
+		s := NewServiceWithDB(d, nil, kr, tc.cfg, nil)
+		got := s.IsWebAuthnAvailable()
+		s.Stop()
+		if got != tc.want {
+			t.Fatalf("%s: IsWebAuthnAvailable() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	ipSvc := NewServiceWithDB(d, nil, kr, &config.Config{
+		DeploymentMode: "self_hosted",
+		AppPublicURL:   "http://127.0.0.1:8080",
+	}, nil)
+	defer ipSvc.Stop()
+	if _, _, err := ipSvc.BeginPasskeyLogin(ctx, "127.0.0.1"); !errors.Is(err, ErrWebAuthnUnavailable) {
+		t.Fatalf("expected ErrWebAuthnUnavailable for 127.0.0.1 origin, got %v", err)
 	}
 }

@@ -51,39 +51,40 @@ const (
 )
 
 var (
-	ErrInvalidCredentials       = errors.New("invalid email or password")
-	ErrRateLimited              = errors.New("too many login attempts, please retry later")
-	ErrInvalidInvite            = errors.New("invalid, expired, or exhausted invite code")
-	ErrEmailExists              = errors.New("email already registered")
-	ErrUserDisabled             = errors.New("user account is disabled")
-	ErrUserNotFound             = errors.New("user not found")
-	ErrCannotDisableSelf        = errors.New("cannot disable your own account")
-	ErrCannotDemoteSelf         = errors.New("cannot demote your own admin account")
-	ErrInvalidRole              = errors.New("invalid user role (expected admin or member)")
-	ErrWeakPassword             = errors.New("password must be at least 8 characters")
-	ErrTOTPRequired             = errors.New("totp verification code required")
-	ErrInvalidTOTP              = errors.New("invalid totp verification code")
-	ErrTOTPReplayed             = errors.New("totp verification code already used")
-	ErrTOTPAlreadyEnabled       = errors.New("totp is already enabled; disable it first before reconfiguring")
-	ErrTOTPNotEnabled           = errors.New("totp is not enabled")
-	ErrTOTPPendingNotFound      = errors.New("no pending totp setup found or setup expired")
-	ErrOIDCEmailNotVerified     = errors.New("oidc provider did not verify this email address")
-	ErrOIDCAutoRegisterDisabled = errors.New("automatic oidc registration is disabled; please request an invite from an administrator")
-	ErrOIDCLinkRequiresLogin    = errors.New("existing password account requires signing in locally before linking oidc")
-	ErrOIDCTOTPChallengeInvalid = fmt.Errorf("%w: invalid or expired oidc totp challenge", ErrInvalidCredentials)
-	ErrDesktopTicketInvalid     = fmt.Errorf("%w: invalid or expired desktop auth ticket", ErrInvalidCredentials)
-	ErrDesktopPKCEInvalid       = errors.New("invalid PKCE code challenge or verifier")
-	ErrEmergencyReadOnly        = errors.New("site is currently in emergency read-only mode")
-	ErrAPITokenNotFound         = errors.New("api token not found")
-	ErrSessionNotFound          = errors.New("user session not found")
-	ErrIPBlocked                = errors.New("ip address is blocked by security policy")
-	ErrEmailDomainBlocked       = errors.New("email domain is not allowed")
-	ErrInvalidBlockTarget       = errors.New("invalid blocklist target")
-	ErrBlocklistNotFound        = errors.New("blocklist entry not found")
-	ErrStepUpReauthRequired     = errors.New("recent oidc sign-in within 5 minutes or enabled totp is required for step-up")
-	ErrSoleAdmin                = errors.New("cannot delete or disable the last active administrator")
-	ErrOIDCStateMismatch        = errors.New("oidc state browser binding mismatch")
-	ErrInvalidDisplayName       = errors.New("display name must not exceed 64 characters or contain control characters")
+	ErrInvalidCredentials            = errors.New("invalid email or password")
+	ErrRateLimited                   = errors.New("too many login attempts, please retry later")
+	ErrInvalidInvite                 = errors.New("invalid, expired, or exhausted invite code")
+	ErrEmailExists                   = errors.New("email already registered")
+	ErrUserDisabled                  = errors.New("user account is disabled")
+	ErrUserNotFound                  = errors.New("user not found")
+	ErrCannotDisableSelf             = errors.New("cannot disable your own account")
+	ErrCannotDemoteSelf              = errors.New("cannot demote your own admin account")
+	ErrInvalidRole                   = errors.New("invalid user role (expected admin or member)")
+	ErrWeakPassword                  = errors.New("password must be at least 8 characters")
+	ErrTOTPRequired                  = errors.New("totp verification code required")
+	ErrInvalidTOTP                   = errors.New("invalid totp verification code")
+	ErrTOTPReplayed                  = errors.New("totp verification code already used")
+	ErrTOTPAlreadyEnabled            = errors.New("totp is already enabled; disable it first before reconfiguring")
+	ErrTOTPNotEnabled                = errors.New("totp is not enabled")
+	ErrTOTPPendingNotFound           = errors.New("no pending totp setup found or setup expired")
+	ErrOIDCEmailNotVerified          = errors.New("oidc provider did not verify this email address")
+	ErrOIDCAutoRegisterDisabled      = errors.New("automatic oidc registration is disabled; please request an invite from an administrator")
+	ErrOIDCLinkRequiresLogin         = errors.New("existing password account requires signing in locally before linking oidc")
+	ErrOIDCTOTPChallengeInvalid      = fmt.Errorf("%w: invalid or expired oidc totp challenge", ErrInvalidCredentials)
+	ErrDesktopTicketInvalid          = fmt.Errorf("%w: invalid or expired desktop auth ticket", ErrInvalidCredentials)
+	ErrDesktopPKCEInvalid            = errors.New("invalid PKCE code challenge or verifier")
+	ErrEmergencyReadOnly             = errors.New("site is currently in emergency read-only mode")
+	ErrAPITokenNotFound              = errors.New("api token not found")
+	ErrSessionNotFound               = errors.New("user session not found")
+	ErrIPBlocked                     = errors.New("ip address is blocked by security policy")
+	ErrEmailDomainBlocked            = errors.New("email domain is not allowed")
+	ErrInvalidBlockTarget            = errors.New("invalid blocklist target")
+	ErrBlocklistNotFound             = errors.New("blocklist entry not found")
+	ErrStepUpReauthRequired          = errors.New("recent oidc sign-in within 5 minutes or enabled totp is required for step-up")
+	ErrSoleAdmin                     = errors.New("cannot delete or disable the last active administrator")
+	ErrOIDCStateMismatch             = errors.New("oidc state browser binding mismatch")
+	ErrInvalidDisplayName            = errors.New("display name must not exceed 64 characters or contain control characters")
+	ErrFeatureUnavailableInLocalMode = errors.New("feature unavailable in local mode")
 )
 
 const OIDCStateCookieName = "bryfo_oidc_state"
@@ -226,9 +227,12 @@ type Service struct {
 	cookieSecure  bool
 	logger        *slog.Logger
 
-	localSessMu   sync.RWMutex
-	localSessions map[string]*localSessionEntry
-	passkeyKV     *localbus.KV
+	localSessMu      sync.RWMutex
+	localSessions    map[string]*localSessionEntry
+	passkeyKV        *localbus.KV
+	passkeySweepOnce sync.Once
+	passkeyStopOnce  sync.Once
+	passkeyStopCh    chan struct{}
 
 	// 测试钩子与运行时扩展回调
 	userStateFetcher     func(ctx context.Context, userID uuid.UUID) (*cachedUserState, error)
@@ -294,6 +298,7 @@ func NewService(db *pgxpool.Pool, rdb *redis.Client, keyring *crypto.KeyRing, cf
 		logger:          logger,
 		localSessions:   make(map[string]*localSessionEntry),
 		passkeyKV:       localbus.NewKV(),
+		passkeyStopCh:   make(chan struct{}),
 		memBlocklist:    make(map[uuid.UUID]BlocklistEntry),
 		memSessTouch:    make(map[string]sessTouchEntry),
 		memUserActTouch: make(map[uuid.UUID]time.Time),
@@ -366,6 +371,30 @@ func (s *Service) effectiveSettingsStore() *settings.Store {
 
 func (s *Service) isCloudMode() bool {
 	return s != nil && s.cfg != nil && s.cfg.IsCloud()
+}
+
+// IsLocal reports whether the auth service is running in single-user desktop local mode.
+func (s *Service) IsLocal() bool {
+	return s != nil && s.cfg != nil && s.cfg.IsLocal()
+}
+
+func (s *Service) startPasskeySweeper() {
+	if s == nil || s.passkeyKV == nil || s.passkeyStopCh == nil {
+		return
+	}
+	s.passkeySweepOnce.Do(func() {
+		s.passkeyKV.StartSweeper(s.passkeyStopCh)
+	})
+}
+
+// Stop releases background goroutines owned by Service (such as the in-memory passkey challenge sweeper).
+func (s *Service) Stop() {
+	if s == nil || s.passkeyStopCh == nil {
+		return
+	}
+	s.passkeyStopOnce.Do(func() {
+		close(s.passkeyStopCh)
+	})
 }
 
 func (s *Service) safeHTTPClient(timeout time.Duration) *http.Client {
@@ -567,6 +596,9 @@ func (s *Service) RegisterWithInvite(ctx context.Context, email, displayName, pa
 	}
 	if err := ValidatePassword(password); err != nil {
 		return nil, nil, err
+	}
+	if s.db == nil {
+		return nil, nil, ErrFeatureUnavailableInLocalMode
 	}
 	passHash, err := crypto.HashPassword(password)
 	if err != nil {
@@ -790,7 +822,7 @@ func (s *Service) IsSoleActiveAdmin(ctx context.Context, userID uuid.UUID) (bool
 // DeleteUserCascade 事务级联注销账号并吊销全量会话/Token，同时在级联删除前收集所有附件与邮件原文的 blob_key 供调用方清理引用计数。
 func (s *Service) DeleteUserCascade(ctx context.Context, userID uuid.UUID) ([]string, error) {
 	if s.db == nil {
-		return nil, fmt.Errorf("auth.DeleteUserCascade: database unavailable")
+		return nil, ErrFeatureUnavailableInLocalMode
 	}
 	if userID == uuid.Nil {
 		return nil, ErrUserNotFound
@@ -925,12 +957,13 @@ func (s *Service) ChangePasswordWithIP(ctx context.Context, userID uuid.UUID, cu
 	if err := ValidatePassword(newPassword); err != nil {
 		return err
 	}
-	if s.db == nil {
-		return fmt.Errorf("auth.ChangePassword: database unavailable")
+	cdb := s.coreDB()
+	if cdb == nil {
+		return ErrFeatureUnavailableInLocalMode
 	}
 	var passHash *string
-	err := s.db.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&passHash)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := cdb.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&passHash)
+	if dbx.IsNoRows(err) {
 		return ErrUserNotFound
 	}
 	if err != nil {
@@ -947,7 +980,7 @@ func (s *Service) ChangePasswordWithIP(ctx context.Context, userID uuid.UUID, cu
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(ctx, `UPDATE users SET password_hash = $1, updated_at = now() WHERE id = $2`, newHash, userID); err != nil {
+	if _, err := cdb.Exec(ctx, `UPDATE users SET password_hash = $1, updated_at = $2 WHERE id = $3`, newHash, dbx.NowUTC(), userID); err != nil {
 		return fmt.Errorf("auth.ChangePassword: update password: %w", err)
 	}
 	_, _ = s.RevokeOtherUserSessionsWithReason(ctx, userID, currentSID, "password_changed")
@@ -969,7 +1002,7 @@ func (s *Service) AdminSetUserStatus(ctx context.Context, adminID, targetUserID 
 		return nil, ErrCannotDisableSelf
 	}
 	if s.db == nil {
-		return nil, fmt.Errorf("auth.AdminSetUserStatus: database unavailable")
+		return nil, ErrFeatureUnavailableInLocalMode
 	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -1023,7 +1056,7 @@ func (s *Service) AdminSetUserRole(ctx context.Context, adminID, targetUserID uu
 		return nil, ErrCannotDemoteSelf
 	}
 	if s.db == nil {
-		return nil, fmt.Errorf("auth.AdminSetUserRole: database unavailable")
+		return nil, ErrFeatureUnavailableInLocalMode
 	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -1098,6 +1131,9 @@ func (s *Service) refreshUserRedisSessionsRole(ctx context.Context, userID uuid.
 
 // AdminResetPassword 管理员重置指定用户密码并强制踢出全部会话与吊销全部 MCP api_tokens。
 func (s *Service) AdminResetPassword(ctx context.Context, targetUserID uuid.UUID, newPassword string) error {
+	if s.db == nil {
+		return ErrFeatureUnavailableInLocalMode
+	}
 	if err := ValidatePassword(newPassword); err != nil {
 		return err
 	}
@@ -1120,6 +1156,9 @@ func (s *Service) AdminResetPassword(ctx context.Context, targetUserID uuid.UUID
 
 // AdminRevokeUserSessions 管理员强制踢出指定用户全部会话。
 func (s *Service) AdminRevokeUserSessions(ctx context.Context, targetUserID uuid.UUID) (int, error) {
+	if s.db == nil {
+		return 0, ErrFeatureUnavailableInLocalMode
+	}
 	var exists bool
 	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)`, targetUserID).Scan(&exists); err != nil {
 		return 0, fmt.Errorf("auth.AdminRevokeUserSessions: %w", err)
@@ -1135,7 +1174,7 @@ func (s *Service) AdminRevokeUserSessions(ctx context.Context, targetUserID uuid
 // AdminCreateUser 管理员直接在后台创建新用户（支持显式指定角色与邮箱已验证状态）。
 func (s *Service) AdminCreateUser(ctx context.Context, email, displayName, password, role string, emailVerified bool) (*User, error) {
 	if s.db == nil {
-		return nil, fmt.Errorf("auth.AdminCreateUser: database unavailable")
+		return nil, ErrFeatureUnavailableInLocalMode
 	}
 	email = strings.ToLower(strings.TrimSpace(email))
 	if email == "" || !strings.Contains(email, "@") || strings.ContainsAny(email, " \r\n\t\x00") {
@@ -1184,7 +1223,7 @@ func (s *Service) AdminCreateUser(ctx context.Context, email, displayName, passw
 // AdminSetEmailVerified 管理员人工设置或撤销目标用户的邮箱验证状态。
 func (s *Service) AdminSetEmailVerified(ctx context.Context, targetUID uuid.UUID, verified bool) error {
 	if s.db == nil {
-		return fmt.Errorf("auth.AdminSetEmailVerified: database unavailable")
+		return ErrFeatureUnavailableInLocalMode
 	}
 	if targetUID == uuid.Nil {
 		return ErrUserNotFound
@@ -1212,6 +1251,9 @@ func (s *Service) AdminRevokeUserSessionByHash(ctx context.Context, targetUID uu
 }
 
 func (s *Service) CreateInvite(ctx context.Context, creatorID uuid.UUID, maxUses int, expiresInHours int) (string, *Invite, error) {
+	if s.db == nil {
+		return "", nil, ErrFeatureUnavailableInLocalMode
+	}
 	if maxUses <= 0 {
 		maxUses = 1
 	}
@@ -1245,6 +1287,9 @@ func (s *Service) CreateInvite(ctx context.Context, creatorID uuid.UUID, maxUses
 }
 
 func (s *Service) ListInvites(ctx context.Context) ([]Invite, error) {
+	if s.db == nil {
+		return nil, ErrFeatureUnavailableInLocalMode
+	}
 	rows, err := s.db.Query(ctx, `
 		SELECT id, code_hint, max_uses, used_count, expires_at, revoked_at, created_at
 		FROM invite_codes
@@ -1268,6 +1313,9 @@ func (s *Service) ListInvites(ctx context.Context) ([]Invite, error) {
 }
 
 func (s *Service) RevokeInvite(ctx context.Context, inviteID uuid.UUID) error {
+	if s.db == nil {
+		return ErrFeatureUnavailableInLocalMode
+	}
 	_, err := s.db.Exec(ctx, `UPDATE invite_codes SET revoked_at = now() WHERE id = $1`, inviteID)
 	if err != nil {
 		return fmt.Errorf("auth.RevokeInvite(%s): %w", inviteID, err)
@@ -1276,6 +1324,9 @@ func (s *Service) RevokeInvite(ctx context.Context, inviteID uuid.UUID) error {
 }
 
 func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
+	if s.db == nil {
+		return nil, ErrFeatureUnavailableInLocalMode
+	}
 	rows, err := s.db.Query(ctx, `
 		SELECT id, email, display_name, role, totp_enabled, (COALESCE(password_hash, '') <> ''), is_active, COALESCE(screener_enabled, FALSE), settings_json, tos_version, tos_accepted_at, created_at
 		FROM users
@@ -1305,7 +1356,7 @@ func escapeILIKEPattern(raw string) string {
 // ListUsersPaginated 管理后台富用户分页检索：支持邮箱/昵称模糊匹配，返回套餐、点数余额、邮箱连接数、存储用量与最近活跃时间。
 func (s *Service) ListUsersPaginated(ctx context.Context, filter AdminUserFilter) ([]AdminUserSummary, int, error) {
 	if s.db == nil {
-		return nil, 0, fmt.Errorf("auth.ListUsersPaginated: database unavailable")
+		return nil, 0, ErrFeatureUnavailableInLocalMode
 	}
 	limit := filter.Limit
 	if limit <= 0 {

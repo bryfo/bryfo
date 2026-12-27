@@ -33,7 +33,10 @@ const (
 
 var (
 	ErrPasskeyNotFound          = errors.New("passkey credential not found")
+	ErrPasskeyAlreadyExists     = errors.New("passkey credential already registered")
+	ErrPasskeyLastFactor        = errors.New("cannot delete the last sign-in method")
 	ErrNoPasskeysRegistered     = errors.New("no passkeys registered for this account")
+	ErrWebAuthnUnavailable      = errors.New("webauthn is not available for the configured relying party and origin")
 	ErrPasskeyChallengeInvalid  = fmt.Errorf("%w: invalid or expired passkey challenge", ErrInvalidCredentials)
 	ErrPasskeyOwnershipMismatch = fmt.Errorf("%w: passkey does not belong to current user", ErrInvalidCredentials)
 	ErrInvalidPasskeyName       = errors.New("passkey name must be 1-64 characters without control characters")
@@ -206,24 +209,6 @@ func (s *Service) ResolveWebAuthnRP() (rpID string, rpDisplayName string, rpOrig
 						rpID = host
 					}
 				}
-				// Allow localhost counterpart when running locally on 127.0.0.1
-				if host == "127.0.0.1" {
-					port := u.Port()
-					localOrigin := u.Scheme + "://localhost"
-					if port != "" {
-						localOrigin += ":" + port
-					}
-					found := false
-					for _, o := range rpOrigins {
-						if strings.EqualFold(o, localOrigin) {
-							found = true
-							break
-						}
-					}
-					if !found {
-						rpOrigins = append(rpOrigins, localOrigin)
-					}
-				}
 			}
 		}
 	}
@@ -236,7 +221,54 @@ func (s *Service) ResolveWebAuthnRP() (rpID string, rpDisplayName string, rpOrig
 	return rpID, rpDisplayName, rpOrigins
 }
 
+func isOriginCompatibleWithRPID(originStr, rpID string) bool {
+	rpID = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(rpID), "."))
+	if rpID == "" || net.ParseIP(strings.Trim(rpID, "[]")) != nil {
+		return false
+	}
+	u, err := url.Parse(strings.TrimSpace(originStr))
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(u.Hostname()), "."))
+	if host == "" || net.ParseIP(strings.Trim(host, "[]")) != nil {
+		return false
+	}
+	if scheme != "https" && host != "localhost" {
+		return false
+	}
+	return host == rpID || strings.HasSuffix(host, "."+rpID)
+}
+
+// IsWebAuthnAvailable reports whether WebAuthn/Passkeys can operate under the current
+// deployment mode and configured RP ID / allowed origins.
+func (s *Service) IsWebAuthnAvailable() bool {
+	if s == nil || s.IsLocal() {
+		return false
+	}
+	rpID, _, rpOrigins := s.ResolveWebAuthnRP()
+	if len(rpOrigins) == 0 {
+		return false
+	}
+	for _, o := range rpOrigins {
+		if !isOriginCompatibleWithRPID(o, rpID) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Service) buildWebAuthn() (*webauthn.WebAuthn, error) {
+	if s.IsLocal() {
+		return nil, ErrFeatureUnavailableInLocalMode
+	}
+	if !s.IsWebAuthnAvailable() {
+		return nil, ErrWebAuthnUnavailable
+	}
 	rpID, rpName, rpOrigins := s.ResolveWebAuthnRP()
 	return webauthn.New(&webauthn.Config{
 		RPDisplayName: rpName,
@@ -277,6 +309,7 @@ func (s *Service) storePasskeyChallenge(ctx context.Context, st passkeyChallenge
 	if s.passkeyKV == nil {
 		return "", fmt.Errorf("auth.passkey: challenge store unavailable")
 	}
+	s.startPasskeySweeper()
 	s.passkeyKV.Set(key, payload, passkeyChallengeTTL)
 	return challengeID, nil
 }
@@ -325,6 +358,29 @@ func (s *Service) CheckPasskeyRateLimit(ctx context.Context, ip string) error {
 		return nil
 	}
 	if s.rateIncr(ctx, "rl:passkey:ip:"+ip, passkeyIPRateLimitWindow) > passkeyIPRateLimitMax {
+		return ErrRateLimited
+	}
+	return nil
+}
+
+// CheckPasskeyActionRateLimit enforces a Redis-backed (with bounded in-memory fallback)
+// per-user/IP rate limit for authenticated passkey ceremony endpoints.
+func (s *Service) CheckPasskeyActionRateLimit(ctx context.Context, action string, userID uuid.UUID, ip string, limit int, window time.Duration) error {
+	if s == nil || limit <= 0 || window <= 0 {
+		return nil
+	}
+	actor := strings.TrimSpace(ip)
+	if userID != uuid.Nil {
+		actor = userID.String()
+	}
+	if actor == "" {
+		actor = ClientIPFromContext(ctx)
+	}
+	if actor == "" {
+		actor = "anonymous"
+	}
+	key := "rl:passkey:" + strings.TrimSpace(action) + ":" + actor
+	if s.rateIncr(ctx, key, window) > limit {
 		return ErrRateLimited
 	}
 	return nil
@@ -558,18 +614,64 @@ func (s *Service) RenamePasskey(ctx context.Context, userID, passkeyID uuid.UUID
 	return nil, ErrPasskeyNotFound
 }
 
-// DeletePasskey removes a registered passkey owned by userID.
+// DeletePasskey removes a registered passkey owned by userID after verifying that deleting it
+// will not leave the account with zero sign-in methods.
 func (s *Service) DeletePasskey(ctx context.Context, userID, passkeyID uuid.UUID) error {
 	cdb := s.coreDB()
 	if cdb == nil {
 		return fmt.Errorf("auth.DeletePasskey: database unavailable")
 	}
-	tag, err := cdb.Exec(ctx, `DELETE FROM user_passkeys WHERE id = $1 AND user_id = $2`, passkeyID, userID)
+	tx, err := cdb.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("auth.DeletePasskey: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Lock user row on PostgreSQL to serialize concurrent passkey deletions.
+	var passHash *string
+	lockSQL := `SELECT password_hash FROM users WHERE id = $1`
+	if !cdb.Dialect().IsSQLite() {
+		lockSQL += ` FOR UPDATE`
+	}
+	if err := tx.QueryRow(ctx, lockSQL, userID).Scan(&passHash); err != nil {
+		if dbx.IsNoRows(err) {
+			return ErrUserNotFound
+		}
+		return fmt.Errorf("auth.DeletePasskey: load user: %w", err)
+	}
+
+	var exists int
+	if err := tx.QueryRow(ctx, `SELECT 1 FROM user_passkeys WHERE id = $1 AND user_id = $2`, passkeyID, userID).Scan(&exists); err != nil {
+		if dbx.IsNoRows(err) {
+			return ErrPasskeyNotFound
+		}
+		return fmt.Errorf("auth.DeletePasskey: check passkey: %w", err)
+	}
+
+	hasPassword := passHash != nil && strings.TrimSpace(*passHash) != ""
+	var otherPasskeys int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM user_passkeys WHERE user_id = $1 AND id <> $2`, userID, passkeyID).Scan(&otherPasskeys); err != nil {
+		return fmt.Errorf("auth.DeletePasskey: count other passkeys: %w", err)
+	}
+	hasOIDC := false
+	if !cdb.Dialect().IsSQLite() {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_identities WHERE user_id = $1)`, userID).Scan(&hasOIDC); err != nil {
+			return fmt.Errorf("auth.DeletePasskey: check oidc identity: %w", err)
+		}
+	}
+	if otherPasskeys == 0 && !hasPassword && !hasOIDC {
+		return ErrPasskeyLastFactor
+	}
+
+	tag, err := tx.Exec(ctx, `DELETE FROM user_passkeys WHERE id = $1 AND user_id = $2`, passkeyID, userID)
 	if err != nil {
 		return fmt.Errorf("auth.DeletePasskey: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrPasskeyNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("auth.DeletePasskey: commit: %w", err)
 	}
 	return nil
 }
@@ -681,6 +783,9 @@ func (s *Service) FinishPasskeyRegistration(ctx context.Context, userID uuid.UUI
 		json.RawMessage(transportsRaw), int64(cred.Authenticator.SignCount),
 		cred.Authenticator.CloneWarning, cred.Flags.BackupEligible, cred.Flags.BackupState, now)
 	if err != nil {
+		if dbx.IsUniqueViolation(err) {
+			return nil, ErrPasskeyAlreadyExists
+		}
 		return nil, fmt.Errorf("auth.FinishPasskeyRegistration: insert: %w", err)
 	}
 
@@ -783,6 +888,26 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, challengeID string, ra
 	}
 
 	s.updatePasskeyUsage(ctx, credIDB64, validatedCred)
+	if validatedCred != nil && validatedCred.Authenticator.CloneWarning {
+		uid := waUser.user.ID
+		s.RecordAudit(ctx, AuditEvent{
+			ActorUserID: &uid,
+			ActorEmail:  waUser.user.Email,
+			Action:      "auth.passkey.clone_warning",
+			TargetType:  "passkey",
+			TargetID:    stored.ID.String(),
+			IPAddress:   clientIP,
+			UserAgent:   userAgent,
+			Status:      "failure",
+			Metadata: map[string]any{
+				"credential_id": credIDB64,
+				"user_id":       uid.String(),
+				"ip":            clientIP,
+				"sign_count":    validatedCred.Authenticator.SignCount,
+				"context":       "login",
+			},
+		})
+	}
 	s.checkAdminNewIPLoginBeforeSession(ctx, waUser.user, clientIP, "passkey")
 	sess, err := s.createSessionWithMeta(ctx, waUser.user, clientIP, userAgent, "passkey")
 	if err != nil {
@@ -810,7 +935,7 @@ func (s *Service) BeginPasskeyStepUp(ctx context.Context, userID uuid.UUID, sess
 	}
 	assertion, sessData, err := wa.BeginLogin(
 		waUser,
-		webauthn.WithUserVerification(protocol.VerificationPreferred),
+		webauthn.WithUserVerification(protocol.VerificationRequired),
 	)
 	if err != nil {
 		return "", nil, fmt.Errorf("auth.BeginPasskeyStepUp: %w", err)
@@ -889,6 +1014,26 @@ func (s *Service) FinishPasskeyStepUp(ctx context.Context, userID uuid.UUID, ses
 	}
 
 	s.updatePasskeyUsage(ctx, credIDB64, validatedCred)
+	if validatedCred != nil && validatedCred.Authenticator.CloneWarning {
+		uid := waUser.user.ID
+		s.RecordAudit(ctx, AuditEvent{
+			ActorUserID: &uid,
+			ActorEmail:  waUser.user.Email,
+			Action:      "auth.passkey.clone_warning",
+			TargetType:  "passkey",
+			TargetID:    stored.ID.String(),
+			IPAddress:   clientIP,
+			UserAgent:   UserAgentFromContext(ctx),
+			Status:      "failure",
+			Metadata: map[string]any{
+				"credential_id": credIDB64,
+				"user_id":       uid.String(),
+				"ip":            clientIP,
+				"sign_count":    validatedCred.Authenticator.SignCount,
+				"context":       "step_up",
+			},
+		})
+	}
 	s.rateDel(ctx, failKey)
 	return s.mintStepUpToken(ctx, userID, sessionID)
 }

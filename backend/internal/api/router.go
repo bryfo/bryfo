@@ -66,6 +66,7 @@ type Server struct {
 	dbxDB          dbx.DB
 	rdb            *redis.Client
 	isShuttingDown func() bool
+	localShutdown  func()
 	webDistDir     string
 	logger         *slog.Logger
 
@@ -73,6 +74,18 @@ type Server struct {
 	ipBlockAuditDedup map[string]time.Time
 	idorScanMu        sync.Mutex
 	idorScanWindows   map[string]*idorActorWindow
+}
+
+// WithLocalShutdown registers a loopback-authenticated graceful shutdown hook
+// used by the desktop sidecar in DEPLOYMENT_MODE=local.
+func WithLocalShutdown(fn func()) RouterOption {
+	return func(s *Server) {
+		s.localShutdown = fn
+	}
+}
+
+func (s *Server) isLocalMode() bool {
+	return s != nil && s.authSvc != nil && s.authSvc.Config() != nil && s.authSvc.Config().IsLocal()
 }
 
 func (s *Server) withAdminStepUp(next http.Handler) http.Handler {
@@ -221,6 +234,7 @@ func NewRouter(
 			r.Post("/auth/oidc/totp", s.handleOIDCTOTP)
 			r.Post("/auth/desktop/exchange", s.handleDesktopOIDCExchange)
 			r.Post("/auth/local/bootstrap", s.handleLocalBootstrap)
+			r.Post("/auth/local/shutdown", s.handleLocalShutdown)
 			s.registerPublicPasskeyRoutes(r)
 		})
 
@@ -418,6 +432,10 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 	case "local":
 		siteName = "Bryfo Local"
 	}
+	passkeysEnabled := false
+	if s.authSvc != nil && !s.isLocalMode() {
+		passkeysEnabled = s.authSvc.IsWebAuthnAvailable()
+	}
 	writeJSON(w, http.StatusOK, struct {
 		auth.AuthProvidersInfo
 		PasskeysEnabled             bool                `json:"passkeys_enabled"`
@@ -438,7 +456,7 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 		MaintenanceBanner           string              `json:"maintenance_banner"`
 	}{
 		AuthProvidersInfo: info,
-		PasskeysEnabled:   true,
+		PasskeysEnabled:   passkeysEnabled,
 		SiteName:          siteName,
 		ServerVersion:     ServerVersion,
 		DesktopCapabilities: DesktopCapabilities{
@@ -482,6 +500,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		s.recordAuditWithActor(r, nil, emailNorm, "auth.login", "session", "", "failure", map[string]any{"reason": err.Error()})
 		switch {
+		case errors.Is(err, auth.ErrFeatureUnavailableInLocalMode):
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
 		case errors.Is(err, auth.ErrIPBlocked):
 			writeAPIError(w, http.StatusForbidden, "IP_BLOCKED", err.Error(), nil)
 		case errors.Is(err, auth.ErrTOTPReplayed):
@@ -561,6 +581,8 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		emailNorm := strings.ToLower(strings.TrimSpace(body.Email))
 		switch {
+		case errors.Is(err, auth.ErrFeatureUnavailableInLocalMode):
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
 		case errors.Is(err, auth.ErrIPBlocked):
 			writeAPIError(w, http.StatusForbidden, "IP_BLOCKED", err.Error(), nil)
 		case errors.Is(err, auth.ErrEmailDomainBlocked):
@@ -659,6 +681,10 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 		challenge := strings.TrimSpace(r.URL.Query().Get("code_challenge"))
 		redirectURL, bindingToken, err := s.authSvc.StartOIDCDesktopSession(r.Context(), challenge)
 		if err != nil {
+			if errors.Is(err, auth.ErrFeatureUnavailableInLocalMode) {
+				writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
+				return
+			}
 			if errors.Is(err, auth.ErrDesktopPKCEInvalid) {
 				writeAPIError(w, http.StatusBadRequest, "INVALID_PKCE", err.Error(), nil)
 				return
@@ -672,6 +698,10 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	}
 	redirectURL, bindingToken, err := s.authSvc.StartOIDCSession(r.Context())
 	if err != nil {
+		if errors.Is(err, auth.ErrFeatureUnavailableInLocalMode) {
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
+			return
+		}
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -714,6 +744,10 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		RequireStateCookie: true,
 	})
 	if err != nil {
+		if errors.Is(err, auth.ErrFeatureUnavailableInLocalMode) {
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
+			return
+		}
 		if pol.InviteAndOIDCRegisterPaused && errors.Is(err, auth.ErrOIDCAutoRegisterDisabled) {
 			s.recordAuditWithActor(r, nil, "", "auth.register", "user", "", "failure", map[string]any{"method": "oidc", "reason": "registration_paused"})
 			writeAPIError(w, http.StatusServiceUnavailable, "REGISTRATION_PAUSED", "new account registration is temporarily paused by administrator", nil)
@@ -795,6 +829,8 @@ func (s *Server) handleDesktopOIDCExchange(w http.ResponseWriter, r *http.Reques
 			"reason": err.Error(),
 		})
 		switch {
+		case errors.Is(err, auth.ErrFeatureUnavailableInLocalMode):
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
 		case errors.Is(err, auth.ErrIPBlocked):
 			writeAPIError(w, http.StatusForbidden, "IP_BLOCKED", err.Error(), nil)
 		case errors.Is(err, auth.ErrUserDisabled):
@@ -857,6 +893,8 @@ func (s *Server) handleOIDCTOTP(w http.ResponseWriter, r *http.Request) {
 			"reason": err.Error(),
 		})
 		switch {
+		case errors.Is(err, auth.ErrFeatureUnavailableInLocalMode):
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
 		case errors.Is(err, auth.ErrIPBlocked):
 			writeAPIError(w, http.StatusForbidden, "IP_BLOCKED", err.Error(), nil)
 		case errors.Is(err, auth.ErrRateLimited):
@@ -936,15 +974,49 @@ func (s *Server) handleLocalBootstrap(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": user})
 }
 
+// handleLocalShutdown triggers graceful sidecar shutdown in DEPLOYMENT_MODE=local after
+// verifying both loopback peer IP and constant-time X-Bryfo-Local-Boot header match.
+func (s *Server) handleLocalShutdown(w http.ResponseWriter, r *http.Request) {
+	if !s.isLocalMode() || s.localShutdown == nil {
+		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "endpoint not found", nil)
+		return
+	}
+	expected := strings.TrimSpace(s.authSvc.Config().LocalBootToken)
+	if expected == "" {
+		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "endpoint not found", nil)
+		return
+	}
+	peer, ok := extractPeerAddr(r.RemoteAddr)
+	if !ok || !peer.IsLoopback() {
+		writeAPIError(w, http.StatusForbidden, "FORBIDDEN", "local shutdown requires loopback peer", nil)
+		return
+	}
+	provided := strings.TrimSpace(r.Header.Get("X-Bryfo-Local-Boot"))
+	if len(provided) != len(expected) || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
+		writeAPIError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "invalid local boot token", nil)
+		return
+	}
+
+	shutdownFn := s.localShutdown
+	writeJSON(w, http.StatusAccepted, map[string]any{"status": "shutting_down"})
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		shutdownFn()
+	}()
+}
+
 func (s *Server) handleTOTPSetup(w http.ResponseWriter, r *http.Request) {
 	sess := auth.SessionFromContext(r.Context())
 	res, err := s.authSvc.SetupTOTP(r.Context(), sess.UserID)
 	if err != nil {
-		if errors.Is(err, auth.ErrTOTPAlreadyEnabled) {
+		switch {
+		case errors.Is(err, auth.ErrFeatureUnavailableInLocalMode):
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
+		case errors.Is(err, auth.ErrTOTPAlreadyEnabled):
 			writeErr(w, http.StatusConflict, err.Error())
-			return
+		default:
+			writeErr(w, http.StatusInternalServerError, err.Error())
 		}
-		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -963,6 +1035,8 @@ func (s *Server) handleTOTPEnable(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.recordAudit(r, "auth.totp.enable", "user", sess.UserID.String(), "failure", map[string]any{"reason": err.Error()})
 		switch {
+		case errors.Is(err, auth.ErrFeatureUnavailableInLocalMode):
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
 		case errors.Is(err, auth.ErrRateLimited):
 			writeAPIError(w, http.StatusTooManyRequests, "RATE_LIMITED", err.Error(), nil)
 		case errors.Is(err, auth.ErrTOTPAlreadyEnabled):
@@ -987,6 +1061,10 @@ func (s *Server) handleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.authSvc.DisableTOTPWithIP(r.Context(), sess.UserID, body.Code, s.clientIP(r)); err != nil {
 		s.recordAudit(r, "auth.totp.disable", "user", sess.UserID.String(), "failure", map[string]any{"reason": err.Error()})
+		if errors.Is(err, auth.ErrFeatureUnavailableInLocalMode) {
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
+			return
+		}
 		if errors.Is(err, auth.ErrRateLimited) {
 			writeAPIError(w, http.StatusTooManyRequests, "RATE_LIMITED", err.Error(), nil)
 			return
@@ -1010,6 +1088,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListInvites(w http.ResponseWriter, r *http.Request) {
 	invites, err := s.authSvc.ListInvites(r.Context())
 	if err != nil {
+		if errors.Is(err, auth.ErrFeatureUnavailableInLocalMode) {
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1025,6 +1107,10 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	_ = decodeJSON(r, &body)
 	rawCode, inv, err := s.authSvc.CreateInvite(r.Context(), sess.UserID, body.MaxUses, body.ExpiresInHours)
 	if err != nil {
+		if errors.Is(err, auth.ErrFeatureUnavailableInLocalMode) {
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
+			return
+		}
 		s.recordAudit(r, "admin.invite.create", "invite", "", "failure", map[string]any{"reason": err.Error()})
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1047,6 +1133,10 @@ func (s *Server) handleRevokeInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.authSvc.RevokeInvite(r.Context(), id); err != nil {
+		if errors.Is(err, auth.ErrFeatureUnavailableInLocalMode) {
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
+			return
+		}
 		s.recordAudit(r, "admin.invite.revoke", "invite", id.String(), "failure", map[string]any{"reason": err.Error()})
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1091,6 +1181,10 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 		Offset:   offset,
 	})
 	if err != nil {
+		if errors.Is(err, auth.ErrFeatureUnavailableInLocalMode) {
+			writeAPIError(w, http.StatusServiceUnavailable, "FEATURE_UNAVAILABLE_IN_LOCAL_MODE", err.Error(), nil)
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

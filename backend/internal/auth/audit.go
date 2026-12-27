@@ -52,6 +52,10 @@ var StandardAuditActions = []string{
 	"api_token.revoke",
 	"auth.login",
 	"auth.oidc.reclaimed_unverified_account",
+	"auth.passkey.clone_warning",
+	"auth.passkey.deleted",
+	"auth.passkey.registered",
+	"auth.passkey.renamed",
 	"auth.password.change",
 	"auth.password_reset",
 	"auth.register",
@@ -154,6 +158,7 @@ func isHighRiskAlertAction(action string) bool {
 		"security.idor_scan.suspected",
 		"security.account.locked",
 		"security.vcode.locked",
+		"auth.passkey.clone_warning",
 		"mcp.read.burst_detected",
 		"admin.ai.embeddings.reindex",
 		"ai.embeddings.reindex",
@@ -467,7 +472,7 @@ func buildAuditFilterWhere(filter AuditLogFilter) (string, []any, int) {
 // ListAuditLogs 分页查询安全审计日志（支持按 Action、ActorUserID、Status、IPAddress、Query、SessionIDHash、TokenID、From/To 过滤）。
 func (s *Service) ListAuditLogs(ctx context.Context, filter AuditLogFilter) ([]AuditLog, int, error) {
 	if s.db == nil {
-		return nil, 0, fmt.Errorf("auth.ListAuditLogs: database unavailable")
+		return nil, 0, ErrFeatureUnavailableInLocalMode
 	}
 	limit := filter.Limit
 	if limit <= 0 {
@@ -560,7 +565,7 @@ func (s *Service) ListAuditActions(ctx context.Context) ([]string, error) {
 // GetSecurityPosture24h 汇总近 24 小时蓝队安全态势（失败登录、SSRF 拦截、越权扫描、验证码/账号锁定、活跃管理员会话数与生效封禁数）。
 func (s *Service) GetSecurityPosture24h(ctx context.Context) (*SecurityPosture24h, error) {
 	if s.db == nil {
-		return nil, fmt.Errorf("auth.GetSecurityPosture24h: database unavailable")
+		return nil, ErrFeatureUnavailableInLocalMode
 	}
 	posture := &SecurityPosture24h{
 		WindowHours: 24,
@@ -622,7 +627,7 @@ func (s *Service) GetSecurityPosture24h(ctx context.Context) (*SecurityPosture24
 // StreamAuditLogsJSONL 将符合过滤条件的审计日志流式输出为 JSON Lines，并实时计算返回整体内容的 SHA-256 十六进制摘要与行数。
 func (s *Service) StreamAuditLogsJSONL(ctx context.Context, w io.Writer, filter AuditLogFilter) (string, int, error) {
 	if s.db == nil {
-		return "", 0, fmt.Errorf("auth.StreamAuditLogsJSONL: database unavailable")
+		return "", 0, ErrFeatureUnavailableInLocalMode
 	}
 	limit := filter.Limit
 	if limit <= 0 || limit > maxAuditExportLimit {

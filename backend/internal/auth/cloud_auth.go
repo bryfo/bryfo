@@ -411,7 +411,7 @@ func (s *Service) SendVerificationCode(ctx context.Context, rawEmail, purpose, c
 		}
 	}
 	if s.db == nil {
-		return fmt.Errorf("database unavailable")
+		return ErrFeatureUnavailableInLocalMode
 	}
 
 	// IP + Email 双维度防刷限流（Redis 异常或 nil 时自动回退进程内带容量上限计数桶）
@@ -454,7 +454,7 @@ func (s *Service) SendVerificationCode(ctx context.Context, rawEmail, purpose, c
 // VerifyAndConsumeCode 原子核验并消费 6 位验证码（带最大尝试次数防暴破与锁定审计）。
 func (s *Service) VerifyAndConsumeCode(ctx context.Context, rawEmail, purpose, rawCode string) error {
 	if s.db == nil {
-		return fmt.Errorf("database unavailable")
+		return ErrFeatureUnavailableInLocalMode
 	}
 	email := strings.ToLower(strings.TrimSpace(rawEmail))
 	code := strings.TrimSpace(rawCode)
@@ -539,6 +539,9 @@ func (s *Service) RegisterOpen(ctx context.Context, rawEmail, displayName, passw
 	if err := ValidatePassword(password); err != nil {
 		return nil, nil, err
 	}
+	if s.db == nil {
+		return nil, nil, ErrFeatureUnavailableInLocalMode
+	}
 	if requireEmailVerify {
 		if err := s.VerifyAndConsumeCode(ctx, email, "register", verifyCode); err != nil {
 			return nil, nil, err
@@ -583,6 +586,9 @@ func (s *Service) RegisterOpen(ctx context.Context, rawEmail, displayName, passw
 
 // ResetPasswordWithCode 校验邮箱找回密码验证码、更新 Argon2id 哈希并吊销该用户所有活跃会话与全部 MCP api_tokens。
 func (s *Service) ResetPasswordWithCode(ctx context.Context, rawEmail, verifyCode, newPassword string) error {
+	if s.db == nil {
+		return ErrFeatureUnavailableInLocalMode
+	}
 	if err := ValidatePassword(newPassword); err != nil {
 		return err
 	}

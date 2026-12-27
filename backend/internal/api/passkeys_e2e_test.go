@@ -130,8 +130,7 @@ func TestPasskeyHTTPFlowRegisterLoginStepUpAndDelete(t *testing.T) {
 		t.Fatalf("NewKeyRing: %v", err)
 	}
 	cfg := &config.Config{
-		DeploymentMode: "local",
-		LocalBootToken: "passkey-e2e-boot-token",
+		DeploymentMode: "self_hosted",
 		CookieSecure:   false,
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -142,21 +141,26 @@ func TestPasskeyHTTPFlowRegisterLoginStepUpAndDelete(t *testing.T) {
 	authSvc := auth.NewServiceWithDB(database, nil, kr, cfg, logger)
 	authSvc.SetSettingsStore(st)
 	authSvc.SetSSEHub(hub)
-	localUser, err := authSvc.EnsureLocalUser(ctx)
-	if err != nil {
-		t.Fatalf("EnsureLocalUser: %v", err)
+	const testEmail = "passkey-e2e@example.com"
+	const testPassword = "Passkey-E2E-Password-123!"
+	if err := authSvc.EnsureBootstrapAdmin(ctx, testEmail, testPassword, "Passkey Tester"); err != nil {
+		t.Fatalf("EnsureBootstrapAdmin: %v", err)
+	}
+	var testUserID uuid.UUID
+	if err := database.QueryRow(ctx, `SELECT id FROM users WHERE email = $1`, testEmail).Scan(&testUserID); err != nil {
+		t.Fatalf("lookup test user: %v", err)
 	}
 
 	router := NewRouter(authSvc, nil, nil, nil, nil, nil, nil, st, nil, hub, "", logger)
 	ts := httptest.NewServer(router)
 	defer ts.Close()
-	cfg.AppPublicURL = ts.URL
 
 	u, _ := url.Parse(ts.URL)
 	rpID := "localhost"
-	if u.Hostname() != "127.0.0.1" && u.Hostname() != "::1" {
-		rpID = u.Hostname()
-	}
+	origin := "http://localhost:" + u.Port()
+	cfg.AppPublicURL = origin
+	cfg.WebAuthnRPID = rpID
+	cfg.WebAuthnRPOrigins = []string{origin}
 
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
@@ -167,9 +171,9 @@ func TestPasskeyHTTPFlowRegisterLoginStepUpAndDelete(t *testing.T) {
 			b, _ := json.Marshal(body)
 			rdr = bytes.NewReader(b)
 		}
-		req, _ := http.NewRequest(http.MethodPost, ts.URL+path, rdr)
+		req, _ := http.NewRequest(http.MethodPost, origin+path, rdr)
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Origin", ts.URL)
+		req.Header.Set("Origin", origin)
 		for k, v := range headers {
 			req.Header.Set(k, v)
 		}
@@ -180,13 +184,13 @@ func TestPasskeyHTTPFlowRegisterLoginStepUpAndDelete(t *testing.T) {
 		return resp
 	}
 
-	// 1. Bootstrap local session & obtain initial Step-Up token
-	resp := postJSON(client, "/api/v1/auth/local/bootstrap", nil, map[string]string{"X-Bryfo-Local-Boot": cfg.LocalBootToken})
+	// 1. Sign in with password & obtain initial Step-Up token
+	resp := postJSON(client, "/api/v1/auth/login", map[string]any{"email": testEmail, "password": testPassword}, nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("bootstrap status = %d", resp.StatusCode)
+		t.Fatalf("login status = %d", resp.StatusCode)
 	}
-	resp = postJSON(client, "/api/v1/auth/step-up", map[string]any{}, nil)
+	resp = postJSON(client, "/api/v1/auth/step-up", map[string]any{"password": testPassword}, nil)
 	var initStep struct {
 		Token string `json:"token"`
 	}
@@ -216,7 +220,7 @@ func TestPasskeyHTTPFlowRegisterLoginStepUpAndDelete(t *testing.T) {
 	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	credID := make([]byte, 32)
 	_, _ = rand.Read(credID)
-	regCred := buildTestPasskeyRegistration(t, priv, credID, rpID, ts.URL, regBegin.Options.Challenge)
+	regCred := buildTestPasskeyRegistration(t, priv, credID, rpID, origin, regBegin.Options.Challenge)
 
 	resp = postJSON(client, "/api/v1/auth/passkeys/register/finish", map[string]any{
 		"challenge_id": regBegin.ChallengeID,
@@ -249,7 +253,7 @@ func TestPasskeyHTTPFlowRegisterLoginStepUpAndDelete(t *testing.T) {
 		t.Fatalf("login/begin unexpected: status=%d body=%+v", resp.StatusCode, loginBegin)
 	}
 
-	loginAssert := buildTestPasskeyAssertion(t, priv, credID, localUser.ID[:], rpID, ts.URL, loginBegin.Options.Challenge, 1)
+	loginAssert := buildTestPasskeyAssertion(t, priv, credID, testUserID[:], rpID, origin, loginBegin.Options.Challenge, 1)
 	resp = postJSON(client2, "/api/v1/auth/passkeys/login/finish", map[string]any{
 		"challenge_id": loginBegin.ChallengeID,
 		"credential":   loginAssert,
@@ -276,7 +280,7 @@ func TestPasskeyHTTPFlowRegisterLoginStepUpAndDelete(t *testing.T) {
 		t.Fatalf("step-up/begin unexpected: status=%d body=%+v", resp.StatusCode, stepBegin)
 	}
 
-	stepAssert := buildTestPasskeyAssertion(t, priv, credID, localUser.ID[:], rpID, ts.URL, stepBegin.Options.Challenge, 2)
+	stepAssert := buildTestPasskeyAssertion(t, priv, credID, testUserID[:], rpID, origin, stepBegin.Options.Challenge, 2)
 	resp = postJSON(client2, "/api/v1/auth/passkeys/step-up/finish", map[string]any{
 		"challenge_id": stepBegin.ChallengeID,
 		"credential":   stepAssert,
@@ -290,9 +294,9 @@ func TestPasskeyHTTPFlowRegisterLoginStepUpAndDelete(t *testing.T) {
 		t.Fatalf("step-up/finish failed: status=%d body=%+v", resp.StatusCode, passkeyStep)
 	}
 
-	// 5. Delete passkey using the passkey-minted Step-Up token!
-	delReq, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/v1/auth/passkeys/"+regFin.Passkey.ID.String(), nil)
-	delReq.Header.Set("Origin", ts.URL)
+	// 5. Delete passkey using the passkey-minted Step-Up token (permitted because password factor exists)
+	delReq, _ := http.NewRequest(http.MethodDelete, origin+"/api/v1/auth/passkeys/"+regFin.Passkey.ID.String(), nil)
+	delReq.Header.Set("Origin", origin)
 	delReq.Header.Set(auth.StepUpHeaderName, passkeyStep.Token)
 	resp, err = client2.Do(delReq)
 	if err != nil {
@@ -319,7 +323,7 @@ func TestPasskeyHTTPFlowRegisterLoginStepUpAndDelete(t *testing.T) {
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&loginBegin2)
 	resp.Body.Close()
-	deletedAssert := buildTestPasskeyAssertion(t, priv, credID, localUser.ID[:], rpID, ts.URL, loginBegin2.Options.Challenge, 3)
+	deletedAssert := buildTestPasskeyAssertion(t, priv, credID, testUserID[:], rpID, origin, loginBegin2.Options.Challenge, 3)
 	resp = postJSON(client2, "/api/v1/auth/passkeys/login/finish", map[string]any{
 		"challenge_id": loginBegin2.ChallengeID,
 		"credential":   deletedAssert,

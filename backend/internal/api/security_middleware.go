@@ -852,7 +852,7 @@ func (s *Server) publicWriteKillSwitchMiddleware(next http.Handler) http.Handler
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isMutatingMethod(r.Method) {
 			p := r.URL.Path
-			if p != "/api/v1/auth/login" && p != "/api/v1/auth/logout" && p != "/api/v1/auth/oidc/totp" && p != "/api/v1/auth/desktop/exchange" && p != "/api/v1/auth/local/bootstrap" &&
+			if p != "/api/v1/auth/login" && p != "/api/v1/auth/logout" && p != "/api/v1/auth/oidc/totp" && p != "/api/v1/auth/desktop/exchange" && p != "/api/v1/auth/local/bootstrap" && p != "/api/v1/auth/local/shutdown" &&
 				p != "/api/v1/auth/passkeys/login/begin" && p != "/api/v1/auth/passkeys/login/finish" {
 				pol := s.loadSitePolicy(r)
 				if pol.EmergencyReadOnly && !s.isRequestFromAdmin(r) {
@@ -976,6 +976,14 @@ func (s *Server) routeRateLimitMiddleware(next http.Handler) http.Handler {
 				}
 			case r.Method == http.MethodPost && p == "/api/v1/auth/step-up":
 				if !enforceRateLimit(w, r, rdb, "stepup", 10, 15*time.Minute) {
+					return
+				}
+			case r.Method == http.MethodPost && p == "/api/v1/auth/passkeys/step-up/begin":
+				if !enforceRateLimit(w, r, rdb, "passkey_stepup_begin", 15, 15*time.Minute) {
+					return
+				}
+			case r.Method == http.MethodPost && p == "/api/v1/auth/passkeys/register/begin":
+				if !enforceRateLimit(w, r, rdb, "passkey_register_begin", 15, 15*time.Minute) {
 					return
 				}
 			case r.Method == http.MethodPost && p == "/api/v1/account/import":
