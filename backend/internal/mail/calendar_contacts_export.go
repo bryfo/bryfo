@@ -20,9 +20,10 @@ import (
 	"strings"
 	"time"
 
+	"bryfo/internal/dbx"
+
 	ics "github.com/arran4/golang-ical"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jhillyerd/enmime/v2"
 )
 
@@ -258,7 +259,7 @@ func (s *Service) SendCalendarRSVP(ctx context.Context, userID, messageID uuid.U
 		FROM messages
 		WHERE id = $1 AND user_id = $2
 	`, messageID, userID).Scan(&accountID, &rfcMsgID, &subj, &fromEmail, &calRawJSON)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return ErrNotFound
 	}
 	if err != nil {
@@ -375,7 +376,7 @@ func (s *Service) SendCalendarRSVP(ctx context.Context, userID, messageID uuid.U
 		})
 	}
 	if newJSON, mErr := json.Marshal(&ce); mErr == nil {
-		_, _ = s.db.Exec(ctx, `UPDATE messages SET calendar_event_json = $1 WHERE id = $2 AND user_id = $3`, newJSON, messageID, userID)
+		_, _ = s.db.Exec(ctx, `UPDATE messages SET calendar_event_json = $1 WHERE id = $2 AND user_id = $3`, json.RawMessage(newJSON), messageID, userID)
 	}
 	return nil
 }
@@ -427,13 +428,13 @@ func (s *Service) CreateCustomFolder(ctx context.Context, userID, accountID uuid
 
 	var f Folder
 	err = s.db.QueryRow(ctx, `
-		INSERT INTO folders (user_id, account_id, remote_path, display_name, role, delimiter, synced_at)
-		VALUES ($1, $2, $3, $4, 'custom', $5, now())
+		INSERT INTO folders (id, user_id, account_id, remote_path, display_name, role, delimiter, synced_at)
+		VALUES ($1, $2, $3, $4, $5, 'custom', $6, $7)
 		ON CONFLICT (account_id, remote_path) DO UPDATE
 			SET display_name = EXCLUDED.display_name,
 			    delimiter = EXCLUDED.delimiter
 		RETURNING id, account_id, remote_path, display_name, role, unread_count, total_count, synced_at
-	`, userID, accountID, cleanName, display, delim).Scan(
+	`, uuid.New(), userID, accountID, cleanName, display, delim, dbx.NowUTC()).Scan(
 		&f.ID, &f.AccountID, &f.RemotePath, &f.DisplayName, &f.Role, &f.UnreadCount, &f.TotalCount, &f.SyncedAt,
 	)
 	if err != nil {
@@ -458,7 +459,7 @@ func (s *Service) RenameCustomFolder(ctx context.Context, userID, folderID uuid.
 		FROM folders
 		WHERE id = $1 AND user_id = $2
 	`, folderID, userID).Scan(&accountID, &remotePath, &role, &delim)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -502,10 +503,10 @@ func (s *Service) RenameCustomFolder(ctx context.Context, userID, folderID uuid.
 	var f Folder
 	err = s.db.QueryRow(ctx, `
 		UPDATE folders
-		SET remote_path = $1, display_name = $2, synced_at = now()
-		WHERE id = $3 AND user_id = $4
+		SET remote_path = $1, display_name = $2, synced_at = $3
+		WHERE id = $4 AND user_id = $5
 		RETURNING id, account_id, remote_path, display_name, role, unread_count, total_count, synced_at
-	`, newRemotePath, display, folderID, userID).Scan(
+	`, newRemotePath, display, dbx.NowUTC(), folderID, userID).Scan(
 		&f.ID, &f.AccountID, &f.RemotePath, &f.DisplayName, &f.Role, &f.UnreadCount, &f.TotalCount, &f.SyncedAt,
 	)
 	if err != nil {
@@ -525,7 +526,7 @@ func (s *Service) DeleteCustomFolder(ctx context.Context, userID, folderID uuid.
 		FROM folders
 		WHERE id = $1 AND user_id = $2
 	`, folderID, userID).Scan(&accountID, &remotePath, &role)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return ErrNotFound
 	}
 	if err != nil {
@@ -586,11 +587,7 @@ func (s *Service) DeleteCustomFolder(ctx context.Context, userID, folderID uuid.
 		return fmt.Errorf("mail.DeleteCustomFolder: delete db folder: %w", err)
 	}
 	if freedBytes > 0 {
-		_, _ = tx.Exec(ctx, `
-			UPDATE users
-			SET storage_used_bytes = GREATEST(0, COALESCE(storage_used_bytes, 0) - $2)
-			WHERE id = $1
-		`, userID, freedBytes)
+		_ = deductUserStorageTx(ctx, tx, userID, freedBytes)
 	}
 	for _, tid := range threadIDs {
 		var remain int
@@ -622,7 +619,7 @@ func (s *Service) MoveThreadsToFolder(ctx context.Context, userID uuid.UUID, thr
 		FROM folders
 		WHERE id = $1 AND user_id = $2
 	`, targetFolderID, userID).Scan(&accountID, &remotePath, &role)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if dbx.IsNoRows(err) {
 		return ErrNotFound
 	}
 	if err != nil {
@@ -630,12 +627,18 @@ func (s *Service) MoveThreadsToFolder(ctx context.Context, userID uuid.UUID, thr
 	}
 
 	var mismatch bool
-	if err := s.db.QueryRow(ctx, `
+	d := s.db.Dialect()
+	mClause, mArgs, nextIdx := inUUIDClause(d, "id", 2, threadIDs)
+	chkArgs := make([]any, 0, 2+len(mArgs))
+	chkArgs = append(chkArgs, userID)
+	chkArgs = append(chkArgs, mArgs...)
+	chkArgs = append(chkArgs, accountID)
+	if err := s.db.QueryRow(ctx, fmt.Sprintf(`
 		SELECT EXISTS(
 			SELECT 1 FROM threads
-			WHERE user_id = $1 AND id = ANY($2) AND account_id <> $3
+			WHERE user_id = $1 AND %s AND account_id <> $%d
 		)
-	`, userID, threadIDs, accountID).Scan(&mismatch); err == nil && mismatch {
+	`, mClause, nextIdx), chkArgs...).Scan(&mismatch); err == nil && mismatch {
 		return fmt.Errorf("mail.MoveThreadsToFolder: all threads must belong to the target folder's account")
 	}
 
@@ -647,11 +650,17 @@ func (s *Service) MoveThreadsToFolder(ctx context.Context, userID uuid.UUID, thr
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, `
+	td := tx.Dialect()
+	mtClause, mtArgs, mtNext := inUUIDClause(td, "thread_id", 3, threadIDs)
+	mvArgs := make([]any, 0, 3+len(mtArgs))
+	mvArgs = append(mvArgs, targetFolderID, userID)
+	mvArgs = append(mvArgs, mtArgs...)
+	mvArgs = append(mvArgs, accountID)
+	if _, err := tx.Exec(ctx, fmt.Sprintf(`
 		UPDATE messages
 		SET folder_id = $1, imap_uid = NULL
-		WHERE user_id = $2 AND thread_id = ANY($3) AND account_id = $4 AND is_draft = FALSE AND folder_id <> $1
-	`, targetFolderID, userID, threadIDs, accountID); err != nil {
+		WHERE user_id = $2 AND %s AND account_id = $%d AND is_draft = FALSE AND folder_id <> $1
+	`, mtClause, mtNext), mvArgs...); err != nil {
 		return fmt.Errorf("mail.MoveThreadsToFolder: update messages: %w", err)
 	}
 
@@ -660,10 +669,20 @@ func (s *Service) MoveThreadsToFolder(ctx context.Context, userID uuid.UUID, thr
 			return err
 		}
 	}
+	now := dbx.NowUTC()
+	thClause, thArgs, thNext := inUUIDClause(td, "id", 2, threadIDs)
 	if role == "inbox" {
-		_, _ = tx.Exec(ctx, `UPDATE threads SET snoozed_until = NULL, primary_role = 'inbox', updated_at = now() WHERE user_id = $1 AND id = ANY($2)`, userID, threadIDs)
+		upArgs := make([]any, 0, 2+len(thArgs))
+		upArgs = append(upArgs, userID)
+		upArgs = append(upArgs, thArgs...)
+		upArgs = append(upArgs, now)
+		_, _ = tx.Exec(ctx, fmt.Sprintf(`UPDATE threads SET snoozed_until = NULL, primary_role = 'inbox', updated_at = $%d WHERE user_id = $1 AND %s`, thNext, thClause), upArgs...)
 	} else {
-		_, _ = tx.Exec(ctx, `UPDATE threads SET primary_role = $3, updated_at = now() WHERE user_id = $1 AND id = ANY($2)`, userID, threadIDs, role)
+		upArgs := make([]any, 0, 3+len(thArgs))
+		upArgs = append(upArgs, userID)
+		upArgs = append(upArgs, thArgs...)
+		upArgs = append(upArgs, role, now)
+		_, _ = tx.Exec(ctx, fmt.Sprintf(`UPDATE threads SET primary_role = $%d, updated_at = $%d WHERE user_id = $1 AND %s`, thNext, thNext+1, thClause), upArgs...)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -736,18 +755,19 @@ func (s *Service) upsertCollectedContacts(ctx context.Context, userID uuid.UUID,
 		}
 		seen[email] = struct{}{}
 		name := sanitizeUTF8(strings.TrimSpace(a.Name))
+		now := dbx.NowUTC()
 		_, _ = s.db.Exec(ctx, `
-			INSERT INTO contacts (user_id, email, display_name, interaction_count, last_contacted_at)
-			VALUES ($1, $2, $3, 1, now())
+			INSERT INTO contacts (id, user_id, email, display_name, interaction_count, last_contacted_at, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, 1, $5, $5, $5)
 			ON CONFLICT (user_id, email) DO UPDATE SET
 				interaction_count = contacts.interaction_count + 1,
 				display_name = CASE
 					WHEN EXCLUDED.display_name <> '' THEN EXCLUDED.display_name
 					ELSE contacts.display_name
 				END,
-				last_contacted_at = now(),
-				updated_at = now()
-		`, userID, email, name)
+				last_contacted_at = $5,
+				updated_at = $5
+		`, uuid.New(), userID, email, name, now)
 	}
 }
 
@@ -757,18 +777,19 @@ func (s *Service) ListContacts(ctx context.Context, userID uuid.UUID, query stri
 	}
 	q := strings.TrimSpace(query)
 	var (
-		rows pgx.Rows
+		rows dbx.Rows
 		err  error
 	)
 	if q != "" {
-		like := "%" + q + "%"
-		rows, err = s.db.Query(ctx, `
+		like := "%" + escapeLikeValue(q) + "%"
+		d := s.db.Dialect()
+		rows, err = s.db.Query(ctx, fmt.Sprintf(`
 			SELECT id, email, display_name, interaction_count, last_contacted_at, notes, created_at, updated_at
 			FROM contacts
-			WHERE user_id = $1 AND (email ILIKE $2 OR display_name ILIKE $2)
+			WHERE user_id = $1 AND (%s OR %s)
 			ORDER BY interaction_count DESC, last_contacted_at DESC
 			LIMIT $3
-		`, userID, like, limit)
+		`, d.ILike("email", 2), d.ILike("display_name", 2)), userID, like, limit)
 	} else {
 		rows, err = s.db.Query(ctx, `
 			SELECT id, email, display_name, interaction_count, last_contacted_at, notes, created_at, updated_at
@@ -803,15 +824,16 @@ func (s *Service) UpsertContact(ctx context.Context, userID uuid.UUID, in Upsert
 	notes := sanitizeUTF8(strings.TrimSpace(in.Notes))
 
 	var c Contact
+	now := dbx.NowUTC()
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO contacts (user_id, email, display_name, notes)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO contacts (id, user_id, email, display_name, notes, last_contacted_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $6, $6)
 		ON CONFLICT (user_id, email) DO UPDATE SET
 			display_name = EXCLUDED.display_name,
 			notes = EXCLUDED.notes,
-			updated_at = now()
+			updated_at = $6
 		RETURNING id, email, display_name, interaction_count, last_contacted_at, notes, created_at, updated_at
-	`, userID, email, name, notes).Scan(
+	`, uuid.New(), userID, email, name, notes, now).Scan(
 		&c.ID, &c.Email, &c.DisplayName, &c.InteractionCount, &c.LastContactedAt, &c.Notes, &c.CreatedAt, &c.UpdatedAt,
 	)
 	if err != nil {
@@ -911,11 +933,12 @@ func (s *Service) loadLocalAttachmentsForExport(ctx context.Context, userID, mes
 	}
 
 	if len(draftUploadIDs) > 0 {
+		uClause, uIDArgs, _ := inUUIDClause(s.db.Dialect(), "id", 2, draftUploadIDs)
 		uRows, uErr := s.db.Query(ctx, `
 			SELECT filename, content_type, blob_key
 			FROM upload_blobs
-			WHERE user_id = $1 AND id = ANY($2)
-		`, userID, draftUploadIDs)
+			WHERE user_id = $1 AND `+uClause+`
+		`, append([]any{userID}, uIDArgs...)...)
 		if uErr == nil {
 			for uRows.Next() {
 				var fname, ctype, bkey string
@@ -950,187 +973,7 @@ func (s *Service) loadLocalAttachmentsForExport(ctx context.Context, userID, mes
 }
 
 func (s *Service) ExportUserMailArchive(ctx context.Context, userID uuid.UUID, w io.Writer) error {
-	if s.db == nil {
-		return fmt.Errorf("mail.ExportUserMailArchive: db unavailable")
-	}
-
-	zw := zip.NewWriter(w)
-
-	accounts, err := s.ListAccounts(ctx, userID)
-	if err != nil {
-		return err
-	}
-	folders, err := s.ListFolders(ctx, userID, nil)
-	if err != nil {
-		return err
-	}
-	labels, err := s.ListLabels(ctx, userID)
-	if err != nil {
-		return err
-	}
-	contacts, err := s.listAllContactsForExport(ctx, userID)
-	if err != nil {
-		return err
-	}
-
-	type exportedMsgMeta struct {
-		ID           uuid.UUID      `json:"id"`
-		AccountID    uuid.UUID      `json:"account_id"`
-		ThreadID     uuid.UUID      `json:"thread_id"`
-		FolderPath   string         `json:"folder_path"`
-		FolderRole   string         `json:"folder_role"`
-		RFCMessageID string         `json:"rfc_message_id,omitempty"`
-		FromName     string         `json:"from_name,omitempty"`
-		FromEmail    string         `json:"from_email,omitempty"`
-		To           []Address      `json:"to,omitempty"`
-		Cc           []Address      `json:"cc,omitempty"`
-		Subject      string         `json:"subject"`
-		IsRead       bool           `json:"is_read"`
-		IsStarred    bool           `json:"is_starred"`
-		IsDraft      bool           `json:"is_draft"`
-		SentAt       time.Time      `json:"sent_at"`
-		Calendar     *CalendarEvent `json:"calendar_event,omitempty"`
-	}
-
-	rows, err := s.db.Query(ctx, `
-		SELECT m.id, m.account_id, m.thread_id, f.remote_path, f.role,
-		       COALESCE(m.rfc_message_id, ''), COALESCE(m.in_reply_to, ''), m.references_ids,
-		       m.from_name, m.from_email, m.to_json, m.cc_json,
-		       m.subject, m.body_text, m.body_html_clean,
-		       m.is_read, m.is_starred, m.is_draft, m.sent_at,
-		       COALESCE(m.raw_blob_key, ''), COALESCE(m.raw_stored_remotely, FALSE), m.raw_cached_until,
-		       m.attachment_ids, m.calendar_event_json
-		FROM messages m
-		JOIN folders f ON f.id = m.folder_id
-		WHERE m.user_id = $1
-		ORDER BY m.account_id, m.sent_at ASC
-	`, userID)
-	if err != nil {
-		return fmt.Errorf("mail.ExportUserMailArchive: query messages: %w", err)
-	}
-	defer rows.Close()
-
-	mboxW, err := zw.Create("mail.mbox")
-	if err != nil {
-		return err
-	}
-
-	nowUTC := time.Now().UTC()
-	unreachableAccounts := make(map[uuid.UUID]bool)
-	remoteFetchCount := 0
-
-	metas := make([]exportedMsgMeta, 0)
-	for rows.Next() {
-		var (
-			meta              exportedMsgMeta
-			inReplyTo         string
-			refs              []string
-			toRaw             []byte
-			ccRaw             []byte
-			bodyText          string
-			bodyHTML          string
-			rawBlobKey        string
-			rawStoredRemotely bool
-			rawCachedUntil    *time.Time
-			draftAttIDs       []uuid.UUID
-			calRaw            []byte
-		)
-		if err := rows.Scan(
-			&meta.ID, &meta.AccountID, &meta.ThreadID, &meta.FolderPath, &meta.FolderRole,
-			&meta.RFCMessageID, &inReplyTo, &refs,
-			&meta.FromName, &meta.FromEmail, &toRaw, &ccRaw,
-			&meta.Subject, &bodyText, &bodyHTML,
-			&meta.IsRead, &meta.IsStarred, &meta.IsDraft, &meta.SentAt,
-			&rawBlobKey, &rawStoredRemotely, &rawCachedUntil,
-			&draftAttIDs, &calRaw,
-		); err != nil {
-			return err
-		}
-		_ = json.Unmarshal(toRaw, &meta.To)
-		_ = json.Unmarshal(ccRaw, &meta.Cc)
-		if len(calRaw) > 0 {
-			var ce CalendarEvent
-			if json.Unmarshal(calRaw, &ce) == nil {
-				meta.Calendar = &ce
-			}
-		}
-		metas = append(metas, meta)
-
-		var rawBytes []byte
-		if rawBlobKey != "" && s.blobs != nil && (!rawStoredRemotely || rawCachedUntil == nil || nowUTC.Before(*rawCachedUntil)) {
-			if rc, openErr := s.blobs.Open(rawBlobKey); openErr == nil {
-				rawBytes, _ = io.ReadAll(io.LimitReader(rc, maxRawEmailBytes))
-				_ = rc.Close()
-			}
-		}
-		if len(rawBytes) == 0 && rawStoredRemotely && !unreachableAccounts[meta.AccountID] && remoteFetchCount < maxExportOnDemandFetches && ctx.Err() == nil {
-			fetchCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-			fetched, fErr := s.fetchRawFromIMAP(fetchCtx, userID, meta.ID)
-			cancel()
-			remoteFetchCount++
-			if fErr == nil && len(fetched) > 0 {
-				rawBytes = fetched
-			} else if fErr != nil && !errors.Is(fErr, ErrNotFound) {
-				unreachableAccounts[meta.AccountID] = true
-			}
-		}
-		if len(rawBytes) == 0 {
-			localAtts := s.loadLocalAttachmentsForExport(ctx, userID, meta.ID, draftAttIDs)
-			rawBytes = synthesizeRichRFC2822Message(
-				meta.FromName, meta.FromEmail, meta.To, meta.Cc,
-				meta.Subject, meta.RFCMessageID, inReplyTo, refs,
-				meta.SentAt, bodyText, bodyHTML, localAtts,
-			)
-		}
-
-		envSender := strings.TrimSpace(meta.FromEmail)
-		if envSender == "" {
-			envSender = "MAILER-DAEMON"
-		}
-		if _, err := fmt.Fprintf(mboxW, "From %s %s\n", envSender, meta.SentAt.UTC().Format(time.ANSIC)); err != nil {
-			return err
-		}
-		if err := writeMboxEscapedMessage(mboxW, rawBytes); err != nil {
-			return err
-		}
-		if _, err := io.WriteString(mboxW, "\n"); err != nil {
-			return err
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-
-	writeJSONEntry := func(name string, v any) error {
-		entryW, err := zw.Create(name)
-		if err != nil {
-			return err
-		}
-		enc := json.NewEncoder(entryW)
-		enc.SetIndent("", "  ")
-		return enc.Encode(v)
-	}
-
-	if err := writeJSONEntry("messages_metadata.json", metas); err != nil {
-		return err
-	}
-	if err := writeJSONEntry("contacts.json", contacts); err != nil {
-		return err
-	}
-	manifest := map[string]any{
-		"exported_at":    time.Now().UTC(),
-		"user_id":        userID,
-		"accounts":       accounts,
-		"folders":        folders,
-		"labels":         labels,
-		"messages_count": len(metas),
-		"contacts_count": len(contacts),
-	}
-	if err := writeJSONEntry("manifest.json", manifest); err != nil {
-		return err
-	}
-
-	return zw.Close()
+	return s.ExportUserMigrationArchive(ctx, userID, w, MigrationExportOptions{Scope: ExportScopeFull})
 }
 
 func synthesizeRFC2822Message(
