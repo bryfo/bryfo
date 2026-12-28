@@ -241,7 +241,7 @@ Section: mail
 Priority: optional
 Architecture: ${DEB_ARCH}
 Installed-Size: ${INSTALLED_KB}
-Depends: libgtk-3-0, libwebkit2gtk-4.1-0, libsecret-1-0, libayatana-appindicator3-1 | libappindicator3-1, ca-certificates
+Depends: libgtk-3-0, libwebkit2gtk-4.1-0, libsecret-1-0, libnotify4, libayatana-appindicator3-1 | libappindicator3-1, ca-certificates
 Maintainer: Bryfo Maintainers <maintainers@bryfo.example>
 Homepage: https://bryfo.com
 Description: Native AI mail workspace
