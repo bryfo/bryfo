@@ -1,19 +1,17 @@
-# Dependencies
+# Dependencies & client build artifacts
 node_modules/
 web/dist/
 web/.vite/
 web/test-results/
 web/playwright-report/
-desktop/out/
-desktop/dist/
-desktop/release/
-desktop/resources/
-mobile/android/.gradle/
-mobile/android/**/build/
-mobile/android/local.properties
-mobile/android/app/libs/*.aar
-mobile/android/app/libs/*.jar
-mobile/android/app/src/main/assets/web-dist/
+client/build/
+client/.dart_tool/
+client/android/.gradle/
+client/android/**/build/
+client/android/local.properties
+client/android/app/libs/*.aar
+client/android/app/libs/*.jar
+client/ios/Frameworks/Mobilecore.xcframework/
 *.keystore
 *.jks
 *.tsbuildinfo

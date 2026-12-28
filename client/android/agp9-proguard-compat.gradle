@@ -1,0 +1,23 @@
+// Compatibility shim for AGP 9.x with older third-party Flutter Android plugins
+// (such as flutter_inappwebview_android 1.1.3) that still reference the removed
+// `getDefaultProguardFile('proguard-android.txt')`. Redirects those calls to
+// `proguard-android-optimize.txt` so builds stay on modern AGP 9 + R8 Full Mode.
+gradle.beforeProject { proj ->
+    proj.pluginManager.withPlugin('com.android.library') {
+        def androidExt = proj.extensions.findByName('android')
+        if (androidExt != null) {
+            def origMethod = androidExt.metaClass.getMetaMethod(
+                'getDefaultProguardFile',
+                [String] as Class[]
+            )
+            if (origMethod != null) {
+                androidExt.metaClass.getDefaultProguardFile = { String fileName ->
+                    def resolvedName = (fileName == 'proguard-android.txt')
+                        ? 'proguard-android-optimize.txt'
+                        : fileName
+                    origMethod.invoke(delegate, resolvedName)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,22 @@
+name: bryfo_linux_webview
+description: Lightweight Linux GTK3 + WebKitGTK 4.1 sandboxed HTML mail viewer plugin for Bryfo.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.4
+  flutter: ">=3.24.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      linux:
+        pluginClass: BryfoLinuxWebviewPlugin

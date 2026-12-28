@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Bryfo
+GenericName=Email Client
+Comment=Native AI mail workspace
+Exec=bryfo %U
+Icon=bryfo
+Terminal=false
+StartupWMClass=dev.bryfo.desktop
+MimeType=x-scheme-handler/bryfo;
+Categories=Network;Email;
