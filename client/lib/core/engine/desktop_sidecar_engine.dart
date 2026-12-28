@@ -717,10 +717,12 @@ class DesktopSidecarEngine implements LocalEngineController {
     final uri = Uri.parse('$baseUrl/api/v1/auth/local/bootstrap');
     final client = _createLoopbackHttpClient(const Duration(seconds: 5));
     try {
+      final payload = utf8.encode('{}');
       final req = await client.postUrl(uri).timeout(const Duration(seconds: 5));
       req.headers.set('X-Bryfo-Local-Boot', bootToken);
       req.headers.contentType = ContentType.json;
-      req.write('{}');
+      req.contentLength = payload.length;
+      req.add(payload);
       final resp = await req.close().timeout(const Duration(seconds: 5));
       final body = await utf8.decoder.bind(resp).join();
 
@@ -891,10 +893,12 @@ class DesktopSidecarEngine implements LocalEngineController {
     final client = _createLoopbackHttpClient(const Duration(seconds: 15));
     try {
       final uri = Uri.parse('$baseUrl/api/v1/mail/sync');
+      final payload = utf8.encode('{}');
       final req = await client.postUrl(uri).timeout(const Duration(seconds: 15));
       req.headers.set(HttpHeaders.cookieHeader, cookie);
       req.headers.contentType = ContentType.json;
-      req.write('{}');
+      req.contentLength = payload.length;
+      req.add(payload);
       final resp = await req.close().timeout(const Duration(seconds: 15));
       final body = await utf8.decoder.bind(resp).join();
       if (resp.statusCode >= 200 && resp.statusCode < 300) {

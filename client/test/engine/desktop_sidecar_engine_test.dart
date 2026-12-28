@@ -278,42 +278,58 @@ class Handler(http.server.BaseHTTPRequestHandler):
         print(f"req: {fmt % args}", flush=True)
     def do_GET(self):
         if self.path == "/readyz":
+            body = b'{"status":"ready"}'
             self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(b'{"status":"ready"}')
+            self.wfile.write(body)
         else:
             self.send_response(404)
+            self.send_header("Content-Length", "0")
             self.end_headers()
     def do_POST(self):
+        cl = int(self.headers.get("Content-Length") or "0")
+        if cl > 0:
+            self.rfile.read(cl)
         if self.path == "/api/v1/auth/local/bootstrap":
             if self.headers.get("X-Bryfo-Local-Boot") != token:
                 self.send_response(401)
+                self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
+            body = b'{"ok":true}'
             self.send_response(200)
             self.send_header("Set-Cookie", "bryfo_session=abc123session; HttpOnly; SameSite=Lax; Path=/")
             self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(b'{"ok":true}')
+            self.wfile.write(body)
         elif self.path == "/api/v1/mail/sync":
             if "bryfo_session=abc123session" not in (self.headers.get("Cookie") or ""):
                 self.send_response(401)
+                self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
+            body = b'{"synced":4}'
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(b'{"synced":4}')
+            self.wfile.write(body)
         elif self.path == "/api/v1/auth/local/shutdown":
             if self.headers.get("X-Bryfo-Local-Boot") != token:
                 self.send_response(401)
+                self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
             self.send_response(202)
+            self.send_header("Content-Length", "0")
             self.end_headers()
             threading.Thread(target=self.server.shutdown, daemon=True).start()
         else:
             self.send_response(404)
+            self.send_header("Content-Length", "0")
             self.end_headers()
 
 print("stub starting", flush=True)
