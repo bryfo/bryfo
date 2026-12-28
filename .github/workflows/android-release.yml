@@ -330,9 +330,12 @@ jobs:
             if [[ "${RELEASE_VERSION}" == *-* ]]; then
               extra_flags+=(--prerelease)
             fi
-            gh release create "${RELEASE_TAG}" release-assets/* \
+            if ! gh release create "${RELEASE_TAG}" release-assets/* \
               --repo "${GITHUB_REPOSITORY}" \
               --title "Bryfo ${RELEASE_TAG}" \
               --generate-notes \
-              "${extra_flags[@]}"
+              "${extra_flags[@]}"; then
+              echo "Release ${RELEASE_TAG} may have been created concurrently; uploading assets with --clobber."
+              gh release upload "${RELEASE_TAG}" release-assets/* --clobber --repo "${GITHUB_REPOSITORY}"
+            fi
           fi

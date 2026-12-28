@@ -26,10 +26,10 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = (providers.gradleProperty("bryfoVersionCode").orNull
-            ?: System.getenv("ANDROID_VERSION_CODE"))?.toIntOrNull() ?: 1
+            ?: System.getenv("ANDROID_VERSION_CODE"))?.toIntOrNull() ?: 300
         versionName = providers.gradleProperty("bryfoVersionName").orNull
             ?: System.getenv("ANDROID_VERSION_NAME")
-            ?: "0.1.0"
+            ?: "0.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

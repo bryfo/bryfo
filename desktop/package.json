@@ -1,6 +1,6 @@
 {
   "name": "bryfo-desktop",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Bryfo Desktop — Multi-workspace Electron client for Bryfo Cloud, self-hosted instances, and local mode",
   "author": "Bryfo Contributors",

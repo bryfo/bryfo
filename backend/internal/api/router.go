@@ -365,7 +365,7 @@ func NewRouter(
 // ============================================================
 
 // ServerVersion is reported by GET /api/v1/auth/providers for desktop client discovery (overridable via -ldflags).
-var ServerVersion = "0.2.0"
+var ServerVersion = "0.3.0"
 
 type DesktopCapabilities struct {
 	OAuthExchange    bool `json:"oauth_exchange"`

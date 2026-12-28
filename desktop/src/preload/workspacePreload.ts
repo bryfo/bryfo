@@ -89,7 +89,7 @@ const platform: 'darwin' | 'win32' | 'linux' =
 
 const desktopBridge: BryfoDesktopBridge = {
   platform,
-  appVersion: readArg('--bryfo-app-version=', '0.1.0'),
+  appVersion: readArg('--bryfo-app-version=', '0.3.0'),
   isLocalWorkspace: readArg('--bryfo-local-workspace=', '0') === '1',
   setUnreadBadge: (count: number) => {
     ipcRenderer.send('bryfo:workspace:set-badge', count);
