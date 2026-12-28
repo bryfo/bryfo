@@ -213,8 +213,15 @@ jobs:
             printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${keystore_file}"
             chmod 600 "${keystore_file}"
             export ANDROID_KEYSTORE_PATH="${keystore_file}"
-            ./gradlew assembleRelease bundleRelease \
+            ./gradlew assembleRelease \
               -PbryfoAbiSplit=true \
+              -PbryfoVersionName="${RELEASE_VERSION}" \
+              -PbryfoVersionCode="${RELEASE_VERSION_CODE}" \
+              --no-daemon
+            # AGP forbids ABI-split shrunk resource files when building an Android App Bundle.
+            rm -rf app/build/intermediates/shrunk_resources_proto_format/release
+            ./gradlew bundleRelease \
+              -PbryfoAbiSplit=false \
               -PbryfoVersionName="${RELEASE_VERSION}" \
               -PbryfoVersionCode="${RELEASE_VERSION_CODE}" \
               --no-daemon
