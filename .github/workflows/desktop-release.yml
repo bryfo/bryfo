@@ -81,11 +81,14 @@ jobs:
         working-directory: web
         run: pnpm build
 
-      - name: Upload shared web/dist artifact
+      - name: Prune server-only chunks for offline desktop sidecar
+        run: node web/scripts/prune-local-webdist.mjs --src web/dist --dest web/dist-local
+
+      - name: Upload shared pruned web-dist artifact
         uses: actions/upload-artifact@v7
         with:
           name: bryfo-web-dist
-          path: web/dist
+          path: web/dist-local
           retention-days: 1
 
   build-desktop:
