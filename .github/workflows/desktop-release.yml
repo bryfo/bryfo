@@ -11,6 +11,10 @@ on:
         description: "Optional version override (e.g. 0.3.0; defaults to desktop/package.json)"
         required: false
         default: ""
+      release_tag:
+        description: "Optional GitHub Release tag target when publishing via workflow_dispatch (e.g. v0.3.0)"
+        required: false
+        default: ""
       publish_release:
         description: "Create or update a GitHub Release draft with the built installers"
         required: false
@@ -41,6 +45,7 @@ jobs:
         run: |
           pkg_ver="$(node -p "require('./desktop/package.json').version")"
           raw_input="${{ github.event.inputs.version }}"
+          raw_tag_input="${{ github.event.inputs.release_tag }}"
           ref_name="${GITHUB_REF_NAME:-}"
           if [[ "${GITHUB_REF}" == refs/tags/desktop-v* ]]; then
             ver="${ref_name#desktop-v}"
@@ -50,10 +55,10 @@ jobs:
             tag="${ref_name}"
           elif [[ -n "${raw_input}" ]]; then
             ver="${raw_input#v}"
-            tag="desktop-v${ver}"
+            tag="${raw_tag_input:-desktop-v${ver}}"
           else
             ver="${pkg_ver}"
-            tag="desktop-v${ver}"
+            tag="${raw_tag_input:-desktop-v${ver}}"
           fi
           echo "version=${ver}" >> "$GITHUB_OUTPUT"
           echo "release_tag=${tag}" >> "$GITHUB_OUTPUT"
@@ -110,7 +115,7 @@ jobs:
             eb_targets: --linux AppImage deb
             arch_specs: "linux-arm64:arm64:--arm64"
           - label: macos
-            os: macos-latest
+            os: macos-15-intel
             goos: darwin
             eb_targets: --mac dmg zip
             arch_specs: "macos-arm64:arm64:--arm64 macos-x64:amd64:--x64"
