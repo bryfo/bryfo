@@ -43,13 +43,15 @@ func runLocalMode(
 	logLevelVar *slog.LevelVar,
 	logger *slog.Logger,
 ) error {
+	config.ApplyRuntimeMemoryTuning(96<<20, 50)
 	database, err := dbx.Open(ctx, cfg.DatabaseURL, dbx.OpenOptions{MaxConns: cfg.DBMaxConns})
 	if err != nil {
 		return fmt.Errorf("open sqlite database: %w", err)
 	}
 	defer func() {
-		// Checkpoint WAL cleanly on graceful shutdown so the single .db file is self-contained.
+		// Shrink SQLite page cache and checkpoint WAL cleanly on graceful shutdown so the single .db file is self-contained.
 		cpCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = dbx.ShrinkSQLiteMemory(cpCtx, database)
 		_, _ = database.Exec(cpCtx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 		cancel()
 		_ = database.Close()

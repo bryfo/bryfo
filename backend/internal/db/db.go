@@ -56,6 +56,10 @@ func ConnectWithMaxConns(ctx context.Context, databaseURL string, maxConns int32
 		minConns = maxConns
 	}
 	cfg.MinConns = minConns
+	cfg.MaxConnIdleTime = 5 * time.Minute
+	cfg.MaxConnLifetime = 30 * time.Minute
+	cfg.HealthCheckPeriod = 30 * time.Second
+	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeCacheStatement
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

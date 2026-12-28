@@ -1,4 +1,4 @@
-//go:build mobile
+//go:build mobile || local_lite
 
 package api
 

@@ -16,7 +16,6 @@ import (
 	"bryfo/internal/storage"
 
 	"github.com/google/uuid"
-	"github.com/hibiken/asynq"
 )
 
 const (
@@ -415,44 +414,43 @@ func (w *SQLiteWorker) dispatchTask(ctx context.Context, taskType string, payloa
 		return customFn(ctx, payload)
 	}
 
-	t := asynq.NewTask(taskType, payload)
 	switch taskType {
 	case TaskSyncIncremental:
-		return w.exec.handleSyncIncremental(ctx, t)
+		return w.exec.handleSyncIncrementalPayload(ctx, payload)
 	case TaskSyncBackfill:
-		return w.exec.handleSyncBackfill(ctx, t)
+		return w.exec.handleSyncBackfillPayload(ctx, payload)
 	case TaskSendEmail:
-		return w.exec.handleSendEmail(ctx, t)
+		return w.exec.handleSendEmailPayload(ctx, payload)
 	case TaskSendScheduled:
-		return w.exec.handleSendScheduled(ctx, t)
+		return w.exec.handleSendScheduledPayload(ctx, payload)
 	case TaskSendUndo:
-		return w.exec.handleSendUndo(ctx, t)
+		return w.exec.handleSendUndoPayload(ctx, payload)
 	case TaskSnoozeWakeup:
-		return w.exec.handleSnoozeWakeup(ctx, t)
+		return w.exec.handleSnoozeWakeupPayload(ctx, payload)
 	case TaskFollowupWakeup:
-		return w.exec.handleFollowupWakeup(ctx, t)
+		return w.exec.handleFollowupWakeupPayload(ctx, payload)
 	case TaskIMAPWriteback:
-		return w.exec.handleIMAPWriteback(ctx, t)
+		return w.exec.handleIMAPWritebackPayload(ctx, payload)
 	case TaskAppendSent:
-		return w.exec.handleAppendSent(ctx, t)
+		return w.exec.handleAppendSentPayload(ctx, payload)
 	case TaskFetchBIMI:
-		return w.exec.handleFetchBIMI(ctx, t)
+		return w.exec.handleFetchBIMIPayload(ctx, payload)
 	case TaskWebPush:
-		return w.exec.handleWebPush(ctx, t)
+		return w.exec.handleWebPushPayload(ctx, payload)
 	case TaskAIClassify:
-		return w.exec.handleAIClassify(ctx, t)
+		return w.exec.handleAIClassifyPayload(ctx, payload)
 	case TaskAIClassifyBackfill:
-		return w.exec.handleAIClassifyBackfill(ctx, t)
+		return w.exec.handleAIClassifyBackfillPayload(ctx, payload)
 	case TaskAIEmbedSingle:
-		return w.exec.handleAIEmbedSingle(ctx, t)
+		return w.exec.handleAIEmbedSinglePayload(ctx, payload)
 	case TaskAIReindexAll:
-		return w.exec.handleAIReindexAll(ctx, t)
+		return w.exec.handleAIReindexAllPayload(ctx, payload)
 	case TaskAIAutoPreDraft:
-		return w.exec.handleAIAutoPreDraft(ctx, t)
+		return w.exec.handleAIAutoPreDraftPayload(ctx, payload)
 	case TaskAIDigestSweep:
-		return w.exec.handleAIDigestSweep(ctx, t)
+		return w.exec.handleAIDigestSweepPayload(ctx, payload)
 	case TaskMaintenanceGC:
-		return w.exec.handleMaintenanceGC(ctx, t)
+		return w.exec.handleMaintenanceGCPayload(ctx, payload)
 	default:
 		return fmt.Errorf("unknown task type %q", taskType)
 	}

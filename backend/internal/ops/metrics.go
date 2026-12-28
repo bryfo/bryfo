@@ -1,3 +1,5 @@
+//go:build !local_lite
+
 package ops
 
 import (

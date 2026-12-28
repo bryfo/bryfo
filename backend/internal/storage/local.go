@@ -6,10 +6,26 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+const copyBufSize = 32 * 1024
+
+var copyBufPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, copyBufSize)
+		return &buf
+	},
+}
+
+func copyWithPool(dst io.Writer, src io.Reader) (int64, error) {
+	bufPtr := copyBufPool.Get().(*[]byte)
+	defer copyBufPool.Put(bufPtr)
+	return io.CopyBuffer(dst, src, *bufPtr)
+}
 
 type Store interface {
 	Put(userID, category string, data []byte) (string, error)
@@ -94,6 +110,50 @@ func (s *LocalStore) Put(userID, category string, data []byte) (string, error) {
 		return "", fmt.Errorf("storage.Put: rename temp file: %w", err)
 	}
 	return key, nil
+}
+
+// PutReader streams data from r into local blob storage using a pooled 32 KiB buffer.
+func (s *LocalStore) PutReader(userID, category string, r io.Reader) (string, int64, error) {
+	if r == nil {
+		return "", 0, fmt.Errorf("storage.PutReader: reader is nil")
+	}
+	now := time.Now().UTC()
+	key := filepath.ToSlash(filepath.Join(
+		sanitizeSegment(userID),
+		sanitizeSegment(category),
+		now.Format("2006"),
+		now.Format("01"),
+		uuid.NewString(),
+	))
+	fullPath, err := s.resolve(key)
+	if err != nil {
+		return "", 0, err
+	}
+	dir := filepath.Dir(fullPath)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return "", 0, fmt.Errorf("storage.PutReader: mkdir %q: %w", dir, err)
+	}
+
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return "", 0, fmt.Errorf("storage.PutReader: create temp file: %w", err)
+	}
+	tmpName := tmp.Name()
+	n, err := copyWithPool(tmp, r)
+	if err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return "", 0, fmt.Errorf("storage.PutReader: copy data: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return "", 0, fmt.Errorf("storage.PutReader: close temp file: %w", err)
+	}
+	if err := os.Rename(tmpName, fullPath); err != nil {
+		_ = os.Remove(tmpName)
+		return "", 0, fmt.Errorf("storage.PutReader: rename temp file: %w", err)
+	}
+	return key, n, nil
 }
 
 func (s *LocalStore) Open(key string) (io.ReadCloser, error) {

@@ -17,12 +17,22 @@ const sqliteDriverName = "bryfo_sqlite3"
 func init() {
 	sql.Register(sqliteDriverName, &sqlite3.SQLiteDriver{
 		ConnectHook: func(conn *sqlite3.SQLiteConn) error {
-			for _, pragma := range []string{
+			p := defaultSQLiteProfile()
+			pragmas := []string{
 				"PRAGMA foreign_keys = ON;",
-				"PRAGMA busy_timeout = 5000;",
-				"PRAGMA temp_store = MEMORY;",
-				"PRAGMA cache_size = -32000;",
-			} {
+				fmt.Sprintf("PRAGMA busy_timeout = %d;", p.busyTimeoutMs),
+				fmt.Sprintf("PRAGMA synchronous = %s;", p.synchronous),
+				fmt.Sprintf("PRAGMA temp_store = %s;", p.tempStore),
+				fmt.Sprintf("PRAGMA cache_size = %d;", p.cacheSizeKB),
+				fmt.Sprintf("PRAGMA journal_size_limit = %d;", p.journalSizeLimit),
+			}
+			if p.autoVacuum != "" {
+				pragmas = append(pragmas, fmt.Sprintf("PRAGMA auto_vacuum = %s;", p.autoVacuum))
+			}
+			if p.mmapSize > 0 {
+				pragmas = append(pragmas, fmt.Sprintf("PRAGMA mmap_size = %d;", p.mmapSize))
+			}
+			for _, pragma := range pragmas {
 				if _, err := conn.Exec(pragma, nil); err != nil {
 					return fmt.Errorf("dbx: sqlite connect hook %q: %w", pragma, err)
 				}

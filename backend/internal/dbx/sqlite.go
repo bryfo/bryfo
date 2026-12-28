@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +19,78 @@ import (
 )
 
 var sqliteMemSeq atomic.Uint64
+
+type sqliteTuningProfile struct {
+	readerMaxOpenConns int
+	readerMaxIdleConns int
+	cacheSizeKB        int    // negative value means KiB (SQLite convention)
+	journalSizeLimit   int64  // bytes
+	mmapSize           int64  // bytes; 0 disables mmap
+	autoVacuum         string // e.g. "INCREMENTAL" or ""
+	synchronous        string
+	tempStore          string
+	busyTimeoutMs      int
+	foreignKeys        bool
+}
+
+func defaultSQLiteProfile() sqliteTuningProfile {
+	return sqliteProfileForOS(runtime.GOOS, strconv.IntSize)
+}
+
+func sqliteProfileForOS(goos string, intSize int) sqliteTuningProfile {
+	if goos == "android" || goos == "ios" {
+		return sqliteTuningProfile{
+			readerMaxOpenConns: 2,
+			readerMaxIdleConns: 2,
+			cacheSizeKB:        -4000, // 4 MiB/conn -> 12 MiB max (1 writer + 2 readers)
+			journalSizeLimit:   8 * 1024 * 1024,
+			mmapSize:           0,
+			autoVacuum:         "INCREMENTAL",
+			synchronous:        "NORMAL",
+			tempStore:          "MEMORY",
+			busyTimeoutMs:      5000,
+			foreignKeys:        true,
+		}
+	}
+	var mmapSize int64
+	if intSize >= 64 {
+		mmapSize = 64 * 1024 * 1024 // 64 MiB read mmap on 64-bit desktop/server
+	}
+	return sqliteTuningProfile{
+		readerMaxOpenConns: 2,
+		readerMaxIdleConns: 2,
+		cacheSizeKB:        -8000, // 8 MiB/conn -> 24 MiB max (1 writer + 2 readers)
+		journalSizeLimit:   16 * 1024 * 1024,
+		mmapSize:           mmapSize,
+		autoVacuum:         "",
+		synchronous:        "NORMAL",
+		tempStore:          "MEMORY",
+		busyTimeoutMs:      5000,
+		foreignKeys:        true,
+	}
+}
+
+// ShrinkSQLiteMemory asks SQLite to optimize planner statistics and release
+// unused page-cache memory back to the allocator. Safe no-op on PostgreSQL or nil DB.
+func ShrinkSQLiteMemory(ctx context.Context, database DB) error {
+	if database == nil || database.Dialect().Name() != DialectSQLite {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var firstErr error
+	if _, err := database.Exec(ctx, `PRAGMA optimize`); err != nil && firstErr == nil {
+		firstErr = err
+	}
+	if _, err := database.Exec(ctx, `PRAGMA shrink_memory`); err != nil && firstErr == nil {
+		firstErr = err
+	}
+	if s, ok := database.(*sqliteDB); ok && !s.isMemory && s.reader != nil && s.reader != s.writer {
+		_, _ = s.reader.ExecContext(ctx, `PRAGMA shrink_memory`)
+	}
+	return firstErr
+}
 
 type sqliteDB struct {
 	writer   *sql.DB
@@ -59,13 +133,14 @@ func OpenSQLite(ctx context.Context, rawDSN string) (DB, error) {
 		return &sqliteDB{writer: writer, reader: writer, isMemory: true}, nil
 	}
 
+	profile := defaultSQLiteProfile()
 	reader, err := sql.Open(sqliteDriverName, dsn)
 	if err != nil {
 		_ = writer.Close()
 		return nil, fmt.Errorf("dbx.OpenSQLite: open reader: %w", err)
 	}
-	reader.SetMaxOpenConns(4)
-	reader.SetMaxIdleConns(4)
+	reader.SetMaxOpenConns(profile.readerMaxOpenConns)
+	reader.SetMaxIdleConns(profile.readerMaxIdleConns)
 	reader.SetConnMaxLifetime(0)
 
 	if err := reader.PingContext(ctx); err != nil {

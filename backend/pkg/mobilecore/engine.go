@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -129,6 +131,7 @@ func Start(configJSON string) (*Engine, error) {
 
 // StartWithConfig boots an embedded Bryfo SQLite engine using the provided Config struct.
 func StartWithConfig(mcfg *Config) (*Engine, error) {
+	config.ApplyRuntimeMemoryTuning(48<<20, 40)
 	if mcfg == nil {
 		return nil, fmt.Errorf("mobilecore.StartWithConfig: config is nil")
 	}
@@ -666,6 +669,7 @@ func (e *Engine) Pause() error {
 	wg.Wait()
 
 	cpErr := e.CheckpointWAL()
+	e.TrimMemory()
 	port := e.Port()
 	e.logger.Info("mobilecore: engine paused", "port", port)
 	e.events.emitEvent("engine.paused", map[string]any{
@@ -751,6 +755,21 @@ func (e *Engine) Resume() error {
 		"base_url": baseURL,
 	})
 	return nil
+}
+
+// TrimMemory shrinks SQLite page caches, forces a GC cycle, and returns unused
+// Go heap pages to the operating system. Safe to call while running, paused, or nil.
+func (e *Engine) TrimMemory() {
+	if e == nil || e.shuttingDown.Load() {
+		return
+	}
+	if e.database != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = dbx.ShrinkSQLiteMemory(ctx, e.database)
+		cancel()
+	}
+	runtime.GC()
+	debug.FreeOSMemory()
 }
 
 // CheckpointWAL flushes and truncates the SQLite WAL file cleanly.

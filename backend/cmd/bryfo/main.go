@@ -1,3 +1,5 @@
+//go:build !local_lite
+
 package main
 
 import (
@@ -104,6 +106,8 @@ func main() {
 		}
 		return
 	}
+
+	config.ApplyContainerMemoryLimit(0)
 
 	pool, err := db.ConnectWithMaxConns(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 	if err != nil {

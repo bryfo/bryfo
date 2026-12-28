@@ -325,6 +325,9 @@ func TestMobileCorePauseSyncNowResumeAndStop(t *testing.T) {
 		t.Fatalf("GetUnreadSummaryJSON while paused = (%q, %v)", unread, err)
 	}
 
+	// TrimMemory is safe while paused.
+	eng.TrimMemory()
+
 	// Idempotent Pause().
 	if err := eng.Pause(); err != nil {
 		t.Fatalf("second Pause: %v", err)
@@ -340,6 +343,9 @@ func TestMobileCorePauseSyncNowResumeAndStop(t *testing.T) {
 	if !listener.hasEvent("engine.resumed") {
 		t.Fatal("expected engine.resumed event")
 	}
+
+	// TrimMemory is safe while running.
+	eng.TrimMemory()
 
 	resp, err = cli.Get(eng.BaseURL() + "/readyz")
 	if err != nil {
@@ -360,6 +366,9 @@ func TestMobileCorePauseSyncNowResumeAndStop(t *testing.T) {
 	if err := eng.Stop(); err != nil {
 		t.Fatalf("second Stop: %v", err)
 	}
+	// TrimMemory is a safe no-op after Stop or on nil receiver.
+	eng.TrimMemory()
+	(*Engine)(nil).TrimMemory()
 	if eng.IsRunning() || eng.IsPaused() {
 		t.Fatalf("expected stopped state: running=%v paused=%v", eng.IsRunning(), eng.IsPaused())
 	}

@@ -2718,21 +2718,14 @@ func WebBuildHeadersMiddleware(build, since string) func(http.Handler) http.Hand
 }
 
 func serveIndexHTML(w http.ResponseWriter, r *http.Request, distDir string) {
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-	indexPath := filepath.Join(distDir, "index.html")
-	f, err := os.Open(indexPath)
+	absDistDir, err := filepath.Abs(distDir)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.IsDir() {
+	if !servePrecompressedFile(w, r, absDistDir, "index.html") {
 		http.NotFound(w, r)
-		return
 	}
-	http.ServeContent(w, r, "index.html", info.ModTime(), f)
 }
 
 func isHiddenDotPath(rel string) (isDot bool, isWellKnown bool) {
@@ -2760,7 +2753,10 @@ func isHiddenDotPath(rel string) (isDot bool, isWellKnown bool) {
 }
 
 func spaHandler(distDir string) http.Handler {
-	fs := http.FileServer(http.Dir(distDir))
+	absDistDir, err := filepath.Abs(distDir)
+	if err != nil {
+		absDistDir = filepath.Clean(distDir)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cleanPath := path.Clean("/" + r.URL.Path)
 		if cleanPath == "/api" || strings.HasPrefix(cleanPath, "/api/") || cleanPath == "/mcp" || strings.HasPrefix(cleanPath, "/mcp/") {
@@ -2769,7 +2765,7 @@ func spaHandler(distDir string) http.Handler {
 		}
 		rel := strings.TrimPrefix(cleanPath, "/")
 		if rel == "" || rel == "index.html" {
-			serveIndexHTML(w, r, distDir)
+			serveIndexHTML(w, r, absDistDir)
 			return
 		}
 		isDot, isWellKnown := isHiddenDotPath(rel)
@@ -2777,27 +2773,14 @@ func spaHandler(distDir string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		full := filepath.Join(distDir, filepath.FromSlash(rel))
-		if info, err := os.Stat(full); err == nil && !info.IsDir() {
-			switch {
-			case strings.HasPrefix(rel, "assets/"):
-				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-			case rel == "version.json":
-				w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-			case strings.HasSuffix(rel, ".html"):
-				w.Header().Set("Cache-Control", "no-cache")
-				w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-			case rel == "sw.js", rel == "push-sw.js", rel == "registerSW.js", rel == "theme-init.js", rel == "manifest.webmanifest":
-				w.Header().Set("Cache-Control", "no-cache")
-			}
-			fs.ServeHTTP(w, r)
+		if servePrecompressedFile(w, r, absDistDir, rel) {
 			return
 		}
 		if isWellKnown || isStaticSubresourcePath(rel) {
 			http.NotFound(w, r)
 			return
 		}
-		serveIndexHTML(w, r, distDir)
+		serveIndexHTML(w, r, absDistDir)
 	})
 }
 
