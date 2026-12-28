@@ -28,15 +28,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -143,7 +137,7 @@ fun SettingsSheet(
 
             // Section 1: Background Sync
             SettingsSectionCard(
-                icon = Icons.Outlined.Sync,
+                icon = BryfoIcons.Sync,
                 title = strings.bgSyncSection,
             ) {
                 Text(
@@ -292,7 +286,7 @@ fun SettingsSheet(
 
             // Section 3: Trusted Self-Signed Certificates
             SettingsSectionCard(
-                icon = Icons.Outlined.Security,
+                icon = BryfoIcons.Security,
                 title = strings.trustedCertsSection,
             ) {
                 if (trustedCerts.isEmpty()) {
@@ -341,7 +335,7 @@ fun SettingsSheet(
                                         },
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            imageVector = BryfoIcons.DeleteOutline,
                                             contentDescription = strings.remove,
                                             tint = colors.danger,
                                             modifier = Modifier.size(18.dp),
@@ -380,7 +374,7 @@ fun SettingsSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Terminal,
+                                imageVector = BryfoIcons.Terminal,
                                 contentDescription = null,
                                 tint = colors.muted,
                                 modifier = Modifier.size(17.dp),
@@ -392,7 +386,7 @@ fun SettingsSheet(
                             )
                         }
                         Icon(
-                            imageVector = Icons.Rounded.ExpandMore,
+                            imageVector = BryfoIcons.ExpandMore,
                             contentDescription = if (logsExpanded) strings.engineLogsHide else strings.engineLogsShow,
                             tint = colors.muted,
                             modifier = Modifier
@@ -430,7 +424,7 @@ fun SettingsSheet(
                                     },
                                     enabled = logSnapshot.isNotEmpty(),
                                 ) {
-                                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Icon(BryfoIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(strings.copy, style = MaterialTheme.typography.labelSmall)
                                 }

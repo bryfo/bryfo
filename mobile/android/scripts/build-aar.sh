@@ -155,10 +155,28 @@ if [[ "$SKIP_WEB" -eq 0 ]]; then
     echo "Error: ${WEB_DIST_DIR}/index.html not found. Build web/ first or pass --skip-web." >&2
     exit 1
   fi
-  echo "==> Copying web/dist/* to ${ASSETS_WEB_DIR}/"
-  rm -rf "${ASSETS_WEB_DIR}"
-  mkdir -p "${ASSETS_WEB_DIR}"
-  cp -R "${WEB_DIST_DIR}/." "${ASSETS_WEB_DIR}/"
+  echo "==> Copying pruned web/dist/* to ${ASSETS_WEB_DIR}/"
+  if command -v node >/dev/null 2>&1 && [[ -f "${REPO_ROOT}/web/scripts/prune-local-webdist.mjs" ]]; then
+    node "${REPO_ROOT}/web/scripts/prune-local-webdist.mjs" --src "${WEB_DIST_DIR}" --dest "${ASSETS_WEB_DIR}"
+  else
+    rm -rf "${ASSETS_WEB_DIR}"
+    mkdir -p "${ASSETS_WEB_DIR}"
+    cp -R "${WEB_DIST_DIR}/." "${ASSETS_WEB_DIR}/"
+    find "${ASSETS_WEB_DIR}" -type f \( \
+      -name "*.br" -o \
+      -name "*.gz" -o \
+      -name "Admin*.js" -o \
+      -name "admin-*.js" -o \
+      -name "charts-*.js" -o \
+      -name "TurnstileSettingsCard*.js" -o \
+      -name "ObjectStorageCard*.js" -o \
+      -name "OidcSettingsCard*.js" -o \
+      -name "MailOAuthSettingsCard*.js" -o \
+      -name "ObservabilityTuningCard*.js" -o \
+      -name "SystemHealthPanel*.js" -o \
+      -name "UsersAuditPanel*.js" \
+    \) -delete
+  fi
 fi
 
 mkdir -p "$(dirname "${OUT_AAR}")"
@@ -170,11 +188,12 @@ echo "    ANDROID_API      = ${ANDROID_API}"
 echo "    TARGETS          = ${TARGETS}"
 echo "    OUT_AAR          = ${OUT_AAR}"
 
-export CGO_CFLAGS="${CGO_CFLAGS:+${CGO_CFLAGS} }-DSQLITE_ENABLE_FTS5"
+export CGO_CFLAGS="${CGO_CFLAGS:+${CGO_CFLAGS} }-Os -DSQLITE_ENABLE_FTS5"
 
 cd "${BACKEND_DIR}"
 gomobile bind -v \
-  -tags "sqlite_fts5 mobile" \
+  -trimpath \
+  -tags "sqlite_fts5 mobile local_lite" \
   -ldflags="-s -w" \
   -androidapi "${ANDROID_API}" \
   -target="${TARGETS}" \

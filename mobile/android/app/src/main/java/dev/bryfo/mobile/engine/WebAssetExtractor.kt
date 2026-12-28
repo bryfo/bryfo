@@ -3,6 +3,7 @@ package dev.bryfo.mobile.engine
 import android.content.Context
 import android.content.res.AssetManager
 import dev.bryfo.mobile.BuildConfig
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 
@@ -89,11 +90,17 @@ object WebAssetExtractor {
             return
         }
 
+        if (assetPath.endsWith(".br") || assetPath.endsWith(".gz")) {
+            return
+        }
+
         destFile.parentFile?.mkdirs()
         assets.open(assetPath).use { input ->
-            FileOutputStream(destFile).use { output ->
-                input.copyTo(output)
+            BufferedOutputStream(FileOutputStream(destFile), COPY_BUFFER_BYTES).use { output ->
+                input.copyTo(output, COPY_BUFFER_BYTES)
             }
         }
     }
+
+    private const val COPY_BUFFER_BYTES = 32 * 1024
 }

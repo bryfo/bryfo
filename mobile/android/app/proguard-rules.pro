@@ -9,6 +9,9 @@
 
 # Preserve WebView JavaScript bridge entrypoints
 -keepattributes JavascriptInterface
+-keepclassmembers class dev.bryfo.mobile.webview.BryfoJsBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }

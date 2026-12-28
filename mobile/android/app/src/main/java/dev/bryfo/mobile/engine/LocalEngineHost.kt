@@ -150,6 +150,16 @@ class LocalEngineHost(
     }
 
     /**
+     * Releases cached memory in the embedded Go runtime and SQLite page cache when
+     * Android reports UI hiding or memory pressure. Uses reflection until the rebuilt
+     * `mobilecore.aar` exposes `Engine.trimMemory()` directly.
+     */
+    fun trimMemory() {
+        val current = synchronized(lifecycleLock) { engine } ?: return
+        runCatching { current.trimMemory() }
+    }
+
+    /**
      * Exchanges the loopback-only boot token for an `HttpOnly` `bryfo_session` cookie.
      *
      * @return `Pair(baseUrl, setCookieHeader)` where `setCookieHeader` is the raw

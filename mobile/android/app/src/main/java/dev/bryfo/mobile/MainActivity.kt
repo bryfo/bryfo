@@ -28,8 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,6 +53,7 @@ import androidx.lifecycle.lifecycleScope
 import dev.bryfo.mobile.background.MailSyncWorker
 import dev.bryfo.mobile.background.NotificationHelper
 import dev.bryfo.mobile.engine.LocalEngineHost
+import dev.bryfo.mobile.ui.BryfoIcons
 import dev.bryfo.mobile.ui.BryfoMobileTheme
 import dev.bryfo.mobile.ui.BryfoThemeTokens
 import dev.bryfo.mobile.ui.CertPromptDialog
@@ -358,7 +357,7 @@ class MainActivity : ComponentActivity() {
                                         verticalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.ErrorOutline,
+                                            imageVector = BryfoIcons.ErrorOutline,
                                             contentDescription = null,
                                             tint = colors.danger,
                                             modifier = Modifier.size(32.dp),

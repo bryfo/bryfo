@@ -30,13 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Cloud
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -198,7 +192,7 @@ fun OnboardingScreen(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Language,
+                        imageVector = BryfoIcons.Language,
                         contentDescription = null,
                         tint = colors.muted,
                         modifier = Modifier.size(16.dp),
@@ -241,7 +235,7 @@ fun OnboardingScreen(
 
             // Card 1: Bryfo Cloud
             OnboardingModeCard(
-                icon = Icons.Outlined.Cloud,
+                icon = BryfoIcons.Cloud,
                 iconTint = colors.accent,
                 title = strings.onboardingCloudTitle,
                 tag = defaultCloudUrl.removePrefix("https://").removePrefix("http://").trimEnd('/'),
@@ -297,7 +291,7 @@ fun OnboardingScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Dns,
+                                imageVector = BryfoIcons.Dns,
                                 contentDescription = null,
                                 tint = colors.foreground,
                                 modifier = Modifier.size(19.dp),
@@ -325,7 +319,7 @@ fun OnboardingScreen(
                         }
 
                         Icon(
-                            imageVector = Icons.Rounded.ExpandMore,
+                            imageVector = BryfoIcons.ExpandMore,
                             contentDescription = null,
                             tint = colors.muted,
                             modifier = Modifier
@@ -481,7 +475,7 @@ fun OnboardingScreen(
 
             // Card 3: Local Offline Mode (SQLite)
             OnboardingModeCard(
-                icon = Icons.Outlined.Storage,
+                icon = BryfoIcons.Storage,
                 iconTint = colors.foreground,
                 title = strings.onboardingLocalTitle,
                 tag = strings.onboardingLocalTag,
@@ -703,7 +697,7 @@ internal fun StatusBanner(
         isSuccess -> colors.success
         else -> colors.warning
     }
-    val icon = if (isSuccess) Icons.Rounded.CheckCircle else Icons.Outlined.ErrorOutline
+    val icon = if (isSuccess) Icons.Rounded.CheckCircle else BryfoIcons.ErrorOutline
 
     Surface(
         modifier = Modifier.fillMaxWidth(),

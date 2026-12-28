@@ -24,13 +24,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.outlined.Cloud
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -264,7 +259,7 @@ fun MigrationDialog(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Download,
+                                imageVector = BryfoIcons.Download,
                                 contentDescription = null,
                                 tint = colors.accent,
                                 modifier = Modifier.size(18.dp),
@@ -534,7 +529,7 @@ fun MigrationDialog(
                                 contentColor = colors.accentForeground,
                             ),
                         ) {
-                            Icon(Icons.Outlined.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(BryfoIcons.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(strings.migrateOpenLocalBtn)
                         }
@@ -579,7 +574,7 @@ fun MigrationDialog(
                                             BryfoLogoMark(modifier = Modifier.size(24.dp))
                                         } else {
                                             Icon(
-                                                imageVector = Icons.Outlined.Dns,
+                                                imageVector = BryfoIcons.Dns,
                                                 contentDescription = null,
                                                 tint = colors.foreground,
                                                 modifier = Modifier.size(20.dp),
@@ -669,7 +664,7 @@ fun MigrationDialog(
                                             shape = RoundedCornerShape(colors.buttonRadius),
                                             border = BorderStroke(1.dp, colors.accent),
                                         ) {
-                                            Icon(Icons.Outlined.Cloud, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Icon(BryfoIcons.Cloud, contentDescription = null, modifier = Modifier.size(15.dp))
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = strings.migrateGoSignInBtn,
@@ -742,7 +737,7 @@ fun MigrationDialog(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Shield,
+                                        imageVector = BryfoIcons.Shield,
                                         contentDescription = null,
                                         tint = colors.success,
                                         modifier = Modifier
@@ -867,7 +862,7 @@ fun MigrationDialog(
                                             shape = RoundedCornerShape(colors.buttonRadius),
                                             border = BorderStroke(1.dp, colors.danger),
                                         ) {
-                                            Icon(Icons.Outlined.Cloud, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Icon(BryfoIcons.Cloud, contentDescription = null, modifier = Modifier.size(15.dp))
                                             Spacer(modifier = Modifier.width(5.dp))
                                             Text(strings.migrateReauthBtn, color = colors.danger)
                                             Spacer(modifier = Modifier.width(4.dp))
@@ -905,7 +900,7 @@ fun MigrationDialog(
                                     contentColor = colors.accentForeground,
                                 ),
                             ) {
-                                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(BryfoIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(strings.migrateStartBtn)
                             }

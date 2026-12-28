@@ -19,13 +19,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Cloud
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
@@ -201,7 +196,7 @@ fun WorkspaceSheet(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Storage,
+                                        imageVector = BryfoIcons.Storage,
                                         contentDescription = null,
                                         tint = colors.foreground,
                                         modifier = Modifier.size(16.dp),
@@ -215,7 +210,7 @@ fun WorkspaceSheet(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Dns,
+                                        imageVector = BryfoIcons.Dns,
                                         contentDescription = null,
                                         tint = colors.foreground,
                                         modifier = Modifier.size(16.dp),
@@ -260,7 +255,7 @@ fun WorkspaceSheet(
                                 enabled = canDelete && !busyAction,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    imageVector = BryfoIcons.DeleteOutline,
                                     contentDescription = if (canDelete) strings.remove else strings.cannotDeleteLastWorkspace,
                                     tint = if (canDelete) colors.muted else colors.muted.copy(alpha = 0.35f),
                                     modifier = Modifier.size(19.dp),
@@ -303,7 +298,7 @@ fun WorkspaceSheet(
                     border = BorderStroke(1.dp, colors.border),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.foreground),
                 ) {
-                    Icon(Icons.Outlined.Cloud, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(BryfoIcons.Cloud, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = strings.addCloudBtn,
@@ -326,7 +321,7 @@ fun WorkspaceSheet(
                         contentColor = if (showAddForm) colors.accent else colors.foreground,
                     ),
                 ) {
-                    Icon(Icons.Outlined.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(BryfoIcons.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = strings.addSelfHostedBtn,
@@ -358,7 +353,7 @@ fun WorkspaceSheet(
                 border = BorderStroke(1.dp, colors.border),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.foreground),
             ) {
-                Icon(Icons.Outlined.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(BryfoIcons.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = if (hasLocal) strings.switchLocalBtn else strings.enableLocalBtn,
@@ -621,7 +616,7 @@ fun WorkspaceSheet(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Download,
+                            imageVector = BryfoIcons.Download,
                             contentDescription = null,
                             tint = colors.accent,
                             modifier = Modifier.size(20.dp),

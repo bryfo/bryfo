@@ -1,6 +1,7 @@
 package dev.bryfo.mobile
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -92,5 +93,17 @@ class BryfoApp : Application() {
                 }
             }
         })
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        ) {
+            appScope.launch {
+                runCatching { localEngineHost.trimMemory() }
+            }
+        }
     }
 }
