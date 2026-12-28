@@ -1,6 +1,11 @@
 package dev.bryfo.mobile.workspace
 
 import okhttp3.OkHttpClient
+import java.io.IOException
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.CertificateException
@@ -37,6 +42,7 @@ class CertPinTrust(private val store: WorkspaceStore) {
         readTimeoutSec: Long = 60,
     ): OkHttpClient {
         val builder = OkHttpClient.Builder()
+            .proxySelector(LoopbackBypassProxySelector)
             .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
             .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
             .followSslRedirects(false)
@@ -101,6 +107,33 @@ class CertPinTrust(private val store: WorkspaceStore) {
     }
 
     companion object {
+        /**
+         * Ensures requests targeting loopback (`127.0.0.1`, `localhost`, `::1`) never route
+         * through a device/VPN HTTP proxy, preventing both local bootstrap failures and
+         * accidental leakage of loopback session cookies or boot tokens.
+         */
+        private val LoopbackBypassProxySelector = object : ProxySelector() {
+            override fun select(uri: URI?): MutableList<Proxy> {
+                val host = uri?.host
+                    ?.trim()
+                    ?.lowercase(Locale.US)
+                    ?.removePrefix("[")
+                    ?.removeSuffix("]")
+                    .orEmpty()
+                if (host == "localhost" || host == "::1" || host == "127.0.0.1" || host.startsWith("127.")) {
+                    return mutableListOf(Proxy.NO_PROXY)
+                }
+                return runCatching { ProxySelector.getDefault()?.select(uri) }
+                    .getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: mutableListOf(Proxy.NO_PROXY)
+            }
+
+            override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {
+                runCatching { ProxySelector.getDefault()?.connectFailed(uri, sa, ioe) }
+            }
+        }
+
         internal fun formatHostPort(host: String, port: Int): String {
             val clean = host.trim().lowercase(Locale.US).removePrefix("[").removeSuffix("]")
             val formatted = if (clean.contains(":")) "[$clean]" else clean

@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private var webLoading by mutableStateOf(false)
+    private var webLoadError by mutableStateOf<String?>(null)
     private var showWorkspaceSheet by mutableStateOf(false)
     private var showSettingsSheet by mutableStateOf(false)
     private var showMigrationDialog by mutableStateOf(false)
@@ -143,6 +144,11 @@ class MainActivity : ComponentActivity() {
             onLoadingChanged = { loading ->
                 runOnUiThread {
                     webLoading = loading
+                }
+            },
+            onLoadError = { message ->
+                runOnUiThread {
+                    webLoadError = message
                 }
             },
         )
@@ -260,9 +266,9 @@ class MainActivity : ComponentActivity() {
                         onChooseCloud = {
                             val ws = app.workspaceStore.upsertCloudWorkspace()
                             app.workspaceStore.selectWorkspace(ws.id)
-                            app.workspaceStore.setOnboardingCompleted(true)
                             reopenedOnboarding = false
                             lastLoadedWorkspaceKey = null
+                            app.workspaceStore.setOnboardingCompleted(true)
                         },
                         onChooseSelfHosted = { name, url, discovery: DiscoveryResult? ->
                             val ws = app.workspaceStore.addSelfHostedWorkspace(
@@ -272,15 +278,15 @@ class MainActivity : ComponentActivity() {
                                 serverVersion = discovery?.serverVersion,
                             )
                             app.workspaceStore.selectWorkspace(ws.id)
-                            app.workspaceStore.setOnboardingCompleted(true)
                             reopenedOnboarding = false
                             lastLoadedWorkspaceKey = null
+                            app.workspaceStore.setOnboardingCompleted(true)
                         },
                         onChooseLocal = {
                             enableLocalWorkspaceAndSelect()
-                            app.workspaceStore.setOnboardingCompleted(true)
                             reopenedOnboarding = false
                             lastLoadedWorkspaceKey = null
+                            app.workspaceStore.setOnboardingCompleted(true)
                         },
                     )
                 } else {
@@ -323,12 +329,16 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        // Local engine error retry overlay when Local workspace is active
-                        val showLocalErrorOverlay = activeWorkspace?.kind == WorkspaceKind.LOCAL &&
-                            engineSnapshot.state == "error" &&
-                            !engineSnapshot.error.isNullOrBlank()
+                        // Error retry overlay when local engine or main WebView load fails
+                        val activeErrorText = when {
+                            activeWorkspace?.kind == WorkspaceKind.LOCAL &&
+                                engineSnapshot.state == "error" &&
+                                !engineSnapshot.error.isNullOrBlank() -> engineSnapshot.error
+                            !webLoadError.isNullOrBlank() -> webLoadError
+                            else -> null
+                        }
 
-                        if (showLocalErrorOverlay) {
+                        if (activeErrorText != null) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -360,7 +370,7 @@ class MainActivity : ComponentActivity() {
                                             textAlign = TextAlign.Center,
                                         )
                                         Text(
-                                            text = engineSnapshot.error.orEmpty(),
+                                            text = activeErrorText,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = colors.muted,
                                             textAlign = TextAlign.Center,
@@ -378,8 +388,18 @@ class MainActivity : ComponentActivity() {
                                             }
                                             Button(
                                                 onClick = {
+                                                    webLoadError = null
+                                                    val target = activeWorkspace
                                                     lifecycleScope.launch {
-                                                        runCatching { enableLocalWorkspaceAndSelect() }
+                                                        if (target?.kind == WorkspaceKind.LOCAL) {
+                                                            val ws = runCatching { enableLocalWorkspaceAndSelect() }.getOrNull()
+                                                            if (ws != null) {
+                                                                lastLoadedWorkspaceKey = "${ws.id}|${ws.url}"
+                                                                webViewController.loadWorkspace(ws)
+                                                            }
+                                                        } else if (target != null) {
+                                                            webViewController.loadWorkspace(target)
+                                                        }
                                                     }
                                                 },
                                                 shape = RoundedCornerShape(colors.buttonRadius),

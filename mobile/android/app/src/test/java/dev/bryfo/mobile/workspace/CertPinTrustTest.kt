@@ -5,7 +5,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.math.BigInteger
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import java.security.Principal
 import java.security.PublicKey
 import java.security.cert.X509Certificate
@@ -68,6 +74,40 @@ class CertPinTrustTest {
         assertEquals("mail.example.com:443", CertPinTrust.formatHostPort("MAIL.EXAMPLE.COM", 443))
         assertEquals("[::1]:8443", CertPinTrust.formatHostPort("::1", 8443))
         assertEquals("[::1]:8443", CertPinTrust.formatHostPort("[::1]", 8443))
+    }
+
+    @Test
+    fun buildOkHttpClientBypassesProxyForLoopbackOnly() {
+        val store = WorkspaceStore.createInMemory()
+        val trust = CertPinTrust(store)
+        val fakeProxy = Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved("proxy.example.com", 8080))
+        val previousSelector = ProxySelector.getDefault()
+        ProxySelector.setDefault(object : ProxySelector() {
+            override fun select(uri: URI?): MutableList<Proxy> = mutableListOf(fakeProxy)
+            override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {}
+        })
+        try {
+            val client = trust.buildOkHttpClient()
+            val selector = client.proxySelector
+            assertEquals(
+                listOf(Proxy.NO_PROXY),
+                selector.select(URI("http://127.0.0.1:18470/api/v1/auth/local/bootstrap")),
+            )
+            assertEquals(
+                listOf(Proxy.NO_PROXY),
+                selector.select(URI("http://localhost:18470/healthz")),
+            )
+            assertEquals(
+                listOf(Proxy.NO_PROXY),
+                selector.select(URI("http://[::1]:18470/healthz")),
+            )
+            assertEquals(
+                listOf(fakeProxy),
+                selector.select(URI("https://app.bryfo.com/api/v1/auth/providers")),
+            )
+        } finally {
+            ProxySelector.setDefault(previousSelector)
+        }
     }
 
     private fun fakeCert(derBytes: ByteArray): X509Certificate {

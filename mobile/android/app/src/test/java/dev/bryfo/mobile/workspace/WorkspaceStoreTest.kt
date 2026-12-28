@@ -122,4 +122,26 @@ class WorkspaceStoreTest {
         assertTrue(reloaded.settings.value.wifiOnlySync)
         assertTrue(reloaded.isCertTrusted("mail.example.com:8443", fp))
     }
+
+    @Test
+    fun setOnboardingCompletedPersistsBeforeEmittingFlow() = runTest {
+        var sawPersistedBeforeFlowFlip = false
+        var savedJson: String? = null
+        lateinit var store: WorkspaceStore
+        store = WorkspaceStore.createInMemory(
+            onSave = { raw ->
+                savedJson = raw
+                if (raw.contains("\"onboarding_completed\":true") && !store.onboardingCompleted.value) {
+                    sawPersistedBeforeFlowFlip = true
+                }
+            },
+        )
+
+        store.upsertLocalWorkspace("http://127.0.0.1:18470")
+        store.setOnboardingCompleted(true)
+
+        assertTrue(sawPersistedBeforeFlowFlip)
+        assertTrue(store.onboardingCompleted.value)
+        assertTrue(savedJson.orEmpty().contains("\"onboarding_completed\":true"))
+    }
 }

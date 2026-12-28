@@ -6,12 +6,14 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
@@ -208,8 +210,8 @@ class WorkspaceStore private constructor(
     }
 
     suspend fun setOnboardingCompleted(done: Boolean) = mutex.withLock {
+        persistLocked(onboardingOverride = done)
         _onboardingCompleted.value = done
-        persistLocked()
     }
 
     suspend fun updateSettings(transform: (AndroidSettings) -> AndroidSettings) = mutex.withLock {
@@ -267,10 +269,10 @@ class WorkspaceStore private constructor(
         }
     }
 
-    private suspend fun persistLocked() {
+    private suspend fun persistLocked(onboardingOverride: Boolean? = null) = withContext(NonCancellable) {
         val root = JSONObject()
         root.put("version", 1)
-        root.put("onboarding_completed", _onboardingCompleted.value)
+        root.put("onboarding_completed", onboardingOverride ?: _onboardingCompleted.value)
         if (_activeWorkspaceId.value != null) {
             root.put("active_workspace_id", _activeWorkspaceId.value)
         }
@@ -390,11 +392,15 @@ class WorkspaceStore private constructor(
         fun createInMemory(
             initialJson: String? = null,
             nowMs: () -> Long = { System.currentTimeMillis() },
+            onSave: ((String) -> Unit)? = null,
         ): WorkspaceStore {
             var backing: String? = initialJson
             return WorkspaceStore(
                 loadRaw = { backing },
-                saveRaw = { backing = it },
+                saveRaw = {
+                    backing = it
+                    onSave?.invoke(it)
+                },
                 nowMs = nowMs,
             )
         }

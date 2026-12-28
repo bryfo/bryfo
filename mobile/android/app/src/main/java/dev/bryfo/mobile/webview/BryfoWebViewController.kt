@@ -12,11 +12,13 @@ import android.net.http.SslError
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -31,6 +33,7 @@ import dev.bryfo.mobile.workspace.CertPromptRequest
 import dev.bryfo.mobile.workspace.WorkspaceConfig
 import dev.bryfo.mobile.workspace.WorkspaceKind
 import dev.bryfo.mobile.workspace.WorkspaceStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,6 +67,7 @@ class BryfoWebViewController(
     private val onCertPrompt: (CertPromptRequest) -> Unit,
     private val onNotification: (title: String, body: String, url: String?) -> Unit,
     private val onLoadingChanged: (Boolean) -> Unit = {},
+    private val onLoadError: (String?) -> Unit = {},
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -146,8 +150,10 @@ class BryfoWebViewController(
         val baseUrl = NavigationGuard.normalizeOrigin(workspace.url)
         if (baseUrl == null) {
             onLoadingChanged(false)
+            onLoadError("Invalid workspace URL")
             return
         }
+        onLoadError(null)
 
         val resolvedUrl = try {
             NavigationGuard.resolveSameOriginPath(baseUrl, targetPath)
@@ -180,9 +186,13 @@ class BryfoWebViewController(
                         }
                         webView?.loadUrl(localTarget)
                     }
-                } catch (_: Exception) {
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to load local workspace", e)
                     if (!destroyed) {
                         onLoadingChanged(false)
+                        onLoadError(e.message ?: e.javaClass.simpleName)
                     }
                 }
             }
@@ -349,6 +359,19 @@ class BryfoWebViewController(
             updateOriginFlagAndInjectBridge(view, url)
         }
 
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest,
+            error: WebResourceError,
+        ) {
+            super.onReceivedError(view, request, error)
+            if (destroyed || !request.isForMainFrame) return
+            val desc = error.description?.toString().orEmpty()
+            Log.e(TAG, "Main frame load error (${error.errorCode}): $desc url=${request.url}")
+            onLoadingChanged(false)
+            onLoadError(desc.ifBlank { "Error ${error.errorCode}" })
+        }
+
         override fun onReceivedSslError(
             view: WebView,
             handler: SslErrorHandler,
@@ -505,6 +528,7 @@ class BryfoWebViewController(
     }
 
     companion object {
+        private const val TAG = "BryfoWebView"
         private const val DEFAULT_LOCAL_PORT = 18470
         private const val BUNDLE_X509_CERT_KEY = "x509-certificate"
     }

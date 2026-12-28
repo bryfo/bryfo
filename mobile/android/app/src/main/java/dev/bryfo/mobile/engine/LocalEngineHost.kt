@@ -14,6 +14,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
 /**
@@ -39,6 +40,7 @@ class LocalEngineHost(
     val status: StateFlow<LocalEngineSnapshot> = _status.asStateFlow()
 
     private val localHttpClient = OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
         .followRedirects(false)
