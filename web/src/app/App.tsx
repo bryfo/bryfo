@@ -19,10 +19,8 @@ import { showErrorToast } from '@/lib/api/errorFeedback';
 import { copyText } from '@/lib/clipboard';
 import { mailUxApi } from '@/lib/api/mailUx';
 import type { AICategory, Draft, FolderKey, SearchHit, ThreadSummary, User } from '@/lib/api/types';
-import { AuthPage } from '@/components/AuthPage';
 import type { UndoQueuedPayload } from '@/components/ComposeModal';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { MCPApprovalModal } from '@/components/MCPApprovalModal';
 import type { SettingsTab } from '@/components/SettingsModal';
 import { Sidebar } from '@/components/Sidebar';
 import { ThreadList, type BackfillNotice } from '@/components/ThreadList';
@@ -31,6 +29,12 @@ import { UndoToast, type UndoToastItem } from '@/components/UndoToast';
 import { ResizableHandle } from '@/components/ui/MotionPrimitives';
 
 // [5.2 P1] 按需懒加载重型弹窗与抽屉，大幅瘦身首屏主包
+const AuthPage = lazy(() =>
+  import('@/components/AuthPage').then((mod) => ({ default: mod.AuthPage })),
+);
+const MCPApprovalModal = lazy(() =>
+  import('@/components/MCPApprovalModal').then((mod) => ({ default: mod.MCPApprovalModal })),
+);
 const SettingsModal = lazy(() =>
   import('@/components/SettingsModal').then((mod) => ({ default: mod.SettingsModal })),
 );
@@ -1547,11 +1551,19 @@ export function App() {
 
   if (!user) {
     return (
-      <AuthPage
-        onSuccess={(u) => {
-          qc.setQueryData(['auth', 'me'], { user: u });
-        }}
-      />
+      <Suspense
+        fallback={
+          <div className="flex h-screen items-center justify-center bg-background">
+            <Spinner size="md" />
+          </div>
+        }
+      >
+        <AuthPage
+          onSuccess={(u) => {
+            qc.setQueryData(['auth', 'me'], { user: u });
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -2045,11 +2057,17 @@ export function App() {
         </ErrorBoundary>
       )}
 
-      <MCPApprovalModal
-        isOpen={mcpModalOpen}
-        onOpenChange={setMcpModalOpen}
-        onDecided={refreshAll}
-      />
+      {mcpModalOpen && (
+        <ErrorBoundary variant="inline" resetKey="mcp-modal">
+          <Suspense fallback={null}>
+            <MCPApprovalModal
+              isOpen={mcpModalOpen}
+              onOpenChange={setMcpModalOpen}
+              onDecided={refreshAll}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
       {settingsMounted && (
         <ErrorBoundary variant="inline" resetKey={String(settingsOpen)}>

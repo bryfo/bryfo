@@ -1,8 +1,10 @@
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft } from '@gravity-ui/icons';
 import { Alert, Button, Spinner } from '@heroui/react';
 import { ThemeSwitcher } from '@/lib/theme';
+import { getActiveLocale, loadBillingTranslations } from '@/shared/i18n';
 import { LanguageSwitcher } from '@/shared/i18n/LanguageSwitcher';
 import { BillingModals } from './BillingModals';
 import { OrdersLedgerSection } from './OrdersLedgerSection';
@@ -10,10 +12,37 @@ import { SubscriptionSection } from './SubscriptionSection';
 import { useBillingController } from './useBillingController';
 
 export function BillingPage() {
-  const { t } = useTranslation(['billing', 'common']);
+  const { t, i18n } = useTranslation(['billing', 'common']);
   const navigate = useNavigate();
+  const [i18nReady, setI18nReady] = useState(() =>
+    i18n.hasResourceBundle(getActiveLocale(), 'billing'),
+  );
   const ctrl = useBillingController({ loadCatalog: true, loadHistory: true });
   const { summaryQuery, billingEnabled } = ctrl;
+
+  useEffect(() => {
+    let active = true;
+    const lng = getActiveLocale();
+    if (i18n.hasResourceBundle(lng, 'billing')) {
+      setI18nReady(true);
+      return;
+    }
+    setI18nReady(false);
+    void loadBillingTranslations(lng).then(() => {
+      if (active) setI18nReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [i18n, i18n.resolvedLanguage]);
+
+  if (!i18nReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background text-foreground">

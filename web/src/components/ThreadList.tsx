@@ -61,13 +61,15 @@ import {
 } from '@/components/ui/MotionPrimitives';
 import { ActionBar } from './ActionBar';
 import { ErrorBoundary } from './ErrorBoundary';
-import { OnboardingCard } from './OnboardingCard';
 import { ScreenerBannerAndView, ScreenerInboxBanner } from './ScreenerBannerAndView';
 import { SenderAvatar } from './SenderAvatar';
 import { OTPButton } from './OTPButton';
 
 const AddAccountModal = lazy(() =>
   import('./AddAccountModal').then((mod) => ({ default: mod.AddAccountModal })),
+);
+const OnboardingCard = lazy(() =>
+  import('./OnboardingCard').then((mod) => ({ default: mod.OnboardingCard })),
 );
 
 const CATEGORIES: { key: AICategory; labelKey: string }[] = [
@@ -1673,12 +1675,14 @@ export function ThreadList({
             </li>
           </ul>
         ) : showOnboarding ? (
-          <OnboardingCard
-            hasConnectedAccount={false}
-            onConnectAccount={onAddAccount ?? (() => setLocalAddAccountOpen(true))}
-            onOpenSettings={onOpenAISettings ?? onOpenSettings}
-            onOpenCommand={onOpenCommand}
-          />
+          <Suspense fallback={null}>
+            <OnboardingCard
+              hasConnectedAccount={false}
+              onConnectAccount={onAddAccount ?? (() => setLocalAddAccountOpen(true))}
+              onOpenSettings={onOpenAISettings ?? onOpenSettings}
+              onOpenCommand={onOpenCommand}
+            />
+          </Suspense>
         ) : !activeLoading ? (
           !folderId && activeFolder === 'inbox' && activeCategory !== 'all' && aiStatus ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 px-6 py-16 text-center">

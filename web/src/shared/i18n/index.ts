@@ -1,16 +1,6 @@
 import i18n from 'i18next';
 import LanguageDetector from 'i18next-browser-languagedetector';
 import { initReactI18next } from 'react-i18next';
-import commonZh from './locales/zh-CN/common.json';
-import authZh from './locales/zh-CN/auth.json';
-import mailZh from './locales/zh-CN/mail.json';
-import billingZh from './locales/zh-CN/billing.json';
-import settingsZh from './locales/zh-CN/settings.json';
-import commonEn from './locales/en/common.json';
-import authEn from './locales/en/auth.json';
-import mailEn from './locales/en/mail.json';
-import billingEn from './locales/en/billing.json';
-import settingsEn from './locales/en/settings.json';
 
 export type SupportedLocale = 'zh-CN' | 'en';
 export type LanguagePreference = 'auto' | SupportedLocale;
@@ -94,6 +84,109 @@ function applyDocumentLang(locale: SupportedLocale) {
   }
 }
 
+type LazyNS = 'common' | 'auth' | 'mail' | 'billing' | 'settings';
+
+const CORE_NS: readonly LazyNS[] = ['common', 'auth', 'mail'];
+const nsInFlight = new Map<string, Promise<void>>();
+let settingsActivated = false;
+let billingActivated = false;
+
+function importNamespace(locale: SupportedLocale, ns: LazyNS): Promise<{ default: Record<string, unknown> }> {
+  if (locale === 'zh-CN') {
+    switch (ns) {
+      case 'common':
+        return import('./locales/zh-CN/common.json');
+      case 'auth':
+        return import('./locales/zh-CN/auth.json');
+      case 'mail':
+        return import('./locales/zh-CN/mail.json');
+      case 'billing':
+        return import('./locales/zh-CN/billing.json');
+      case 'settings':
+        return import('./locales/zh-CN/settings.json');
+    }
+  }
+  switch (ns) {
+    case 'common':
+      return import('./locales/en/common.json');
+    case 'auth':
+      return import('./locales/en/auth.json');
+    case 'mail':
+      return import('./locales/en/mail.json');
+    case 'billing':
+      return import('./locales/en/billing.json');
+    case 'settings':
+      return import('./locales/en/settings.json');
+  }
+}
+
+async function ensureNamespace(locale: SupportedLocale, ns: LazyNS): Promise<void> {
+  if (i18n.hasResourceBundle(locale, ns)) return;
+  const key = `${locale}:${ns}`;
+  const pending = nsInFlight.get(key);
+  if (pending) return pending;
+  const promise = importNamespace(locale, ns)
+    .then((mod) => {
+      i18n.addResourceBundle(locale, ns, mod.default, true, true);
+    })
+    .finally(() => {
+      nsInFlight.delete(key);
+    });
+  nsInFlight.set(key, promise);
+  return promise;
+}
+
+function getActiveNamespaces(): LazyNS[] {
+  const list: LazyNS[] = [...CORE_NS];
+  if (settingsActivated) list.push('settings');
+  if (billingActivated) list.push('billing');
+  return list;
+}
+
+function hasAllBundles(locale: SupportedLocale, namespaces: readonly LazyNS[]): boolean {
+  return namespaces.every((ns) => i18n.hasResourceBundle(locale, ns));
+}
+
+async function ensureLocaleBundles(locale: SupportedLocale, namespaces: readonly LazyNS[]): Promise<void> {
+  await Promise.all(namespaces.map((ns) => ensureNamespace(locale, ns)));
+}
+
+let initPromise: Promise<SupportedLocale> | null = null;
+
+/**
+ * Loads only the resolved initial locale's core namespaces (common, auth, mail)
+ * before mounting the app root so inactive locales and heavy settings/billing
+ * dictionaries never bloat the initial bundle or flash raw keys.
+ */
+export function initI18n(): Promise<SupportedLocale> {
+  if (initPromise) return initPromise;
+  const initialLng = resolveInitialLanguage();
+  initPromise = ensureLocaleBundles(initialLng, CORE_NS).then(async () => {
+    if (normalizeLocale(i18n.resolvedLanguage || i18n.language) !== initialLng) {
+      await i18n.changeLanguage(initialLng);
+    }
+    applyDocumentLang(initialLng);
+    return initialLng;
+  });
+  return initPromise;
+}
+
+/**
+ * Lazily loads `settings` translations for the active (or specified) locale.
+ */
+export async function loadSettingsTranslations(locale?: SupportedLocale): Promise<void> {
+  settingsActivated = true;
+  await ensureNamespace(locale ?? getActiveLocale(), 'settings');
+}
+
+/**
+ * Lazily loads `billing` translations for the active (or specified) locale.
+ */
+export async function loadBillingTranslations(locale?: SupportedLocale): Promise<void> {
+  billingActivated = true;
+  await ensureNamespace(locale ?? getActiveLocale(), 'billing');
+}
+
 let adminLoaded = false;
 let adminLoadingPromise: Promise<void> | null = null;
 let privacyLoaded = false;
@@ -160,8 +253,12 @@ export async function setLanguagePreference(pref: LanguagePreference): Promise<S
     // ignore
   }
   const target: SupportedLocale = pref === 'auto' ? detectBrowserLocale() : pref;
-  await i18n.changeLanguage(target);
+  const activeNamespaces = getActiveNamespaces();
+  if (!hasAllBundles(target, activeNamespaces)) {
+    await ensureLocaleBundles(target, activeNamespaces);
+  }
   applyDocumentLang(target);
+  await i18n.changeLanguage(target);
   return target;
 }
 
@@ -176,22 +273,8 @@ if (!i18n.isInitialized) {
       supportedLngs: ['zh-CN', 'en'],
       defaultNS: 'common',
       ns: ['common', 'auth', 'mail', 'billing', 'settings'],
-      resources: {
-        'zh-CN': {
-          common: commonZh,
-          auth: authZh,
-          mail: mailZh,
-          billing: billingZh,
-          settings: settingsZh,
-        },
-        en: {
-          common: commonEn,
-          auth: authEn,
-          mail: mailEn,
-          billing: billingEn,
-          settings: settingsEn,
-        },
-      },
+      resources: {},
+      initAsync: false,
       interpolation: {
         escapeValue: false,
       },

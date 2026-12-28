@@ -105,14 +105,19 @@ import {
   REDUCED_TRANSITION,
   SenderHoverCard,
 } from '@/components/ui/MotionPrimitives';
+import { isPreviewableAttachment } from '@/lib/attachmentPreview';
 import { extractEmailAddress, parseAddressInput } from './AddressChipInput';
-import { AttachmentPreviewModal, isPreviewableAttachment } from './AttachmentPreviewModal';
-import { CalendarInviteCard } from './CalendarInviteCard';
 import { ErrorBoundary } from './ErrorBoundary';
 import { SenderAvatar } from './SenderAvatar';
 
 const RichEditor = lazy(() =>
   import('./RichEditor').then((mod) => ({ default: mod.RichEditor })),
+);
+const AttachmentPreviewModal = lazy(() =>
+  import('./AttachmentPreviewModal').then((mod) => ({ default: mod.AttachmentPreviewModal })),
+);
+const CalendarInviteCard = lazy(() =>
+  import('./CalendarInviteCard').then((mod) => ({ default: mod.CalendarInviteCard })),
 );
 
 export interface ComposePrefill {
@@ -255,6 +260,7 @@ interface SandboxedMailBodyProps {
   lightPaper: boolean;
   theme: 'light' | 'dark';
   senderTrusted?: boolean;
+  lazy?: boolean;
   onSuspiciousLink: (check: LinkPhishingCheck) => void;
   onMailtoClick?: (mailtoUri: string) => void;
 }
@@ -264,6 +270,7 @@ function SandboxedMailBody({
   lightPaper,
   theme,
   senderTrusted = false,
+  lazy = false,
   onSuspiciousLink,
   onMailtoClick,
 }: SandboxedMailBodyProps) {
@@ -478,6 +485,7 @@ function SandboxedMailBody({
         ref={iframeRef}
         title="mail-body"
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+        loading={lazy ? 'lazy' : undefined}
         srcDoc={srcDoc}
         onLoad={handleLoad}
         style={{ height, colorScheme: isLightEffective ? 'light' : 'dark' }}
@@ -2612,7 +2620,7 @@ export function ThreadView({
                     .trim();
 
                   return (
-                    <div key={msg.id} className="bryfo-deferred-card flex flex-col">
+                    <div key={msg.id} className="bryfo-deferred-row flex flex-col">
                       <button
                         type="button"
                         aria-expanded={false}
@@ -2976,6 +2984,7 @@ export function ThreadView({
                       lightPaper={lightPaper}
                       theme={resolvedTheme}
                       senderTrusted={senderTrusted}
+                      lazy={!isLastMessage && index > 0}
                       onSuspiciousLink={setSuspiciousLink}
                       onMailtoClick={
                         onOpenComposePrefill
@@ -2996,11 +3005,13 @@ export function ThreadView({
                     />
 
                     {msg.calendar_event && (
-                      <CalendarInviteCard
-                        messageId={msg.id}
-                        event={msg.calendar_event}
-                        currentUserEmail={thread.account_email}
-                      />
+                      <Suspense fallback={null}>
+                        <CalendarInviteCard
+                          messageId={msg.id}
+                          event={msg.calendar_event}
+                          currentUserEmail={thread.account_email}
+                        />
+                      </Suspense>
                     )}
 
                     {msg.attachments.length > 0 && (
@@ -3954,10 +3965,14 @@ export function ThreadView({
         </Modal.Container>
       </Modal.Backdrop>
 
-      <AttachmentPreviewModal
-        attachment={previewAttachment}
-        onClose={() => setPreviewAttachment(null)}
-      />
+      {previewAttachment && (
+        <Suspense fallback={null}>
+          <AttachmentPreviewModal
+            attachment={previewAttachment}
+            onClose={() => setPreviewAttachment(null)}
+          />
+        </Suspense>
+      )}
     </main>
   );
 }

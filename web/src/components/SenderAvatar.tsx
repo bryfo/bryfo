@@ -56,6 +56,8 @@ export function SenderAvatar({ name, email, size = 'md', className }: SenderAvat
         <Avatar.Image
           alt={name || email || ''}
           src={`/api/v1/bimi/${encodeURIComponent(domain)}`}
+          loading="lazy"
+          decoding="async"
           className="bg-white object-contain p-0.5"
           onError={() => {
             recordFailedDomain(domain);

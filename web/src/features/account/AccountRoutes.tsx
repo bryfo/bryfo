@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Navigate, NavLink, Route, Routes, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -23,6 +24,7 @@ import { getDesktopBridge } from '@/lib/desktop/bridge';
 import { ThemeSkinPicker, ThemeSwitcher } from '@/lib/theme';
 import { cn, initialsOf } from '@/lib/utils';
 import { LanguageSwitcher } from '@/shared/i18n/LanguageSwitcher';
+import { getActiveLocale, loadBillingTranslations, loadSettingsTranslations } from '@/shared/i18n';
 import { AccountSectionHeader } from './components/QuotaMeter';
 import { DataSovereigntySection } from './DataSovereigntySection';
 import { DevicesAndClientsSection } from './DevicesAndClientsSection';
@@ -30,9 +32,29 @@ import { OverviewSection } from './OverviewSection';
 import { ProfileSecuritySection } from './ProfileSecuritySection';
 
 export function AccountRoutes() {
-  const { t } = useTranslation(['settings', 'billing', 'common']);
+  const { t, i18n } = useTranslation(['settings', 'billing', 'common']);
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const [i18nReady, setI18nReady] = useState(() => {
+    const lng = getActiveLocale();
+    return i18n.hasResourceBundle(lng, 'settings') && i18n.hasResourceBundle(lng, 'billing');
+  });
+
+  useEffect(() => {
+    let active = true;
+    const lng = getActiveLocale();
+    if (i18n.hasResourceBundle(lng, 'settings') && i18n.hasResourceBundle(lng, 'billing')) {
+      setI18nReady(true);
+      return;
+    }
+    setI18nReady(false);
+    void Promise.all([loadSettingsTranslations(lng), loadBillingTranslations(lng)]).then(() => {
+      if (active) setI18nReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [i18n, i18n.resolvedLanguage]);
 
   const meQuery = useQuery({
     queryKey: ['auth', 'me'],
@@ -90,7 +112,7 @@ export function AccountRoutes() {
       });
   }
 
-  if (meQuery.isLoading || summaryQuery.isLoading) {
+  if (!i18nReady || meQuery.isLoading || summaryQuery.isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
         <Spinner size="lg" />

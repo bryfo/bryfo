@@ -56,6 +56,7 @@ interface FeedSandboxedBodyProps {
   html: string;
   title: string;
   theme: 'light' | 'dark';
+  lazy?: boolean;
   onSuspiciousLink: (check: LinkPhishingCheck) => void;
   onMailtoClick?: (mailtoUri: string) => void;
 }
@@ -64,6 +65,7 @@ function FeedSandboxedBody({
   html,
   title,
   theme,
+  lazy = false,
   onSuspiciousLink,
   onMailtoClick,
 }: FeedSandboxedBodyProps) {
@@ -277,6 +279,7 @@ function FeedSandboxedBody({
         ref={iframeRef}
         title={title}
         sandbox="allow-same-origin"
+        loading={lazy ? 'lazy' : undefined}
         srcDoc={srcDoc}
         onLoad={handleLoad}
         style={{ height, colorScheme: isLightEffective ? 'light' : 'dark' }}
@@ -505,6 +508,7 @@ function FeedIssueCard({
             subject: item?.subject || t('mail:ai.noSubject'),
           })}
           theme={resolvedTheme}
+          lazy={deferRender}
           onSuspiciousLink={onSuspiciousLink}
           onMailtoClick={onMailtoClick}
         />

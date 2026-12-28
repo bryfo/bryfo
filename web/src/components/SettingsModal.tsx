@@ -22,6 +22,7 @@ import { apiRequest } from '@/lib/api/client';
 import { getDesktopBridge } from '@/lib/desktop/bridge';
 import type { Draft, Label, MailAccount, User } from '@/lib/api/types';
 import { cn } from '@/lib/utils';
+import { getActiveLocale, loadSettingsTranslations } from '@/shared/i18n';
 
 const AccountsSettingsPanel = lazy(() =>
   import('./settings/AccountsSettingsPanel').then((mod) => ({
@@ -114,11 +115,31 @@ export function SettingsModal({
   onOpenMCPApprovals: _onOpenMCPApprovals,
   onChanged,
 }: SettingsModalProps) {
-  const { t } = useTranslation(['settings', 'common']);
+  const { t, i18n } = useTranslation(['settings', 'common']);
   const navigate = useNavigate();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [settingsI18nReady, setSettingsI18nReady] = useState(() =>
+    i18n.hasResourceBundle(getActiveLocale(), 'settings'),
+  );
   const isAdmin = user.role === 'admin';
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    const lng = getActiveLocale();
+    if (i18n.hasResourceBundle(lng, 'settings')) {
+      setSettingsI18nReady(true);
+      return;
+    }
+    setSettingsI18nReady(false);
+    void loadSettingsTranslations(lng).then(() => {
+      if (active) setSettingsI18nReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, i18n, i18n.resolvedLanguage]);
 
   const providersQuery = useQuery({
     queryKey: ['auth', 'providers'],
@@ -283,6 +304,11 @@ export function SettingsModal({
                   )}
 
                   <ErrorBoundary variant="inline" resetKey={tab}>
+                    {!settingsI18nReady ? (
+                      <div className="flex justify-center py-10">
+                        <Spinner size="sm" />
+                      </div>
+                    ) : (
                     <Suspense
                       fallback={
                         <div className="flex justify-center py-10">
@@ -329,6 +355,7 @@ export function SettingsModal({
                         <MyAISettingsPanel onCloseModal={() => onOpenChange(false)} />
                       )}
                     </Suspense>
+                    )}
                   </ErrorBoundary>
                 </div>
               </ScrollShadow>

@@ -6,7 +6,7 @@ import { Alert, Button, Spinner } from '@heroui/react';
 import { api } from '@/lib/api/client';
 import { getDesktopBridge } from '@/lib/desktop/bridge';
 import { commercialApi } from '@/shared/api/commercial';
-import { loadAdminTranslations } from '@/shared/i18n';
+import { getActiveLocale, loadAdminTranslations, loadBillingTranslations, loadSettingsTranslations } from '@/shared/i18n';
 import { AdminLayout } from './AdminLayout';
 import { StepUpProvider } from './StepUpContext';
 
@@ -62,7 +62,12 @@ export function AdminRoutes() {
   useEffect(() => {
     if (isLocalMode) return;
     let active = true;
-    void loadAdminTranslations().then(() => {
+    const lng = getActiveLocale();
+    void Promise.all([
+      loadAdminTranslations(),
+      loadSettingsTranslations(lng),
+      loadBillingTranslations(lng),
+    ]).then(() => {
       if (active) setI18nReady(true);
     });
     return () => {
