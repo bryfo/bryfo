@@ -3,6 +3,8 @@ SHELL := /bin/bash
 
 GO ?= go
 PNPM ?= pnpm
+FLUTTER ?= flutter
+PYTHON ?= python3
 DOCKER_COMPOSE ?= docker compose
 GOFLAGS ?= -p=4
 VITEST_WORKERS ?= 2
@@ -11,10 +13,13 @@ DEV_DATABASE_URL ?= postgres://bryfo:bryfo-dev-password@127.0.0.1:5432/bryfo?ssl
 DEV_REDIS_ADDR ?= 127.0.0.1:6379
 DEV_ENC_KEYS ?= 1:ZGV2LWxvY2FsLW9ubHktMzItYnl0ZS1hZXMta2V5LTE=
 
-.PHONY: help dev-infra dev-infra-down dev-backend dev-frontend dev-desktop test test-race test-desktop test-android build build-desktop build-android-aar build-android-apk lint lint-desktop migrate-status migrate-dry-run e2e e2e-install backup restore clean
+.PHONY: help dev-infra dev-infra-down dev-backend dev-frontend lint test test-race build \
+	client-analyze client-test build-sidecar build-mobilecore-aar client-linux \
+	client-android-debug client-android-release client-icons \
+	migrate-status migrate-dry-run e2e e2e-install backup restore clean
 
 help: ## Show available developer targets
-	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 dev-infra: ## Start local Postgres (pgvector) and Valkey via docker-compose.dev.yml
 	$(DOCKER_COMPOSE) -f deploy/docker-compose.dev.yml up -d
@@ -32,26 +37,13 @@ dev-backend: ## Run Go backend API + Worker locally (uses docker-compose.dev.yml
 dev-frontend: ## Run Vite frontend dev server on :5173
 	cd web && $(PNPM) dev
 
-dev-desktop: ## Run Electron desktop multi-workspace client in dev mode
-	cd desktop && $(PNPM) dev
-
-lint: ## Run Go vet and TypeScript typecheck
+lint: ## Run Go vet and web TypeScript typecheck
 	cd backend && $(GO) vet ./...
 	cd web && $(PNPM) exec tsc -b
-
-lint-desktop: ## Run TypeScript typecheck for Electron desktop main & renderer
-	cd desktop && $(PNPM) typecheck
 
 test: ## Run Go unit tests and frontend Vitest suite
 	cd backend && GOFLAGS="$(GOFLAGS)" $(GO) test ./...
 	cd web && $(PNPM) exec vitest run --maxWorkers=$(VITEST_WORKERS)
-
-test-desktop: ## Run Electron desktop Vitest suite
-	cd desktop && $(PNPM) test
-
-test-android: ## Run mobilecore mobile-tag Go tests and Android Kotlin unit tests
-	cd backend && GOFLAGS="$(GOFLAGS)" $(GO) test -tags "sqlite_fts5 mobile" -count=1 ./pkg/mobilecore/...
-	cd mobile/android && ./gradlew testDebugUnitTest --no-daemon
 
 test-race: ## Run Go test suite with the race detector
 	cd backend && GOFLAGS="$(GOFLAGS)" $(GO) test -race -count=1 ./...
@@ -61,19 +53,29 @@ build: ## Build frontend assets and Go binary to bin/bryfo
 	@mkdir -p $(dir $(BIN_OUT))
 	cd backend && CGO_ENABLED=0 GOFLAGS="$(GOFLAGS)" $(GO) build -o ../$(BIN_OUT) ./cmd/bryfo
 
-build-desktop: ## Build desktop Go sidecar and Electron desktop bundle
-	cd desktop && $(PNPM) build:sidecar && $(PNPM) build
+client-analyze: ## Run Flutter static analysis for the unified client (client/)
+	cd client && $(FLUTTER) analyze
 
-build-android-aar: ## Build mobilecore.aar and sync web/dist into mobile/android assets
-	bash mobile/android/scripts/build-aar.sh
+client-test: ## Run Flutter widget and unit tests for client/
+	cd client && $(FLUTTER) test
 
-build-android-apk: ## Build Android APKs (debug by default; signed release when ANDROID_KEYSTORE_PATH is set)
-	cd mobile/android && \
-		if [ -n "$${ANDROID_KEYSTORE_PATH:-}" ]; then \
-			./gradlew assembleRelease -PbryfoAbiSplit=true --no-daemon; \
-		else \
-			./gradlew assembleDebug -PbryfoAbiSplit=true --no-daemon; \
-		fi
+build-sidecar: ## Build pure-Go local_lite desktop sidecar to client/build/sidecar/
+	node client/scripts/build-sidecar.mjs
+
+build-mobilecore-aar: ## Build pure-API mobilecore.aar (no web-dist) into client/android/app/libs/
+	bash client/scripts/build-mobilecore-aar.sh
+
+client-linux: build-sidecar ## Build Go sidecar and Flutter Linux release bundle
+	cd client && $(FLUTTER) build linux --release
+
+client-android-debug: ## Build Android arm64 debug APK via Flutter
+	cd client && $(FLUTTER) build apk --debug --target-platform android-arm64
+
+client-android-release: ## Build Android split-per-ABI release APKs via Flutter
+	cd client && $(FLUTTER) build apk --release --split-per-abi --target-platform android-arm64,android-x64
+
+client-icons: ## Regenerate cross-platform Flutter app icons from client/assets/icons/
+	$(PYTHON) client/scripts/generate-icons.py
 
 migrate-status: ## Show database migration status and checksum verification
 	cd backend && \
@@ -100,5 +102,5 @@ restore: ## Dry-run restore verification (usage: make restore BACKUP=/path/to/ar
 	@test -n "$(BACKUP)" || (echo "Usage: make restore BACKUP=/path/to/backup-archive" >&2; exit 1)
 	./scripts/restore.sh --dry-run "$(BACKUP)"
 
-clean: ## Remove built backend binary and frontend dist output
-	rm -rf bin web/dist
+clean: ## Remove built backend binary, web dist, and Flutter build outputs
+	rm -rf bin web/dist client/build

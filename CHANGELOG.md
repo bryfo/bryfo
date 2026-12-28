@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
+### Added
+- **Unified 5-Platform Native Flutter Client (`client/`)**: Replaced the separate Electron (`desktop/`) and Kotlin WebView (`mobile/android/`) clients with a single native Flutter codebase covering **Linux, macOS, Windows, Android (`dev.bryfo.mobile`, `minSdk 26`), and iOS**. Connects exclusively over Bryfo REST/SSE APIs with zero embedded `web/dist` bundle.
+- **Dual-Layer Native Mail Rendering & `DESIGN.md` 5-Skin Parity**: Combines native Flutter rendering for lightweight threads/UI with sandboxed WebView rendering for complex HTML emails, synchronized with all 5 Bryfo theme skins (`contrast`, `default`, `glass`, `mouve`, `brutalism`) and light/dark/system modes.
+- **Encrypted Persistent Session Cookies & Pure-API Local Engines**: Stores workspace session cookies encrypted at rest via platform keychain storage and pairs Flutter with pure-API zero-Redis SQLite engines (`client/build/sidecar/bryfo` with `-tags local_lite` on desktop and `mobilecore.aar` with `-tags "sqlite_fts5 mobile local_lite"` on Android, dropping `web/dist` completely).
+- **5-Platform Packaging Scripts (`client/scripts/package-*.{sh,ps1}`)**:
+  - **Linux**: Produces `.tar.gz`, Debian `.deb` (installing to `/opt/bryfo/` with `/usr/local/bin/bryfo` symlink and full freedesktop `hicolor` icons `16x16`–`512x512`), and **`gzip`-compressed `.AppImage`** (never `xz`, eliminating multi-second FUSE cold-start decompression).
+  - **macOS**: Produces universal (arm64 + x64) `Bryfo-<ver>-mac-universal.dmg` and `.zip` with embedded sidecar (`Contents/MacOS/bin/bryfo` + symlinked `Contents/Resources/bin/bryfo`) and Developer ID or ad-hoc signing.
+  - **Windows**: Produces `Bryfo-<ver>-win-x64-portable.zip` and Inno Setup `setup.exe` with `bryfo://` URI handler, `app_icon.ico`, Start Menu and optional Desktop shortcuts, keeping the Go sidecar isolated at `bin\bryfo.exe`.
+
+### Changed
+- **Unified CI/CD Workflows & Size Budgets (`.github/workflows/`, `scripts/check-size-budgets.mjs`, `Makefile`)**:
+  - Replaced legacy `desktop` / `android` CI jobs with `flutter-client` (analyze, test, Linux release build, `local_lite` sidecar isolation + budget) and `android-mobilecore` (`mobilecore` tests, arm64 AAR build + budget, Flutter APK debug build).
+  - Upgraded `desktop-release.yml` (native `linux-x64`, `linux-arm64` via `ubuntu-24.04-arm`, universal `macos` via `macos-15-intel` + `lipo` Go sidecar, `windows-x64`) and `android-release.yml` (zero web build step, split `arm64-v8a` APK + universal APK + signed AAB with intermediate resource cleanup).
+  - Tightened `scripts/check-size-budgets.mjs` Android AAR budgets (`<= 32 MiB` dual-ABI / `<= 22 MiB` single-ABI arm64) and integrated `local_lite` forbidden-dependency enforcement; replaced stale `Makefile` targets with `client-*` targets; and aligned server/MCP/IMAP ID/Web/Flutter versions to **`0.4.0`**.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

@@ -8,11 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Optional version override (e.g. 0.3.0; defaults to desktop/package.json)"
+        description: "Optional version override (e.g. 0.4.0; defaults to client/pubspec.yaml)"
         required: false
         default: ""
       release_tag:
-        description: "Optional GitHub Release tag target when publishing via workflow_dispatch (e.g. v0.3.0)"
+        description: "Optional GitHub Release tag target when publishing via workflow_dispatch (e.g. v0.4.0)"
         required: false
         default: ""
       publish_release:
@@ -29,21 +29,26 @@ permissions:
   contents: read
 
 jobs:
-  prepare-web:
-    name: Build shared Web SPA bundle
+  prepare-meta:
+    name: Resolve Desktop release version
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
+      version_code: ${{ steps.ver.outputs.version_code }}
       release_tag: ${{ steps.ver.outputs.release_tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Resolve release version
+      - name: Resolve release version & build number
         id: ver
         shell: bash
         run: |
-          pkg_ver="$(node -p "require('./desktop/package.json').version")"
+          raw_pubspec="$(awk '/^version:[[:space:]]*/ {print $2; exit}' client/pubspec.yaml)"
+          pkg_ver="${raw_pubspec%%+*}"
+          if [ -z "${pkg_ver}" ]; then
+            pkg_ver="0.4.0"
+          fi
           raw_input="${{ github.event.inputs.version }}"
           raw_tag_input="${{ github.event.inputs.release_tag }}"
           ref_name="${GITHUB_REF_NAME:-}"
@@ -60,45 +65,25 @@ jobs:
             ver="${pkg_ver}"
             tag="${raw_tag_input:-desktop-v${ver}}"
           fi
+
+          base_ver="${ver%%-*}"
+          if [[ "${base_ver}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            ver_code=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))
+          else
+            ver_code=1
+          fi
+          if [ "${ver_code}" -lt 1 ]; then
+            ver_code=1
+          fi
+
           echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${ver_code}" >> "$GITHUB_OUTPUT"
           echo "release_tag=${tag}" >> "$GITHUB_OUTPUT"
-          echo "Resolved Bryfo Desktop version=${ver} tag=${tag}"
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6.1.1
-        with:
-          version: 10.32.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-
-      - name: Install web dependencies
-        working-directory: web
-        env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
-        run: pnpm install --frozen-lockfile
-
-      - name: Build web production bundle
-        working-directory: web
-        run: pnpm build
-
-      - name: Prune server-only chunks for offline desktop sidecar
-        run: node web/scripts/prune-local-webdist.mjs --src web/dist --dest web/dist-local
-
-      - name: Upload shared pruned web-dist artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: bryfo-web-dist
-          path: web/dist-local
-          retention-days: 1
+          echo "Resolved Bryfo Desktop version=${ver} build=${ver_code} tag=${tag}"
 
   build-desktop:
     name: Package Desktop (${{ matrix.label }})
-    needs: prepare-web
+    needs: prepare-meta
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -107,26 +92,50 @@ jobs:
           - label: linux-x64
             os: ubuntu-latest
             goos: linux
-            eb_targets: --linux AppImage deb
-            arch_specs: "linux-x64:amd64:--x64"
+            goarch: amd64
+            arch: x64
+            appimage_arch: x86_64
           - label: linux-arm64
-            os: ubuntu-latest
+            os: ubuntu-24.04-arm
             goos: linux
-            eb_targets: --linux AppImage deb
-            arch_specs: "linux-arm64:arm64:--arm64"
+            goarch: arm64
+            arch: arm64
+            appimage_arch: aarch64
           - label: macos
             os: macos-15-intel
             goos: darwin
-            eb_targets: --mac dmg zip
-            arch_specs: "macos-arm64:arm64:--arm64 macos-x64:amd64:--x64"
+            goarch: universal
+            arch: universal
+            appimage_arch: ""
           - label: windows-x64
             os: windows-latest
             goos: windows
-            eb_targets: --win nsis
-            arch_specs: "windows-x64:amd64:--x64"
+            goarch: amd64
+            arch: x64
+            appimage_arch: ""
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Install Linux desktop build dependencies
+        if: matrix.goos == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libsecret-1-dev \
+            libayatana-appindicator3-dev dpkg-dev file curl
+
+      - name: Download appimagetool (${{ matrix.appimage_arch }})
+        if: matrix.goos == 'linux'
+        shell: bash
+        run: |
+          tool_path="${RUNNER_TEMP}/appimagetool"
+          curl -fsSL \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.appimage_arch }}.AppImage" \
+            -o "${tool_path}"
+          chmod +x "${tool_path}"
+          echo "APPIMAGETOOL_PATH=${tool_path}" >> "$GITHUB_ENV"
 
       - name: Setup Go (via backend/go.mod)
         uses: actions/setup-go@v7
@@ -134,148 +143,167 @@ jobs:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6.1.1
-        with:
-          version: 10.32.1
-
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: desktop/pnpm-lock.yaml
 
-      - name: Download shared web/dist bundle
-        uses: actions/download-artifact@v7
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
         with:
-          name: bryfo-web-dist
-          path: desktop/resources/web-dist
+          channel: stable
+          cache: true
 
-      - name: Install desktop dependencies
-        working-directory: desktop
-        env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
-        run: pnpm install --frozen-lockfile
+      - name: Resolve Flutter dependencies
+        working-directory: client
+        run: flutter pub get
 
-      - name: TypeScript check & unit tests
-        working-directory: desktop
-        run: |
-          pnpm typecheck
-          pnpm test
-
-      - name: Sync desktop package version
-        working-directory: desktop
+      - name: Build & package Linux (${{ matrix.arch }})
+        if: matrix.goos == 'linux'
         shell: bash
         env:
-          RELEASE_VERSION: ${{ needs.prepare-web.outputs.version }}
+          RELEASE_VERSION: ${{ needs.prepare-meta.outputs.version }}
+          RELEASE_VERSION_CODE: ${{ needs.prepare-meta.outputs.version_code }}
+          BRYFO_VERSION: ${{ needs.prepare-meta.outputs.version }}
+          TARGET_GOOS: linux
+          TARGET_GOARCH: ${{ matrix.goarch }}
         run: |
-          node -e "
-            const fs = require('node:fs');
-            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-            pkg.version = process.env.RELEASE_VERSION;
-            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
-          "
+          (
+            cd client
+            flutter build linux --release \
+              --build-name="${RELEASE_VERSION}" \
+              --build-number="${RELEASE_VERSION_CODE}"
+          )
+          node client/scripts/build-sidecar.mjs
+          node scripts/check-size-budgets.mjs --desktop-sidecar client/build/sidecar/bryfo
+          rm -rf "dist-upload/${{ matrix.label }}"
+          mkdir -p "dist-upload/${{ matrix.label }}"
+          bash client/scripts/package-linux.sh \
+            --arch "${{ matrix.arch }}" \
+            --version "${RELEASE_VERSION}" \
+            --bundle-dir "client/build/linux/${{ matrix.arch }}/release/bundle" \
+            --sidecar "client/build/sidecar/bryfo" \
+            --appimagetool "${APPIMAGETOOL_PATH}" \
+            --out-dir "dist-upload/${{ matrix.label }}"
+          ls -lh "dist-upload/${{ matrix.label }}"
 
-      - name: Build Electron bundles
-        working-directory: desktop
-        run: pnpm build
-
-      - name: Build sidecar & package installers (${{ matrix.label }})
-        working-directory: desktop
+      - name: Build & package macOS (universal arm64 + x64)
+        if: matrix.goos == 'darwin'
         shell: bash
         env:
-          TARGET_GOOS: ${{ matrix.goos }}
-          BRYFO_VERSION: ${{ needs.prepare-web.outputs.version }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_LINK: ${{ matrix.goos == 'darwin' && secrets.CSC_LINK || '' }}
-          CSC_KEY_PASSWORD: ${{ matrix.goos == 'darwin' && secrets.CSC_KEY_PASSWORD || '' }}
-          APPLE_ID: ${{ matrix.goos == 'darwin' && secrets.APPLE_ID || '' }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.goos == 'darwin' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ matrix.goos == 'darwin' && secrets.APPLE_TEAM_ID || '' }}
-          WIN_CSC_LINK: ${{ matrix.goos == 'windows' && secrets.WIN_CSC_LINK || '' }}
-          WIN_CSC_KEY_PASSWORD: ${{ matrix.goos == 'windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+          RELEASE_VERSION: ${{ needs.prepare-meta.outputs.version }}
+          RELEASE_VERSION_CODE: ${{ needs.prepare-meta.outputs.version_code }}
+          BRYFO_VERSION: ${{ needs.prepare-meta.outputs.version }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: |
-          # Isolate signing secrets strictly to their target OS.
-          if [ "${TARGET_GOOS}" != "darwin" ]; then
-            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
-          fi
-          if [ "${TARGET_GOOS}" != "windows" ]; then
-            unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
-          fi
+          (
+            cd client
+            flutter build macos --release \
+              --build-name="${RELEASE_VERSION}" \
+              --build-number="${RELEASE_VERSION_CODE}"
+          )
 
-          # Unset empty signing/notarization secrets so electron-builder does not
-          # resolve CSC_LINK="" to the current working directory on macOS.
-          [ -n "${CSC_LINK:-}" ] || unset CSC_LINK
-          [ -n "${CSC_KEY_PASSWORD:-}" ] || unset CSC_KEY_PASSWORD
-          [ -n "${APPLE_ID:-}" ] || unset APPLE_ID
-          [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] || unset APPLE_APP_SPECIFIC_PASSWORD
-          [ -n "${APPLE_TEAM_ID:-}" ] || unset APPLE_TEAM_ID
-          [ -n "${WIN_CSC_LINK:-}" ] || unset WIN_CSC_LINK
-          [ -n "${WIN_CSC_KEY_PASSWORD:-}" ] || unset WIN_CSC_KEY_PASSWORD
+          TARGET_GOOS=darwin TARGET_GOARCH=arm64 \
+            node client/scripts/build-sidecar.mjs --out client/build/sidecar/bryfo-arm64
+          TARGET_GOOS=darwin TARGET_GOARCH=amd64 \
+            node client/scripts/build-sidecar.mjs --out client/build/sidecar/bryfo-amd64
+          lipo -create \
+            -output client/build/sidecar/bryfo \
+            client/build/sidecar/bryfo-arm64 \
+            client/build/sidecar/bryfo-amd64
+          rm -f client/build/sidecar/bryfo-arm64 client/build/sidecar/bryfo-amd64
+          lipo -info client/build/sidecar/bryfo
 
-          if [ "${TARGET_GOOS}" = "darwin" ]; then
-            [ -n "${CSC_LINK:-}" ] || export CSC_IDENTITY_AUTO_DISCOVERY=false
-          elif [ "${TARGET_GOOS}" = "windows" ]; then
-            [ -n "${WIN_CSC_LINK:-}" ] || export CSC_IDENTITY_AUTO_DISCOVERY=false
-          else
-            export CSC_IDENTITY_AUTO_DISCOVERY=false
-          fi
-
-          shopt -s nullglob
-          rm -rf dist-upload
-
-          for spec in ${{ matrix.arch_specs }}; do
-            IFS=':' read -r artifact_label goarch eb_arch <<< "$spec"
-            echo "=== Building ${artifact_label} (${TARGET_GOOS}/${goarch}) ==="
-
-            rm -rf release
-            TARGET_GOARCH="${goarch}" node scripts/prepare-sidecar.mjs --skip-web
-            if command -v file >/dev/null 2>&1; then
-              file resources/bin/*
+          if [ -n "${CSC_LINK:-}" ] && [ -n "${CSC_KEY_PASSWORD:-}" ]; then
+            keychain_path="${RUNNER_TEMP}/bryfo-signing.keychain-db"
+            cert_path="${RUNNER_TEMP}/bryfo-cert.p12"
+            keychain_pass="$(openssl rand -hex 24)"
+            if [[ "${CSC_LINK}" == http* ]]; then
+              curl -fsSL "${CSC_LINK}" -o "${cert_path}"
             else
-              ls -lh resources/bin
+              printf '%s' "${CSC_LINK}" | base64 --decode > "${cert_path}"
             fi
+            security create-keychain -p "${keychain_pass}" "${keychain_path}"
+            security set-keychain-settings -lut 21600 "${keychain_path}"
+            security unlock-keychain -p "${keychain_pass}" "${keychain_path}"
+            security import "${cert_path}" -P "${CSC_KEY_PASSWORD}" -A -t cert -f pkcs12 -k "${keychain_path}"
+            security list-keychain -d user -s "${keychain_path}"
+            CODESIGN_IDENTITY="$(security find-identity -v -p codesigning "${keychain_path}" | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
+            if [ -z "${CODESIGN_IDENTITY}" ]; then
+              echo "ERROR: CSC_LINK was provided, but no Developer ID Application signing identity was found in the imported keychain." >&2
+              exit 1
+            fi
+            export CODESIGN_IDENTITY
+            rm -f "${cert_path}"
+          else
+            unset CSC_LINK CSC_KEY_PASSWORD
+          fi
 
-            pnpm exec electron-builder ${{ matrix.eb_targets }} "${eb_arch}" --publish never
+          rm -rf "dist-upload/${{ matrix.label }}"
+          mkdir -p "dist-upload/${{ matrix.label }}"
+          bash client/scripts/package-macos.sh \
+            --arch universal \
+            --version "${RELEASE_VERSION}" \
+            --app-path "client/build/macos/Build/Products/Release/Bryfo.app" \
+            --sidecar "client/build/sidecar/bryfo" \
+            --out-dir "dist-upload/${{ matrix.label }}"
+          ls -lh "dist-upload/${{ matrix.label }}"
 
-            mkdir -p "dist-upload/${artifact_label}"
-            for f in release/*.AppImage release/*.deb release/*.dmg release/*.zip release/*.exe release/*.blockmap release/latest*.yml; do
-              cp "$f" "dist-upload/${artifact_label}/"
-            done
-            ls -lh "dist-upload/${artifact_label}"
-          done
+      - name: Cleanup macOS temporary keychain
+        if: always() && matrix.goos == 'darwin'
+        shell: bash
+        run: |
+          rm -f "${RUNNER_TEMP}/bryfo-cert.p12"
+          if [ -f "${RUNNER_TEMP}/bryfo-signing.keychain-db" ]; then
+            security delete-keychain "${RUNNER_TEMP}/bryfo-signing.keychain-db" || true
+          fi
+
+      - name: Build & package Windows (x64)
+        if: matrix.goos == 'windows'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare-meta.outputs.version }}
+          RELEASE_VERSION_CODE: ${{ needs.prepare-meta.outputs.version_code }}
+          BRYFO_VERSION: ${{ needs.prepare-meta.outputs.version }}
+          TARGET_GOOS: windows
+          TARGET_GOARCH: amd64
+        run: |
+          Push-Location client
+          flutter build windows --release `
+            --build-name="$env:RELEASE_VERSION" `
+            --build-number="$env:RELEASE_VERSION_CODE"
+          Pop-Location
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          node client/scripts/build-sidecar.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          node scripts/check-size-budgets.mjs --desktop-sidecar client/build/sidecar/bryfo.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $outDir = "dist-upload/${{ matrix.label }}"
+          if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          & ./client/scripts/package-windows.ps1 `
+            -Version "$env:RELEASE_VERSION" `
+            -BundleDir "client/build/windows/x64/runner/Release" `
+            -Sidecar "client/build/sidecar/bryfo.exe" `
+            -OutDir $outDir `
+            -Arch "x64"
 
       - name: Upload desktop installer artifact (${{ matrix.label }})
-        if: matrix.label != 'macos'
         uses: actions/upload-artifact@v7
         with:
           name: bryfo-desktop-${{ matrix.label }}
-          path: desktop/dist-upload/${{ matrix.label }}/*
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload desktop installer artifact (macos-arm64)
-        if: matrix.label == 'macos'
-        uses: actions/upload-artifact@v7
-        with:
-          name: bryfo-desktop-macos-arm64
-          path: desktop/dist-upload/macos-arm64/*
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload desktop installer artifact (macos-x64)
-        if: matrix.label == 'macos'
-        uses: actions/upload-artifact@v7
-        with:
-          name: bryfo-desktop-macos-x64
-          path: desktop/dist-upload/macos-x64/*
+          path: dist-upload/${{ matrix.label }}/*
           if-no-files-found: error
           retention-days: 14
 
   publish-release:
     name: Publish GitHub Release assets & SHA-256 checksums
-    needs: [prepare-web, build-desktop]
+    needs: [prepare-meta, build-desktop]
     if: startsWith(github.ref, 'refs/tags/') || inputs.publish_release == true || github.event.inputs.publish_release == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -287,107 +315,42 @@ jobs:
           pattern: bryfo-desktop-*
           path: raw-artifacts
 
-      - name: Collect installers and merge multi-arch updater manifests
-        shell: bash
-        run: |
-          mkdir -p release-assets
-          node -e '
-            const fs = require("node:fs");
-            const path = require("node:path");
-            const rawRoot = "raw-artifacts";
-            const outDir = "release-assets";
-            const ymlGroups = new Map();
-            for (const dir of fs.readdirSync(rawRoot).sort()) {
-              const fullDir = path.join(rawRoot, dir);
-              if (!fs.statSync(fullDir).isDirectory()) continue;
-              for (const file of fs.readdirSync(fullDir).sort()) {
-                const src = path.join(fullDir, file);
-                if (/^latest.*\.yml$/.test(file)) {
-                  const list = ymlGroups.get(file) || [];
-                  list.push(fs.readFileSync(src, "utf8").replace(/\r\n/g, "\n"));
-                  ymlGroups.set(file, list);
-                } else {
-                  fs.copyFileSync(src, path.join(outDir, file));
-                }
-              }
-            }
-            for (const [name, contents] of ymlGroups.entries()) {
-              let merged = "";
-              if (contents.length === 1) {
-                merged = contents[0];
-              } else {
-                // Merge files: blocks from multi-arch electron-builder manifests deterministically.
-                const fileEntries = [];
-                const seenUrls = new Set();
-                let header = "";
-                let footer = "";
-                for (const rawText of contents) {
-                  const text = rawText.replace(/\r\n/g, "\n");
-                  const m = text.match(/^([\s\S]*?\nfiles:\n)((?:  - [\s\S]*?)(?=\n[a-zA-Z0-9_-]+:|\s*$))([\s\S]*)$/);
-                  if (!m) continue;
-                  if (!header) header = m[1];
-                  if (!footer) footer = m[3];
-                  const block = m[2].replace(/\s+$/, "");
-                  const items = block.split(/\n(?=  - )/);
-                  for (const item of items) {
-                    const urlMatch = item.match(/^\s*-\s*url:\s*(.+)$/m);
-                    const urlKey = urlMatch ? urlMatch[1].trim() : item;
-                    if (!seenUrls.has(urlKey)) {
-                      seenUrls.add(urlKey);
-                      fileEntries.push(item.replace(/\s+$/, ""));
-                    }
-                  }
-                }
-                if (header && fileEntries.length > 0) {
-                  const normalizedFooter = footer.startsWith("\n") || footer === "" ? footer : "\n" + footer;
-                  merged = header + fileEntries.join("\n") + normalizedFooter;
-                } else {
-                  console.error(`Failed to merge updater manifest: ${name}`);
-                  process.exit(1);
-                }
-              }
-              if (name === "latest-mac.yml") {
-                const hasArm64 = /mac-arm64/i.test(merged);
-                const hasX64 = /mac-x64/i.test(merged);
-                if (!hasArm64 || !hasX64) {
-                  console.error(
-                    `ERROR: Merged latest-mac.yml is missing required arch entries (hasArm64=${hasArm64}, hasX64=${hasX64}).\n${merged}`
-                  );
-                  process.exit(1);
-                }
-              }
-              fs.writeFileSync(path.join(outDir, name), merged);
-            }
-          '
-
-      - name: Generate SHA256SUMS-desktop.txt
-        working-directory: release-assets
+      - name: Collect installers and generate SHA256SUMS-desktop.txt
         shell: bash
         run: |
           shopt -s nullglob
-          files=( *.AppImage *.deb *.dmg *.zip *.exe )
-          if [ ${#files[@]} -gt 0 ]; then
-            sha256sum "${files[@]}" > SHA256SUMS-desktop.txt
-          fi
-          ls -lh
-          if [ -f SHA256SUMS-desktop.txt ]; then
-            echo "=== SHA256SUMS-desktop.txt ==="
-            cat SHA256SUMS-desktop.txt
-          fi
-          if [ -f latest-mac.yml ]; then
-            echo "=== merged latest-mac.yml ==="
-            cat latest-mac.yml
-          fi
+          mkdir -p release-assets
+          for dir in raw-artifacts/*; do
+            [ -d "${dir}" ] || continue
+            for file in "${dir}"/*; do
+              [ -f "${file}" ] || continue
+              cp "${file}" "release-assets/"
+            done
+          done
+
+          (
+            cd release-assets
+            files=( *.AppImage *.deb *.tar.gz *.dmg *.zip *.exe )
+            if [ ${#files[@]} -gt 0 ]; then
+              sha256sum "${files[@]}" > SHA256SUMS-desktop.txt
+            fi
+            ls -lh
+            if [ -f SHA256SUMS-desktop.txt ]; then
+              echo "=== SHA256SUMS-desktop.txt ==="
+              cat SHA256SUMS-desktop.txt
+            fi
+          )
 
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ needs.prepare-web.outputs.release_tag }}
-          RELEASE_VERSION: ${{ needs.prepare-web.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare-meta.outputs.release_tag }}
+          RELEASE_VERSION: ${{ needs.prepare-meta.outputs.version }}
           IS_TAG_TRIGGER: ${{ startsWith(github.ref, 'refs/tags/') }}
         shell: bash
         run: |
-          # Check both published and draft releases to avoid creating duplicate drafts on re-run.
+          # Check both published and draft releases to avoid creating duplicate drafts
+          # and to safely combine Desktop + Android assets on shared v*.*.* tags.
           existing_tag="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
             --jq ".[] | select(.tag_name == \"${RELEASE_TAG}\") | .tag_name" | head -n 1 || true)"
           if [ -n "${existing_tag}" ]; then

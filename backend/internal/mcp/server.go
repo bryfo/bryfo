@@ -238,7 +238,7 @@ func newHTTPHandlerWithAuth(authenticator TokenAuthenticator, toolSvc *tools.Ser
 func newHTTPHandlerWithToolbox(authenticator TokenAuthenticator, tb mcpToolbox, checker MCPAccessChecker, logger *slog.Logger) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "bryfo-mail",
-		Version: "0.3.0",
+		Version: "0.4.0",
 	}, nil)
 
 	registerTools(server, tb)
