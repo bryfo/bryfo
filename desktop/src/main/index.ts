@@ -44,6 +44,10 @@ const DEFAULT_WIN_HEIGHT = 820;
 const MIN_WIN_WIDTH = 960;
 const MIN_WIN_HEIGHT = 620;
 
+// Lean Chromium & V8 memory flags (must be applied before app.whenReady()).
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256');
+app.commandLine.appendSwitch('disable-features', 'MediaRouter,HardwareMediaKeyHandling');
+
 let mainWindow: BrowserWindow | null = null;
 let store: DesktopConfigStore | null = null;
 let oauthCoordinator: DesktopOAuthCoordinator | null = null;
@@ -411,6 +415,7 @@ function createMainWindow(): void {
     store: store!,
     oauth: oauthCoordinator!,
     localRuntime: localRuntime ?? undefined,
+    isMigrationRunning: () => migrationCoordinator?.isRunning() ?? false,
     workspacePreloadPath: workspacePreload,
     onStateUpdated: broadcastShellState,
   });
@@ -632,6 +637,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('bryfo:shell:update-settings', (evt, patch: Partial<DesktopSettings>) => {
     assertShellSender(evt);
     const next = store!.updateSettings(patch);
+    workspaceManager?.syncTrayHibernationSettings();
     workspaceManager?.layoutActiveView();
     broadcastShellState();
     return next;

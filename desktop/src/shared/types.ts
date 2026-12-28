@@ -110,6 +110,7 @@ export interface DesktopUpdateState {
 export interface DesktopSettings {
   localPort: number;
   hibernateAfterMinutes: number;
+  trayHibernateAfterMinutes: number;
   minimizeToTray: boolean;
   defaultCloudUrl: string;
   railMode: RailMode;

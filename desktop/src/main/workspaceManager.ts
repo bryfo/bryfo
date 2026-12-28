@@ -28,6 +28,7 @@ import type { DesktopOAuthCoordinator } from './oauthCoordinator';
 
 export const SHELL_RAIL_WIDTH = 56;
 export const SHELL_TITLEBAR_HEIGHT = 36;
+export const LOCAL_SIDECAR_IDLE_SUSPEND_MS = 30 * 60_000;
 
 const ALLOWED_PERMISSIONS = new Set([
   'notifications',
@@ -82,6 +83,46 @@ export function resolveSameOriginPath(baseUrl: string, relativePath?: string): s
   }
 }
 
+export function extractSameOriginRelativePath(currentUrl: string, baseUrl: string): string | null {
+  if (!currentUrl || !baseUrl) return null;
+  try {
+    const current = new URL(currentUrl);
+    const base = new URL(baseUrl);
+    if (current.protocol !== 'http:' && current.protocol !== 'https:') {
+      return null;
+    }
+    if (current.origin !== base.origin) {
+      return null;
+    }
+    const rel = `${current.pathname}${current.search}${current.hash}`;
+    return resolveSameOriginPath(base.origin, rel) ? rel : null;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveSpellCheckerLanguages(lang?: string): string[] {
+  const normalized = (lang || '').toLowerCase();
+  return normalized.startsWith('zh') ? ['en-US', 'zh-CN'] : ['en-US'];
+}
+
+export function shouldSuspendIdleLocalSidecar(opts: {
+  hasLocalWorkspace: boolean;
+  activeWorkspaceKind: WorkspaceConfig['kind'] | undefined;
+  localRunning: boolean;
+  migrationRunning: boolean;
+  lastLocalActiveAt: number | null;
+  now: number;
+  idleThresholdMs?: number;
+}): boolean {
+  if (!opts.hasLocalWorkspace || !opts.localRunning) return false;
+  if (opts.activeWorkspaceKind === 'local') return false;
+  if (opts.migrationRunning) return false;
+  if (opts.lastLocalActiveAt === null) return false;
+  const threshold = opts.idleThresholdMs ?? LOCAL_SIDECAR_IDLE_SUSPEND_MS;
+  return opts.now - opts.lastLocalActiveAt >= threshold;
+}
+
 const VALID_SKINS = new Set<BryfoSkin>(['contrast', 'default', 'glass', 'mouve', 'brutalism']);
 
 export function resolveDefaultAppearance(): BryfoAppearance {
@@ -126,22 +167,29 @@ export class WorkspaceManager {
   private readonly store: DesktopConfigStore;
   private readonly oauth: DesktopOAuthCoordinator;
   private readonly localRuntime?: LocalRuntimeManager;
+  private readonly isMigrationRunning: () => boolean;
   private readonly workspacePreloadPath: string;
   private readonly onStateUpdated: () => void;
   private readonly views = new Map<string, ManagedWorkspaceView>();
   private readonly webContentsToWorkspace = new Map<number, string>();
   private readonly appearanceByWorkspace = new Map<string, BryfoAppearance>();
   private readonly configuredPartitions = new Set<string>();
+  private readonly savedPathsByWorkspace = new Map<string, string>();
   private manualAppearancePref: { resolvedTheme?: 'light' | 'dark'; lang?: 'zh-CN' | 'en' } = {};
   private pendingCert: PendingCertDecision | null = null;
   private modalOverlayActive = false;
+  private isWindowHidden = false;
+  private lastSpellCheckerLang: 'zh-CN' | 'en' | null = null;
+  private lastLocalWorkspaceActiveAt: number | null = null;
   private hibernateTimer: NodeJS.Timeout | null = null;
+  private trayHibernateTimer: NodeJS.Timeout | null = null;
 
   constructor(opts: {
     mainWindow: BrowserWindow;
     store: DesktopConfigStore;
     oauth: DesktopOAuthCoordinator;
     localRuntime?: LocalRuntimeManager;
+    isMigrationRunning?: () => boolean;
     workspacePreloadPath: string;
     onStateUpdated: () => void;
   }) {
@@ -149,6 +197,7 @@ export class WorkspaceManager {
     this.store = opts.store;
     this.oauth = opts.oauth;
     this.localRuntime = opts.localRuntime;
+    this.isMigrationRunning = opts.isMigrationRunning ?? (() => false);
     this.workspacePreloadPath = opts.workspacePreloadPath;
     this.onStateUpdated = opts.onStateUpdated;
 
@@ -157,6 +206,11 @@ export class WorkspaceManager {
     this.mainWindow.on('unmaximize', () => this.layoutActiveView());
     this.mainWindow.on('enter-full-screen', () => this.layoutActiveView());
     this.mainWindow.on('leave-full-screen', () => this.layoutActiveView());
+    this.mainWindow.on('hide', () => this.handleWindowHidden());
+    this.mainWindow.on('minimize', () => this.handleWindowHidden());
+    this.mainWindow.on('show', () => this.handleWindowShown());
+    this.mainWindow.on('restore', () => this.handleWindowShown());
+    this.mainWindow.on('focus', () => this.handleWindowShown());
     this.hibernateTimer = setInterval(() => this.sweepInactiveViews(), 60_000);
     this.hibernateTimer.unref?.();
   }
@@ -184,7 +238,9 @@ export class WorkspaceManager {
     if (patch.lang === 'zh-CN' || patch.lang === 'en') {
       this.manualAppearancePref.lang = patch.lang;
     }
-    this.syncWindowBackground(this.getActiveAppearance());
+    const activeAppearance = this.getActiveAppearance();
+    this.syncWindowBackground(activeAppearance);
+    this.syncSpellCheckerLanguages(activeAppearance.lang);
   }
 
   getActiveAppearance(): BryfoAppearance {
@@ -220,6 +276,7 @@ export class WorkspaceManager {
     this.appearanceByWorkspace.set(wsId, next);
     if (wsId === this.store.getActiveWorkspaceId()) {
       this.syncWindowBackground(next);
+      this.syncSpellCheckerLanguages(next.lang);
       return true;
     }
     return false;
@@ -258,6 +315,152 @@ export class WorkspaceManager {
       } catch {
         // already detached
       }
+      this.setViewBackgroundThrottling(entry.view, true);
+    }
+  }
+
+  private setViewBackgroundThrottling(view: WebContentsView, throttled: boolean): void {
+    if (view.webContents.isDestroyed()) return;
+    try {
+      view.webContents.setBackgroundThrottling?.(throttled);
+    } catch {
+      // ignore unsupported environments
+    }
+  }
+
+  private setAllViewsBackgroundThrottling(throttled: boolean): void {
+    for (const entry of this.views.values()) {
+      this.setViewBackgroundThrottling(entry.view, throttled);
+    }
+  }
+
+  private applySpellCheckerLanguages(ses: Electron.Session, lang: 'zh-CN' | 'en'): void {
+    if (typeof ses.setSpellCheckerLanguages !== 'function') return;
+    const desired = resolveSpellCheckerLanguages(lang);
+    try {
+      const available = ses.availableSpellCheckerLanguages;
+      if (Array.isArray(available) && available.length > 0) {
+        const filtered = desired.filter((code) => available.includes(code));
+        ses.setSpellCheckerLanguages(filtered.length > 0 ? filtered : [available.includes('en-US') ? 'en-US' : available[0]]);
+        return;
+      }
+      ses.setSpellCheckerLanguages(desired);
+    } catch {
+      // ignore unsupported spellchecker dictionaries on host platform
+    }
+  }
+
+  private syncSpellCheckerLanguages(lang: 'zh-CN' | 'en'): void {
+    if (this.lastSpellCheckerLang === lang) return;
+    this.lastSpellCheckerLang = lang;
+    for (const partition of this.configuredPartitions) {
+      try {
+        this.applySpellCheckerLanguages(session.fromPartition(partition), lang);
+      } catch {
+        // ignore session lookup failure
+      }
+    }
+  }
+
+  syncTrayHibernationSettings(): void {
+    if (this.isWindowHidden || (!this.mainWindow.isDestroyed() && !this.mainWindow.isVisible())) {
+      this.scheduleTrayHibernation();
+    } else {
+      this.cancelTrayHibernation();
+    }
+  }
+
+  private scheduleTrayHibernation(): void {
+    this.cancelTrayHibernation();
+    const mins = this.store.getSettings().trayHibernateAfterMinutes;
+    if (!Number.isFinite(mins) || mins <= 0) return;
+    this.trayHibernateTimer = setTimeout(() => {
+      this.trayHibernateTimer = null;
+      this.performTrayHibernation();
+    }, Math.floor(mins) * 60_000);
+    this.trayHibernateTimer.unref?.();
+  }
+
+  private cancelTrayHibernation(): void {
+    if (this.trayHibernateTimer) {
+      clearTimeout(this.trayHibernateTimer);
+      this.trayHibernateTimer = null;
+    }
+  }
+
+  private isWindowStillHidden(): boolean {
+    if (this.mainWindow.isDestroyed()) return false;
+    const minimized = typeof this.mainWindow.isMinimized === 'function' ? this.mainWindow.isMinimized() : false;
+    return !this.mainWindow.isVisible() || minimized;
+  }
+
+  private handleWindowHidden(): void {
+    this.isWindowHidden = true;
+    this.setAllViewsBackgroundThrottling(true);
+    this.scheduleTrayHibernation();
+  }
+
+  private handleWindowShown(): void {
+    this.isWindowHidden = false;
+    this.cancelTrayHibernation();
+    if (!this.store.isOnboardingCompleted()) return;
+
+    const activeId = this.store.getActiveWorkspaceId();
+    if (activeId && !this.views.has(activeId)) {
+      const savedPath = this.savedPathsByWorkspace.get(activeId);
+      this.savedPathsByWorkspace.delete(activeId);
+      this.activateWorkspace(activeId, savedPath);
+      return;
+    }
+
+    if (activeId) {
+      const active = this.views.get(activeId);
+      if (active && !this.modalOverlayActive && !this.pendingCert) {
+        this.setViewBackgroundThrottling(active.view, false);
+      }
+      for (const [id, entry] of this.views) {
+        if (id !== activeId) {
+          this.setViewBackgroundThrottling(entry.view, true);
+        }
+      }
+    }
+  }
+
+  private performTrayHibernation(): void {
+    if (!this.isWindowStillHidden()) return;
+    if (this.views.size === 0) return;
+
+    const activeId = this.store.getActiveWorkspaceId();
+    const activeEntry = activeId ? this.views.get(activeId) : undefined;
+    const activeWs = activeId ? this.store.getWorkspace(activeId) : undefined;
+    if (activeEntry && activeWs && !activeEntry.view.webContents.isDestroyed()) {
+      const currentUrl = activeEntry.view.webContents.getURL();
+      const rel = extractSameOriginRelativePath(currentUrl, activeWs.url);
+      if (rel) {
+        this.savedPathsByWorkspace.set(activeId, rel);
+      }
+    }
+
+    for (const [id, entry] of this.views) {
+      this.destroyManagedView(id, entry);
+    }
+    this.views.clear();
+    this.webContentsToWorkspace.clear();
+    // Intentionally keep localRuntime running so IMAP IDLE + notifications continue in tray.
+    this.onStateUpdated();
+  }
+
+  private destroyManagedView(_id: string, entry: ManagedWorkspaceView): void {
+    if (!this.mainWindow.isDestroyed()) {
+      try {
+        this.mainWindow.contentView.removeChildView(entry.view);
+      } catch {
+        // ignore
+      }
+    }
+    this.webContentsToWorkspace.delete(entry.view.webContents.id);
+    if (!entry.view.webContents.isDestroyed()) {
+      entry.view.webContents.close();
     }
   }
 
@@ -271,6 +474,9 @@ export class WorkspaceManager {
     this.configuredPartitions.add(partition);
 
     const ses = session.fromPartition(partition);
+    const activeLang = this.getActiveAppearance().lang;
+    this.lastSpellCheckerLang = activeLang;
+    this.applySpellCheckerLanguages(ses, activeLang);
     ses.setPermissionRequestHandler((_webContents, permission, callback) => {
       callback(ALLOWED_PERMISSIONS.has(permission));
     });
@@ -518,16 +724,25 @@ export class WorkspaceManager {
     return managed;
   }
 
-  private async ensureLocalSessionAndLoad(ws: WorkspaceConfig, view: WebContentsView, navigatePath?: string): Promise<void> {
+  private async ensureLocalRunning(ws: WorkspaceConfig): Promise<string> {
     if (!this.localRuntime) {
-      void view.webContents.loadURL(ws.url);
-      return;
+      return ws.url;
     }
     const status = await this.localRuntime.start(this.store.getSettings().localPort);
     const activeUrl = status.url || ws.url;
     if (activeUrl !== ws.url) {
       this.store.upsertLocalWorkspace(activeUrl);
     }
+    this.lastLocalWorkspaceActiveAt = Date.now();
+    return activeUrl;
+  }
+
+  private async ensureLocalSessionAndLoad(ws: WorkspaceConfig, view: WebContentsView, navigatePath?: string): Promise<void> {
+    if (!this.localRuntime) {
+      void view.webContents.loadURL(ws.url);
+      return;
+    }
+    const activeUrl = await this.ensureLocalRunning(ws);
     const { sessionId } = await this.localRuntime.bootstrapSessionCookie();
     const partition = `persist:bryfo-${ws.id}`;
     const ses = session.fromPartition(partition);
@@ -580,13 +795,25 @@ export class WorkspaceManager {
 
   activateWorkspace(workspaceId: string, navigatePath?: string): void {
     if (!workspaceId || this.mainWindow.isDestroyed()) return;
+    const prevActiveId = this.store.getActiveWorkspaceId();
+    const prevWs = prevActiveId ? this.store.getWorkspace(prevActiveId) : undefined;
     const ws = this.store.getWorkspace(workspaceId);
     if (!ws) return;
+
+    const now = Date.now();
+    if (prevWs?.kind === 'local' && ws.kind !== 'local') {
+      this.lastLocalWorkspaceActiveAt = now;
+    }
+    if (ws.kind === 'local') {
+      this.lastLocalWorkspaceActiveAt = now;
+    }
+
+    this.savedPathsByWorkspace.delete(workspaceId);
     this.store.setActiveWorkspace(workspaceId);
 
     const isFreshView = !this.views.has(ws.id);
     const managed = this.ensureView(ws);
-    managed.lastActiveAt = Date.now();
+    managed.lastActiveAt = now;
 
     for (const [id, entry] of this.views) {
       if (id !== workspaceId) {
@@ -595,11 +822,14 @@ export class WorkspaceManager {
         } catch {
           // already detached
         }
+        this.setViewBackgroundThrottling(entry.view, true);
       }
     }
 
-    if (!this.modalOverlayActive && !this.pendingCert && this.store.isOnboardingCompleted()) {
+    if (!this.modalOverlayActive && !this.pendingCert && this.store.isOnboardingCompleted() && !this.isWindowHidden) {
       this.attachAndSizeView(managed.view);
+    } else {
+      this.setViewBackgroundThrottling(managed.view, true);
     }
 
     const safeDest = resolveSameOriginPath(ws.url, navigatePath);
@@ -613,7 +843,9 @@ export class WorkspaceManager {
       void managed.view.webContents.loadURL(safeDest);
     }
 
-    this.syncWindowBackground(this.getActiveAppearance());
+    const appearance = this.getActiveAppearance();
+    this.syncWindowBackground(appearance);
+    this.syncSpellCheckerLanguages(appearance.lang);
     this.onStateUpdated();
   }
 
@@ -625,6 +857,7 @@ export class WorkspaceManager {
     }
     const bounds = this.mainWindow.getContentBounds();
     view.setBounds(computeWorkspaceViewBounds(bounds, this.isRailVisible()));
+    this.setViewBackgroundThrottling(view, this.isWindowHidden);
   }
 
   layoutActiveView(): void {
@@ -666,19 +899,10 @@ export class WorkspaceManager {
     this.oauth.clearWorkspace(workspaceId);
     const existing = this.views.get(workspaceId);
     if (existing) {
-      if (!this.mainWindow.isDestroyed()) {
-        try {
-          this.mainWindow.contentView.removeChildView(existing.view);
-        } catch {
-          // ignore
-        }
-      }
-      this.webContentsToWorkspace.delete(existing.view.webContents.id);
-      if (!existing.view.webContents.isDestroyed()) {
-        existing.view.webContents.close();
-      }
+      this.destroyManagedView(workspaceId, existing);
       this.views.delete(workspaceId);
     }
+    this.savedPathsByWorkspace.delete(workspaceId);
     this.appearanceByWorkspace.delete(workspaceId);
 
     const partition = `persist:bryfo-${workspaceId}`;
@@ -707,6 +931,7 @@ export class WorkspaceManager {
   handleDeepLink(rawUrl: string): boolean {
     const resolved = this.oauth.resolveDeepLink(rawUrl);
     if (!resolved) return false;
+    this.cancelTrayHibernation();
     this.activateWorkspace(resolved.workspaceId);
     const managed = this.views.get(resolved.workspaceId);
     if (managed && !managed.view.webContents.isDestroyed()) {
@@ -730,26 +955,58 @@ export class WorkspaceManager {
     return true;
   }
 
+  private maybeSuspendIdleLocalSidecar(now: number): void {
+    if (!this.localRuntime || !this.localRuntime.isRunning()) return;
+    const workspaces = this.store.listWorkspaces();
+    const hasLocalWorkspace = workspaces.some((w) => w.kind === 'local');
+    if (!hasLocalWorkspace) return;
+
+    const activeId = this.store.getActiveWorkspaceId();
+    const activeWs = activeId ? this.store.getWorkspace(activeId) : undefined;
+    if (activeWs?.kind === 'local') {
+      this.lastLocalWorkspaceActiveAt = now;
+      return;
+    }
+
+    if (this.lastLocalWorkspaceActiveAt === null) {
+      this.lastLocalWorkspaceActiveAt = now;
+      return;
+    }
+
+    if (
+      shouldSuspendIdleLocalSidecar({
+        hasLocalWorkspace,
+        activeWorkspaceKind: activeWs?.kind,
+        localRunning: this.localRuntime.isRunning(),
+        migrationRunning: this.isMigrationRunning(),
+        lastLocalActiveAt: this.lastLocalWorkspaceActiveAt,
+        now,
+      })
+    ) {
+      void this.localRuntime
+        .stop()
+        .then(() => {
+          this.onStateUpdated();
+        })
+        .catch(() => {
+          // best-effort idle suspend
+        });
+    }
+  }
+
   private sweepInactiveViews(): void {
+    const now = Date.now();
+    this.maybeSuspendIdleLocalSidecar(now);
+
     const mins = this.store.getSettings().hibernateAfterMinutes;
     if (mins <= 0) return;
-    const cutoff = Date.now() - mins * 60_000;
+    const cutoff = now - mins * 60_000;
     const activeId = this.store.getActiveWorkspaceId();
     let changed = false;
     for (const [id, entry] of this.views) {
       if (id === activeId) continue;
       if (entry.lastActiveAt < cutoff) {
-        if (!this.mainWindow.isDestroyed()) {
-          try {
-            this.mainWindow.contentView.removeChildView(entry.view);
-          } catch {
-            // ignore
-          }
-        }
-        this.webContentsToWorkspace.delete(entry.view.webContents.id);
-        if (!entry.view.webContents.isDestroyed()) {
-          entry.view.webContents.close();
-        }
+        this.destroyManagedView(id, entry);
         this.views.delete(id);
         changed = true;
       }
@@ -764,18 +1021,10 @@ export class WorkspaceManager {
       clearInterval(this.hibernateTimer);
       this.hibernateTimer = null;
     }
+    this.cancelTrayHibernation();
     this.rejectPendingCert();
-    for (const entry of this.views.values()) {
-      if (!this.mainWindow.isDestroyed()) {
-        try {
-          this.mainWindow.contentView.removeChildView(entry.view);
-        } catch {
-          // ignore
-        }
-      }
-      if (!entry.view.webContents.isDestroyed()) {
-        entry.view.webContents.close();
-      }
+    for (const [id, entry] of this.views) {
+      this.destroyManagedView(id, entry);
     }
     this.views.clear();
     this.webContentsToWorkspace.clear();

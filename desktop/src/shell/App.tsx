@@ -177,6 +177,7 @@ function buildPreviewSnapshot(overrides: ReturnType<typeof getPreviewOverrides>)
     settings: {
       localPort: 18470,
       hibernateAfterMinutes: 30,
+      trayHibernateAfterMinutes: 5,
       minimizeToTray: true,
       defaultCloudUrl: 'https://app.bryfo.com',
       railMode: 'auto',
@@ -232,6 +233,7 @@ export function ShellApp() {
   // Settings form state
   const [localPortInput, setLocalPortInput] = useState('18470');
   const [hibernateInput, setHibernateInput] = useState('30');
+  const [trayHibernateInput, setTrayHibernateInput] = useState('5');
   const [minimizeToTray, setMinimizeToTray] = useState(true);
   const [railMode, setRailMode] = useState<RailMode>('auto');
   const wasSettingsOpenRef = useRef(false);
@@ -244,6 +246,7 @@ export function ShellApp() {
       setSnapshot(s);
       setLocalPortInput(String(s.settings.localPort));
       setHibernateInput(String(s.settings.hibernateAfterMinutes));
+      setTrayHibernateInput(String(s.settings.trayHibernateAfterMinutes ?? 5));
       setMinimizeToTray(s.settings.minimizeToTray);
       setRailMode(s.settings.railMode ?? 'auto');
     });
@@ -298,6 +301,7 @@ export function ShellApp() {
     if (settingsOpen && !wasSettingsOpenRef.current && snapshot) {
       setLocalPortInput(String(snapshot.settings.localPort));
       setHibernateInput(String(snapshot.settings.hibernateAfterMinutes));
+      setTrayHibernateInput(String(snapshot.settings.trayHibernateAfterMinutes ?? 5));
       setMinimizeToTray(snapshot.settings.minimizeToTray);
       setRailMode(snapshot.settings.railMode ?? 'auto');
     }
@@ -568,9 +572,11 @@ export function ShellApp() {
     e.preventDefault();
     const port = Number.parseInt(localPortInput, 10);
     const hibernate = Number.parseInt(hibernateInput, 10);
+    const trayHibernate = Number.parseInt(trayHibernateInput, 10);
     const nextSettings = {
       localPort: Number.isFinite(port) ? port : 18470,
       hibernateAfterMinutes: Number.isFinite(hibernate) ? hibernate : 30,
+      trayHibernateAfterMinutes: Number.isFinite(trayHibernate) && trayHibernate >= 0 ? trayHibernate : 5,
       minimizeToTray,
       railMode,
     };
@@ -1239,6 +1245,40 @@ export function ShellApp() {
                 />
                 <span>{t.minimizeToTrayLabel}</span>
               </label>
+
+              <div>
+                <div className="flex items-center justify-between gap-3">
+                  <label
+                    className="text-[12px] font-medium text-[var(--foreground)]"
+                    htmlFor="bryfo-tray-hibernate-mins"
+                  >
+                    {t.trayHibernateLabel}
+                  </label>
+                  <select
+                    id="bryfo-tray-hibernate-mins"
+                    value={trayHibernateInput}
+                    onChange={(e) => setTrayHibernateInput(e.target.value)}
+                    className="shell-input w-28 px-2.5 py-1.5 font-mono text-[12px] tabular-nums"
+                  >
+                    {(() => {
+                      const base = [0, 1, 5, 15, 30];
+                      const current = Number.parseInt(trayHibernateInput, 10);
+                      const values =
+                        Number.isFinite(current) && current >= 0 && !base.includes(current)
+                          ? [...base, current].sort((a, b) => a - b)
+                          : base;
+                      return values.map((mins) => (
+                        <option key={mins} value={String(mins)}>
+                          {mins === 0 ? t.trayHibernateOff : t.trayHibernateMinutes(mins)}
+                        </option>
+                      ));
+                    })()}
+                  </select>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted)]">
+                  {t.trayHibernateDesc}
+                </p>
+              </div>
 
               {/* Local SQLite Engine Status & Controls */}
               <div className="shell-surface-secondary rounded-xl p-3.5">

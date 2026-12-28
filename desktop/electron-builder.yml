@@ -2,6 +2,8 @@ appId: dev.bryfo.desktop
 productName: Bryfo
 copyright: Copyright © Bryfo Contributors (MIT)
 artifactName: "Bryfo-${version}-${os}-${arch}.${ext}"
+compression: maximum
+afterPack: scripts/after-pack.mjs
 directories:
   buildResources: build
   output: release

@@ -7,6 +7,7 @@ import {
   DEFAULT_HIBERNATE_MINUTES,
   DEFAULT_LOCAL_PORT,
   DEFAULT_RAIL_MODE,
+  DEFAULT_TRAY_HIBERNATE_MINUTES,
   DesktopConfigStore,
 } from '../main/store';
 
@@ -35,9 +36,11 @@ describe('DesktopConfigStore', () => {
     expect(store.isOnboardingCompleted()).toBe(false);
     expect(store.listWorkspaces()).toEqual([]);
     expect(store.getActiveWorkspaceId()).toBe('');
+    expect(DEFAULT_TRAY_HIBERNATE_MINUTES).toBe(5);
     expect(store.getSettings()).toEqual({
       localPort: DEFAULT_LOCAL_PORT,
       hibernateAfterMinutes: DEFAULT_HIBERNATE_MINUTES,
+      trayHibernateAfterMinutes: DEFAULT_TRAY_HIBERNATE_MINUTES,
       minimizeToTray: true,
       defaultCloudUrl: 'https://app.bryfo.com',
       railMode: 'auto',
@@ -77,6 +80,7 @@ describe('DesktopConfigStore', () => {
     expect(migrated.getSettings().defaultCloudUrl).toBe('https://app.bryfo.com');
     expect(migrated.getSettings().localPort).toBe(18471);
     expect(migrated.getSettings().hibernateAfterMinutes).toBe(45);
+    expect(migrated.getSettings().trayHibernateAfterMinutes).toBe(5);
     expect(migrated.getSettings().minimizeToTray).toBe(false);
     expect(migrated.getSettings().railMode).toBe('auto');
 
@@ -174,6 +178,40 @@ describe('DesktopConfigStore', () => {
     reloaded.setOnboardingCompleted(false);
     const reloadedAgain = new DesktopConfigStore(storePath);
     expect(reloadedAgain.isOnboardingCompleted()).toBe(false);
+  });
+
+  it('defaults trayHibernateAfterMinutes to 5, persists valid updates, and ignores invalid values', () => {
+    const storePath = createTempStorePath('bryfo-desktop-tray-hibernate-');
+    const store = new DesktopConfigStore(storePath);
+    expect(store.getSettings().trayHibernateAfterMinutes).toBe(5);
+
+    store.updateSettings({ trayHibernateAfterMinutes: 15 });
+    expect(store.getSettings().trayHibernateAfterMinutes).toBe(15);
+
+    const reloaded = new DesktopConfigStore(storePath);
+    expect(reloaded.getSettings().trayHibernateAfterMinutes).toBe(15);
+
+    // 0 explicitly disables tray hibernation
+    reloaded.updateSettings({ trayHibernateAfterMinutes: 0 });
+    expect(new DesktopConfigStore(storePath).getSettings().trayHibernateAfterMinutes).toBe(0);
+
+    // Fractional minutes are floored
+    reloaded.updateSettings({ trayHibernateAfterMinutes: 7.9 });
+    expect(reloaded.getSettings().trayHibernateAfterMinutes).toBe(7);
+
+    // Negative / NaN values are ignored
+    reloaded.updateSettings({ trayHibernateAfterMinutes: -5 });
+    expect(reloaded.getSettings().trayHibernateAfterMinutes).toBe(7);
+    reloaded.updateSettings({ trayHibernateAfterMinutes: Number.NaN });
+    expect(reloaded.getSettings().trayHibernateAfterMinutes).toBe(7);
+
+    // Corrupted on-disk value falls back to default 5
+    const raw = JSON.parse(fs.readFileSync(storePath, 'utf-8')) as {
+      settings: Record<string, unknown>;
+    };
+    raw.settings.trayHibernateAfterMinutes = 'invalid';
+    fs.writeFileSync(storePath, JSON.stringify(raw, null, 2), 'utf-8');
+    expect(new DesktopConfigStore(storePath).getSettings().trayHibernateAfterMinutes).toBe(5);
   });
 
   it('persists workspaces, cert pins, and prevents removing the last workspace', () => {

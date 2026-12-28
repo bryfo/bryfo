@@ -46,6 +46,10 @@ export interface ShellMessages {
   localPortLabel: string;
   localPortDesc: string;
   hibernateLabel: string;
+  trayHibernateLabel: string;
+  trayHibernateDesc: string;
+  trayHibernateOff: string;
+  trayHibernateMinutes: (minutes: number) => string;
   minimizeToTrayLabel: string;
   localEngineTitle: string;
   engineStates: {
@@ -234,6 +238,10 @@ const ZH: ShellMessages = {
   localPortLabel: '本地回环端口（127.0.0.1）',
   localPortDesc: '默认 18470（冲突自动递增），固定端口可保持本地 MCP 地址稳定；休眠填 0 表示永不休眠。',
   hibernateLabel: '后台休眠时间（分钟）',
+  trayHibernateLabel: '托盘深度休眠',
+  trayHibernateDesc: '隐藏到托盘后自动销毁页面视图以释放内存，保留本地引擎后台同步。',
+  trayHibernateOff: '关闭',
+  trayHibernateMinutes: (minutes) => `${minutes} 分钟`,
   minimizeToTrayLabel: '关闭窗口时最小化到系统托盘',
   localEngineTitle: '本地 SQLite 引擎',
   engineStates: {
@@ -431,6 +439,10 @@ const EN: ShellMessages = {
   localPortLabel: 'Local Port (127.0.0.1)',
   localPortDesc: 'Default 18470 (increments on conflict) keeps local MCP URLs stable; set hibernate to 0 to disable.',
   hibernateLabel: 'Idle Hibernate (min)',
+  trayHibernateLabel: 'Tray Deep Hibernation',
+  trayHibernateDesc: 'Destroys page views while hidden in the tray to free RAM while keeping the local engine alive.',
+  trayHibernateOff: 'Off',
+  trayHibernateMinutes: (minutes) => `${minutes} min`,
   minimizeToTrayLabel: 'Minimize to system tray when closing window',
   localEngineTitle: 'Local SQLite Engine',
   engineStates: {

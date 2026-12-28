@@ -14,6 +14,7 @@ import { normalizeServerUrl } from './serverDiscovery';
 
 export const DEFAULT_LOCAL_PORT = 18470;
 export const DEFAULT_HIBERNATE_MINUTES = 30;
+export const DEFAULT_TRAY_HIBERNATE_MINUTES = 5;
 export const DEFAULT_CLOUD_URL = process.env.BRYFO_CLOUD_URL?.trim() || 'https://app.bryfo.com';
 export const DEFAULT_RAIL_MODE: RailMode = 'auto';
 const LEGACY_PLACEHOLDER_CLOUD_URL = 'https://app.bryfo.example';
@@ -30,6 +31,7 @@ export function createDefaultStoreData(cloudUrl = DEFAULT_CLOUD_URL): DesktopSto
     settings: {
       localPort: DEFAULT_LOCAL_PORT,
       hibernateAfterMinutes: DEFAULT_HIBERNATE_MINUTES,
+      trayHibernateAfterMinutes: DEFAULT_TRAY_HIBERNATE_MINUTES,
       minimizeToTray: true,
       defaultCloudUrl: cloudUrl,
       railMode: DEFAULT_RAIL_MODE,
@@ -87,9 +89,16 @@ export class DesktopConfigStore {
           : DEFAULT_LOCAL_PORT;
       const hibernateAfterMinutes =
         typeof parsed.settings?.hibernateAfterMinutes === 'number' &&
+        Number.isFinite(parsed.settings.hibernateAfterMinutes) &&
         parsed.settings.hibernateAfterMinutes >= 0
-          ? parsed.settings.hibernateAfterMinutes
+          ? Math.floor(parsed.settings.hibernateAfterMinutes)
           : DEFAULT_HIBERNATE_MINUTES;
+      const trayHibernateAfterMinutes =
+        typeof parsed.settings?.trayHibernateAfterMinutes === 'number' &&
+        Number.isFinite(parsed.settings.trayHibernateAfterMinutes) &&
+        parsed.settings.trayHibernateAfterMinutes >= 0
+          ? Math.floor(parsed.settings.trayHibernateAfterMinutes)
+          : DEFAULT_TRAY_HIBERNATE_MINUTES;
       const railMode: RailMode =
         parsed.settings?.railMode === 'always' || parsed.settings?.railMode === 'auto'
           ? parsed.settings.railMode
@@ -141,6 +150,7 @@ export class DesktopConfigStore {
           settings: {
             localPort,
             hibernateAfterMinutes,
+            trayHibernateAfterMinutes,
             minimizeToTray: parsed.settings?.minimizeToTray ?? true,
             defaultCloudUrl: storedDefaultCloudUrl,
             railMode,
@@ -310,8 +320,19 @@ export class DesktopConfigStore {
     if (typeof patch.localPort === 'number' && patch.localPort >= 1024 && patch.localPort <= 65535) {
       next.localPort = Math.floor(patch.localPort);
     }
-    if (typeof patch.hibernateAfterMinutes === 'number' && patch.hibernateAfterMinutes >= 0) {
+    if (
+      typeof patch.hibernateAfterMinutes === 'number' &&
+      Number.isFinite(patch.hibernateAfterMinutes) &&
+      patch.hibernateAfterMinutes >= 0
+    ) {
       next.hibernateAfterMinutes = Math.floor(patch.hibernateAfterMinutes);
+    }
+    if (
+      typeof patch.trayHibernateAfterMinutes === 'number' &&
+      Number.isFinite(patch.trayHibernateAfterMinutes) &&
+      patch.trayHibernateAfterMinutes >= 0
+    ) {
+      next.trayHibernateAfterMinutes = Math.floor(patch.trayHibernateAfterMinutes);
     }
     if (typeof patch.minimizeToTray === 'boolean') {
       next.minimizeToTray = patch.minimizeToTray;
