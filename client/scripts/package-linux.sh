@@ -313,9 +313,13 @@ EOF
     chmod 0755 "${APPDIR}/AppRun"
 
     APPIMAGE_OUT="${OUT_DIR}/Bryfo-${VERSION}-linux-${APPIMAGE_ARCH}.AppImage"
-    echo "[package-linux] Creating ${APPIMAGE_OUT} (compression: gzip)"
-    ARCH="${APPIMAGE_ARCH}" APPIMAGE_EXTRACT_AND_RUN="${APPIMAGE_EXTRACT_AND_RUN:-1}" \
-      "${TOOL}" --comp gzip "${APPDIR}" "${APPIMAGE_OUT}"
+    echo "[package-linux] Creating ${APPIMAGE_OUT} (compression: zstd -> gzip fallback, never xz)"
+    if ! ARCH="${APPIMAGE_ARCH}" APPIMAGE_EXTRACT_AND_RUN="${APPIMAGE_EXTRACT_AND_RUN:-1}" \
+      "${TOOL}" --comp zstd "${APPDIR}" "${APPIMAGE_OUT}"; then
+      echo "[package-linux] zstd unavailable in appimagetool; falling back to gzip..."
+      ARCH="${APPIMAGE_ARCH}" APPIMAGE_EXTRACT_AND_RUN="${APPIMAGE_EXTRACT_AND_RUN:-1}" \
+        "${TOOL}" --comp gzip "${APPDIR}" "${APPIMAGE_OUT}"
+    fi
     chmod 0755 "${APPIMAGE_OUT}"
   else
     echo "[package-linux] Notice: appimagetool not found; skipping AppImage (pass --appimagetool or --skip-appimage)."
