@@ -46,7 +46,7 @@ String accountLocalPart(String email) {
 /// - Inline `OtpButton` pill (strictly hidden on Spam & Trash)
 /// - Custom labels capped at max 2 per row + `+N` overflow badge
 /// - Warning color ONLY for overdue `followupTriggered == true`
-/// - Mobile `Dismissible` swipe actions with haptics + undo toast
+/// - Mobile swipe-to-reveal action buttons (tap to act, single open row, undo toast)
 /// - Desktop multi-select batch toolbar & right-click context menu
 /// - Pull-to-refresh & infinite scroll pagination
 class ThreadListPane extends StatefulWidget {
@@ -113,6 +113,7 @@ class ThreadListPane extends StatefulWidget {
 
 class _ThreadListPaneState extends State<ThreadListPane> {
   final ScrollController _scrollController = ScrollController();
+  final ValueNotifier<String?> _openSwipeId = ValueNotifier<String?>(null);
   late final TextEditingController _searchController;
   late final FocusNode _searchFocus;
   bool _ownsFocusNode = false;
@@ -139,10 +140,16 @@ class _ThreadListPaneState extends State<ThreadListPane> {
         !_searchFocus.hasFocus) {
       _searchController.text = widget.state.searchQuery;
     }
+    if ((widget.state.isMultiSelecting ||
+            oldWidget.state.activeTarget != widget.state.activeTarget) &&
+        _openSwipeId.value != null) {
+      _openSwipeId.value = null;
+    }
   }
 
   @override
   void dispose() {
+    _openSwipeId.dispose();
     _searchFocus.removeListener(_onFocusChanged);
     if (_ownsFocusNode) _searchFocus.dispose();
     _searchController.dispose();
@@ -515,101 +522,121 @@ class _ThreadListPaneState extends State<ThreadListPane> {
                               ),
                             ],
                           )
-                        : ListView.separated(
-                            controller: _scrollController,
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            itemCount: threads.length + (st.loadingMore ? 1 : 0),
-                            separatorBuilder: (_, _) =>
-                                Divider(color: c.separator, height: 1),
-                            itemBuilder: (context, index) {
-                              if (index >= threads.length) {
-                                return const Padding(
-                                  padding: EdgeInsets.all(16),
-                                  child: Center(
-                                    child: SizedBox.square(
-                                      dimension: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
+                        : NotificationListener<ScrollStartNotification>(
+                            onNotification: (notification) {
+                              if (notification.dragDetails != null &&
+                                  _openSwipeId.value != null) {
+                                _openSwipeId.value = null;
+                              }
+                              return false;
+                            },
+                            child: ListView.separated(
+                              controller: _scrollController,
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              itemCount:
+                                  threads.length + (st.loadingMore ? 1 : 0),
+                              separatorBuilder: (_, _) =>
+                                  Divider(color: c.separator, height: 1),
+                              itemBuilder: (context, index) {
+                                if (index >= threads.length) {
+                                  return const Padding(
+                                    padding: EdgeInsets.all(16),
+                                    child: Center(
+                                      child: SizedBox.square(
+                                        dimension: 20,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                );
-                              }
-                              final thread = threads[index];
-                              return _ThreadListRow(
-                                key: ValueKey<String>(thread.id),
-                                thread: thread,
-                                selected: thread.id == st.selectedThreadId,
-                                multiSelected:
-                                    st.multiSelectedIds.contains(thread.id),
-                                showCheckbox: st.isMultiSelecting,
-                                showAccountBadge: widget.showAccountIndicator &&
-                                    st.accounts.length > 1,
-                                allowOtpPill: st.activeTarget.allowsOtpPill,
-                                onTap: () {
-                                  if (st.isMultiSelecting) {
-                                    widget.onToggleMultiSelect(thread.id);
-                                  } else {
-                                    widget.onSelectThread(thread.id);
-                                  }
-                                },
-                                onLongPress: () =>
-                                    widget.onToggleMultiSelect(thread.id),
-                                onToggleMultiSelect: () =>
-                                    widget.onToggleMultiSelect(thread.id),
-                                onToggleStar: () => widget.onToggleStar(
-                                  [thread.id],
-                                  !thread.isStarred,
-                                ),
-                                onOtpCopied: () {
-                                  if (thread.isUnread) {
-                                    unawaited(
-                                      widget.onMarkRead([thread.id], true),
-                                    );
-                                  }
-                                  showBryfoUndoBanner(
-                                    context,
-                                    message: s.otpCopiedToast(
-                                      thread.otpCode ?? '',
-                                    ),
-                                    onUndo: () {},
-                                    undoLabel: s.done,
-                                    duration: const Duration(seconds: 2),
                                   );
-                                },
-                                onSecondaryTapDown: (details) =>
-                                    _showContextMenu(
-                                  context,
-                                  details.globalPosition,
-                                  thread,
-                                ),
-                                swipeLeftIsTrash: st.activeTarget.isArchive,
-                                onSwipeArchive: (st.activeTarget.isTrash ||
-                                        st.activeTarget.isSpam)
-                                    ? null
-                                    : () async {
-                                        if (st.activeTarget.isArchive) {
-                                          await _runWithUndo(
+                                }
+                                final thread = threads[index];
+                                final isTrashOrSpam =
+                                    st.activeTarget.isTrash ||
+                                        st.activeTarget.isSpam;
+                                return _ThreadListRow(
+                                  key: ValueKey<String>(thread.id),
+                                  thread: thread,
+                                  openSwipeId: _openSwipeId,
+                                  selected: thread.id == st.selectedThreadId,
+                                  multiSelected:
+                                      st.multiSelectedIds.contains(thread.id),
+                                  showCheckbox: st.isMultiSelecting,
+                                  showAccountBadge:
+                                      widget.showAccountIndicator &&
+                                          st.accounts.length > 1,
+                                  allowOtpPill: st.activeTarget.allowsOtpPill,
+                                  onTap: () {
+                                    if (_openSwipeId.value != null) {
+                                      _openSwipeId.value = null;
+                                      return;
+                                    }
+                                    if (st.isMultiSelecting) {
+                                      widget.onToggleMultiSelect(thread.id);
+                                    } else {
+                                      widget.onSelectThread(thread.id);
+                                    }
+                                  },
+                                  onLongPress: () {
+                                    _openSwipeId.value = null;
+                                    widget.onToggleMultiSelect(thread.id);
+                                  },
+                                  onToggleMultiSelect: () {
+                                    _openSwipeId.value = null;
+                                    widget.onToggleMultiSelect(thread.id);
+                                  },
+                                  onToggleStar: () => widget.onToggleStar(
+                                    [thread.id],
+                                    !thread.isStarred,
+                                  ),
+                                  onOtpCopied: () {
+                                    if (thread.isUnread) {
+                                      unawaited(
+                                        widget.onMarkRead([thread.id], true),
+                                      );
+                                    }
+                                    showBryfoUndoBanner(
+                                      context,
+                                      message: s.otpCopiedToast(
+                                        thread.otpCode ?? '',
+                                      ),
+                                      onUndo: () {},
+                                      undoLabel: s.done,
+                                      duration: const Duration(seconds: 2),
+                                    );
+                                  },
+                                  onSecondaryTapDown: (details) =>
+                                      _showContextMenu(
+                                    context,
+                                    details.globalPosition,
+                                    thread,
+                                  ),
+                                  onSwipeArchive:
+                                      (isTrashOrSpam || st.activeTarget.isArchive)
+                                          ? null
+                                          : () => _runWithUndo(
+                                                context,
+                                                () => widget
+                                                    .onArchive([thread.id]),
+                                                s.threadArchivedUndo,
+                                              ),
+                                  onSwipeTrash: isTrashOrSpam
+                                      ? null
+                                      : () => _runWithUndo(
                                             context,
                                             () => widget.onTrash([thread.id]),
                                             s.threadTrashedUndo,
-                                          );
-                                        } else {
-                                          await _runWithUndo(
-                                            context,
-                                            () => widget.onArchive([thread.id]),
-                                            s.threadArchivedUndo,
-                                          );
-                                        }
-                                      },
-                                onSwipeToggleRead: () async {
-                                  await widget.onMarkRead(
-                                    [thread.id],
-                                    thread.isUnread,
-                                  );
-                                },
-                              );
-                            },
+                                          ),
+                                  onSwipeToggleRead: () async {
+                                    await widget.onMarkRead(
+                                      [thread.id],
+                                      thread.isUnread,
+                                    );
+                                  },
+                                );
+                              },
+                            ),
                           ),
                   ),
           ),
@@ -623,6 +650,7 @@ class _ThreadListRow extends StatelessWidget {
   const _ThreadListRow({
     super.key,
     required this.thread,
+    required this.openSwipeId,
     required this.selected,
     required this.multiSelected,
     required this.showCheckbox,
@@ -634,12 +662,13 @@ class _ThreadListRow extends StatelessWidget {
     required this.onToggleStar,
     required this.onOtpCopied,
     required this.onSecondaryTapDown,
-    required this.swipeLeftIsTrash,
     required this.onSwipeArchive,
+    required this.onSwipeTrash,
     required this.onSwipeToggleRead,
   });
 
   final ThreadSummary thread;
+  final ValueNotifier<String?> openSwipeId;
   final bool selected;
   final bool multiSelected;
   final bool showCheckbox;
@@ -651,8 +680,8 @@ class _ThreadListRow extends StatelessWidget {
   final VoidCallback onToggleStar;
   final VoidCallback onOtpCopied;
   final GestureTapDownCallback onSecondaryTapDown;
-  final bool swipeLeftIsTrash;
   final Future<void> Function()? onSwipeArchive;
+  final Future<void> Function()? onSwipeTrash;
   final Future<void> Function() onSwipeToggleRead;
 
   @override
@@ -918,63 +947,97 @@ class _ThreadListRow extends StatelessWidget {
       return rowContent;
     }
 
+    final rightActions = <_SwipeAction>[
+      if (onSwipeArchive != null)
+        _SwipeAction(
+          icon: Icons.archive_outlined,
+          label: s.archive,
+          semanticsLabel: s.archive,
+          backgroundColor: c.accent,
+          foregroundColor: c.accentForeground,
+          onPressed: onSwipeArchive!,
+        ),
+      if (onSwipeTrash != null)
+        _SwipeAction(
+          icon: Icons.delete_outline_rounded,
+          label: s.delete,
+          semanticsLabel: s.moveToTrash,
+          backgroundColor: c.danger,
+          foregroundColor: c.dangerForeground,
+          onPressed: onSwipeTrash!,
+        ),
+    ];
+
+    final leftActions = <_SwipeAction>[
+      _SwipeAction(
+        icon: thread.isUnread
+            ? Icons.mark_email_read_outlined
+            : Icons.mark_email_unread_outlined,
+        label: s.isZh
+            ? (thread.isUnread ? '标为已读' : '标为未读')
+            : (thread.isUnread ? 'Read' : 'Unread'),
+        semanticsLabel: thread.isUnread ? s.markRead : s.markUnread,
+        backgroundColor: c.accent,
+        foregroundColor: c.accentForeground,
+        onPressed: onSwipeToggleRead,
+      ),
+    ];
+
     return _SwipeableThreadRow(
       key: ValueKey<String>('swipe_${thread.id}'),
-      onSwipeLeft: onSwipeArchive,
-      onSwipeRight: onSwipeToggleRead,
-      leftIcon: swipeLeftIsTrash
-          ? Icons.delete_outline_rounded
-          : Icons.archive_outlined,
-      leftLabel: swipeLeftIsTrash ? s.moveToTrash : s.archive,
-      leftArmedColor: swipeLeftIsTrash ? c.danger : c.accent,
-      leftArmedForeground: swipeLeftIsTrash ? c.dangerForeground : c.accentForeground,
-      rightIcon: thread.isUnread
-          ? Icons.mark_email_read_outlined
-          : Icons.mark_email_unread_outlined,
-      rightLabel: thread.isUnread ? s.markRead : s.markUnread,
-      rightArmedColor: c.accent,
-      rightArmedForeground: c.accentForeground,
+      rowId: thread.id,
+      openRowId: openSwipeId,
+      rightActions: rightActions,
+      leftActions: leftActions,
       child: rowContent,
     );
   }
 }
 
-/// Intentional swipe-to-act container replacing Flutter's hair-trigger [Dismissible].
+class _SwipeAction {
+  const _SwipeAction({
+    required this.icon,
+    required this.label,
+    required this.semanticsLabel,
+    required this.backgroundColor,
+    required this.foregroundColor,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String label;
+  final String semanticsLabel;
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final Future<void> Function() onPressed;
+}
+
+/// Swipe-to-reveal action drawer replacing auto-dismissing swipes.
 ///
-/// Guards against accidental mobile triggers:
-/// 1. Ignores drags starting within 36px of the left/right viewport edges so OS
-///    edge-back gestures and drawer drags never misfire mail actions.
-/// 2. Requires a 24px horizontal deadzone before the row begins moving.
-/// 3. Commits strictly on deliberate drag distance (`>= max(120px, 42% width)`),
-///    never on fast diagonal scroll flicks (zero fling-velocity trigger).
-/// 4. Provides a clear haptic + visual detent when crossing the commit threshold.
+/// Behavior:
+/// 1. Swiping left reveals right-side action buttons (Archive / Delete); swiping
+///    right reveals left-side actions (Read / Unread) and snaps open so buttons
+///    stay visible until the user explicitly taps one.
+/// 2. Never executes any destructive or state-changing action on drag release.
+/// 3. Ignores drags starting within 36px of the left/right screen edges (when
+///    closed) so Android system edge-back & drawer gestures never collide.
+/// 4. Coordinates via [openRowId] so at most one row stays open at a time and
+///    scrolling or tapping elsewhere smoothly closes any open drawer.
 class _SwipeableThreadRow extends StatefulWidget {
   const _SwipeableThreadRow({
     super.key,
+    required this.rowId,
+    required this.openRowId,
     required this.child,
-    required this.leftIcon,
-    required this.leftLabel,
-    required this.leftArmedColor,
-    required this.leftArmedForeground,
-    required this.rightIcon,
-    required this.rightLabel,
-    required this.rightArmedColor,
-    required this.rightArmedForeground,
-    this.onSwipeLeft,
-    this.onSwipeRight,
+    required this.rightActions,
+    required this.leftActions,
   });
 
+  final String rowId;
+  final ValueNotifier<String?> openRowId;
   final Widget child;
-  final IconData leftIcon;
-  final String leftLabel;
-  final Color leftArmedColor;
-  final Color leftArmedForeground;
-  final IconData rightIcon;
-  final String rightLabel;
-  final Color rightArmedColor;
-  final Color rightArmedForeground;
-  final Future<void> Function()? onSwipeLeft;
-  final Future<void> Function()? onSwipeRight;
+  final List<_SwipeAction> rightActions;
+  final List<_SwipeAction> leftActions;
 
   @override
   State<_SwipeableThreadRow> createState() => _SwipeableThreadRowState();
@@ -983,119 +1046,168 @@ class _SwipeableThreadRow extends StatefulWidget {
 class _SwipeableThreadRowState extends State<_SwipeableThreadRow>
     with SingleTickerProviderStateMixin {
   static const double _kEdgeGuardPx = 36.0;
-  static const double _kDeadzonePx = 24.0;
-  static const double _kMinCommitPx = 120.0;
-  static const double _kCommitFraction = 0.42;
+  static const double _kDeadzonePx = 14.0;
+  static const double _kActionWidthPx = 76.0;
+  static const double _kSingleLeftActionWidthPx = 84.0;
+  static const double _kMaxRubberBandPx = 28.0;
 
   late final AnimationController _snapController;
   Animation<double>? _snapAnimation;
 
-  double _rawDx = 0.0;
   double _visualOffset = 0.0;
-  double _rowWidth = 360.0;
+  double _dragStartOffset = 0.0;
+  double _dragAccumulatedDx = 0.0;
   bool _ignoredGesture = false;
-  bool _armed = false;
+  bool _isDragging = false;
+
+  double get _rightTrayWidth => widget.rightActions.length * _kActionWidthPx;
+  double get _leftTrayWidth => widget.leftActions.isEmpty
+      ? 0.0
+      : (widget.leftActions.length == 1
+          ? _kSingleLeftActionWidthPx
+          : widget.leftActions.length * _kActionWidthPx);
+
+  bool get _isOpen => _visualOffset.abs() > 1.0 && !_isDragging;
 
   @override
   void initState() {
     super.initState();
     _snapController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 200),
+      duration: const Duration(milliseconds: 210),
     )..addListener(() {
         final anim = _snapAnimation;
         if (anim != null && mounted) {
           setState(() => _visualOffset = anim.value);
         }
       });
+    widget.openRowId.addListener(_onExternalOpenChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SwipeableThreadRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.openRowId != widget.openRowId) {
+      oldWidget.openRowId.removeListener(_onExternalOpenChanged);
+      widget.openRowId.addListener(_onExternalOpenChanged);
+    }
+    // Clamp if actions changed (e.g., folder switched while open).
+    if (_visualOffset < -_rightTrayWidth && !_isDragging) {
+      _animateTo(_rightTrayWidth > 0 ? -_rightTrayWidth : 0.0);
+    } else if (_visualOffset > _leftTrayWidth && !_isDragging) {
+      _animateTo(_leftTrayWidth > 0 ? _leftTrayWidth : 0.0);
+    }
   }
 
   @override
   void dispose() {
+    widget.openRowId.removeListener(_onExternalOpenChanged);
+    if (widget.openRowId.value == widget.rowId) {
+      widget.openRowId.value = null;
+    }
     _snapController.dispose();
     super.dispose();
   }
 
-  double get _commitThreshold =>
-      math.max(_kMinCommitPx, _rowWidth * _kCommitFraction);
+  void _onExternalOpenChanged() {
+    if (!mounted) return;
+    if (widget.openRowId.value != widget.rowId &&
+        (_visualOffset.abs() > 0.5 || _snapController.isAnimating)) {
+      _animateTo(0.0);
+    }
+  }
 
-  void _animateBackToZero() {
+  void _animateTo(double target) {
     final start = _visualOffset;
-    if (start == 0.0) return;
-    _snapAnimation = Tween<double>(begin: start, end: 0.0).animate(
+    if ((start - target).abs() < 0.5) {
+      if (_visualOffset != target && mounted) {
+        setState(() => _visualOffset = target);
+      }
+      return;
+    }
+    _snapAnimation = Tween<double>(begin: start, end: target).animate(
       CurvedAnimation(parent: _snapController, curve: Curves.easeOutCubic),
     );
     _snapController.forward(from: 0.0);
+  }
+
+  void _close() {
+    if (widget.openRowId.value == widget.rowId) {
+      widget.openRowId.value = null;
+    }
+    _animateTo(0.0);
+  }
+
+  void _invokeAction(_SwipeAction action) {
+    HapticFeedback.lightImpact();
+    _close();
+    unawaited(action.onPressed());
   }
 
   void _handleDragStart(DragStartDetails details) {
     _snapController.stop();
     final screenWidth = MediaQuery.sizeOf(context).width;
     final gx = details.globalPosition.dx;
-    _ignoredGesture =
-        gx < _kEdgeGuardPx || gx > (screenWidth - _kEdgeGuardPx);
-    _rawDx = 0.0;
-    _armed = false;
+    final startingClosed = _visualOffset.abs() < 1.0;
+    _ignoredGesture = startingClosed &&
+        (gx < _kEdgeGuardPx || gx > (screenWidth - _kEdgeGuardPx));
+    _dragStartOffset = _visualOffset;
+    _dragAccumulatedDx = 0.0;
+    if (!_ignoredGesture) {
+      setState(() => _isDragging = true);
+    }
   }
 
   void _handleDragUpdate(DragUpdateDetails details) {
     if (_ignoredGesture) return;
-    _rawDx += details.delta.dx;
+    _dragAccumulatedDx += details.delta.dx;
 
-    final absRaw = _rawDx.abs();
-    if (absRaw <= _kDeadzonePx) {
-      if (_visualOffset != 0.0 || _armed) {
-        setState(() {
-          _visualOffset = 0.0;
-          _armed = false;
-        });
+    double rawTarget;
+    if (_dragStartOffset.abs() < 1.0) {
+      // Require an intentional horizontal deadzone when starting from closed.
+      if (_dragAccumulatedDx.abs() <= _kDeadzonePx) {
+        if (_visualOffset != 0.0) {
+          setState(() => _visualOffset = 0.0);
+        }
+        return;
       }
-      return;
+      rawTarget = _dragAccumulatedDx > 0
+          ? _dragAccumulatedDx - _kDeadzonePx
+          : _dragAccumulatedDx + _kDeadzonePx;
+    } else {
+      rawTarget = _dragStartOffset + _dragAccumulatedDx;
     }
 
-    final isLeft = _rawDx < 0;
-    if (isLeft && widget.onSwipeLeft == null) {
-      if (_visualOffset != 0.0) {
-        setState(() {
-          _visualOffset = 0.0;
-          _armed = false;
-        });
-      }
-      return;
-    }
-    if (!isLeft && widget.onSwipeRight == null) {
-      if (_visualOffset != 0.0) {
-        setState(() {
-          _visualOffset = 0.0;
-          _armed = false;
-        });
-      }
-      return;
-    }
-
-    final effectiveAbs = absRaw - _kDeadzonePx;
-    final threshold = _commitThreshold;
-    final nextArmed = effectiveAbs >= threshold;
-    if (nextArmed != _armed) {
-      if (nextArmed) {
-        HapticFeedback.mediumImpact();
+    // Enforce available directions & soft rubber-band resistance past tray width.
+    double clamped;
+    if (rawTarget < 0) {
+      if (_rightTrayWidth <= 0) {
+        clamped = 0.0;
+      } else if (-rawTarget <= _rightTrayWidth) {
+        clamped = rawTarget;
       } else {
-        HapticFeedback.selectionClick();
+        final extra = (-rawTarget - _rightTrayWidth) * 0.22;
+        clamped = -(_rightTrayWidth + math.min(extra, _kMaxRubberBandPx));
       }
+    } else if (rawTarget > 0) {
+      if (_leftTrayWidth <= 0) {
+        clamped = 0.0;
+      } else if (rawTarget <= _leftTrayWidth) {
+        clamped = rawTarget;
+      } else {
+        final extra = (rawTarget - _leftTrayWidth) * 0.22;
+        clamped = _leftTrayWidth + math.min(extra, _kMaxRubberBandPx);
+      }
+    } else {
+      clamped = 0.0;
     }
 
-    // Soft rubber-band resistance beyond the commit threshold.
-    final dampedAbs = effectiveAbs <= threshold
-        ? effectiveAbs * 0.85
-        : (threshold * 0.85) + (effectiveAbs - threshold) * 0.28;
-    final maxVisual = math.min(_rowWidth * 0.55, threshold + 40.0);
-    final nextOffset =
-        (isLeft ? -1.0 : 1.0) * math.min(dampedAbs, maxVisual);
-
-    setState(() {
-      _armed = nextArmed;
-      _visualOffset = nextOffset;
-    });
+    if (clamped.abs() > 1.0 && widget.openRowId.value != widget.rowId) {
+      widget.openRowId.value = widget.rowId;
+    }
+    if (clamped != _visualOffset) {
+      setState(() => _visualOffset = clamped);
+    }
   }
 
   void _handleDragEnd(DragEndDetails details) {
@@ -1103,113 +1215,167 @@ class _SwipeableThreadRowState extends State<_SwipeableThreadRow>
       _ignoredGesture = false;
       return;
     }
-    // Deliberately ignore `details.primaryVelocity`: only commit when the user
-    // dragged past the commit threshold and released while armed.
-    final shouldCommit = _armed;
-    final isLeft = _rawDx < 0;
-    _rawDx = 0.0;
-    _armed = false;
-    _animateBackToZero();
+    final velocity = details.primaryVelocity ?? 0.0;
+    final wasClosed = _dragStartOffset.abs() < 1.0;
+    double target = 0.0;
 
-    if (!shouldCommit) return;
-    if (isLeft) {
-      final cb = widget.onSwipeLeft;
-      if (cb != null) unawaited(cb());
-    } else {
-      final cb = widget.onSwipeRight;
-      if (cb != null) unawaited(cb());
+    if (_visualOffset < 0 && _rightTrayWidth > 0) {
+      final flickClosing = !wasClosed && velocity > 300;
+      final shouldOpen = !flickClosing &&
+          ((-_visualOffset >= _rightTrayWidth * 0.42) ||
+              (velocity < -450 && -_visualOffset >= 24.0));
+      target = shouldOpen ? -_rightTrayWidth : 0.0;
+    } else if (_visualOffset > 0 && _leftTrayWidth > 0) {
+      final flickClosing = !wasClosed && velocity < -300;
+      final shouldOpen = !flickClosing &&
+          ((_visualOffset >= _leftTrayWidth * 0.42) ||
+              (velocity > 450 && _visualOffset >= 24.0));
+      target = shouldOpen ? _leftTrayWidth : 0.0;
     }
+
+    setState(() => _isDragging = false);
+    if (target != 0.0) {
+      if (wasClosed) {
+        HapticFeedback.selectionClick();
+      }
+      widget.openRowId.value = widget.rowId;
+    } else if (widget.openRowId.value == widget.rowId) {
+      widget.openRowId.value = null;
+    }
+    _animateTo(target);
   }
 
   void _handleDragCancel() {
     _ignoredGesture = false;
-    _rawDx = 0.0;
-    _armed = false;
-    _animateBackToZero();
+    setState(() => _isDragging = false);
+    final double target;
+    if (_visualOffset < -_rightTrayWidth * 0.5 && _rightTrayWidth > 0) {
+      target = -_rightTrayWidth;
+    } else if (_visualOffset > _leftTrayWidth * 0.5 && _leftTrayWidth > 0) {
+      target = _leftTrayWidth;
+    } else {
+      target = 0.0;
+      if (widget.openRowId.value == widget.rowId) {
+        widget.openRowId.value = null;
+      }
+    }
+    _animateTo(target);
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.bryfo;
-    final isSwiping = _visualOffset.abs() > 0.5;
-    final isLeft = _visualOffset < 0;
+    final showRightTray = _visualOffset < -0.5 && _rightTrayWidth > 0;
+    final showLeftTray = _visualOffset > 0.5 && _leftTrayWidth > 0;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth.isFinite && constraints.maxWidth > 0) {
-          _rowWidth = constraints.maxWidth;
-        }
-
-        final bgColor = _armed
-            ? (isLeft ? widget.leftArmedColor : widget.rightArmedColor)
-            : c.surfaceTertiary;
-        final fgColor = _armed
-            ? (isLeft
-                ? widget.leftArmedForeground
-                : widget.rightArmedForeground)
-            : c.muted;
-
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onHorizontalDragStart: _handleDragStart,
-          onHorizontalDragUpdate: _handleDragUpdate,
-          onHorizontalDragEnd: _handleDragEnd,
-          onHorizontalDragCancel: _handleDragCancel,
-          child: Stack(
-            children: [
-              if (isSwiping)
-                Positioned.fill(
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 120),
-                    color: bgColor,
-                    alignment:
-                        isLeft ? Alignment.centerRight : Alignment.centerLeft,
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: AnimatedScale(
-                      scale: _armed ? 1.08 : 0.94,
-                      duration: const Duration(milliseconds: 120),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (!isLeft) ...[
-                            Icon(widget.rightIcon, color: fgColor, size: 19),
-                            const SizedBox(width: 6),
-                            Text(
-                              widget.rightLabel,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: fgColor,
-                              ),
-                            ),
-                          ] else ...[
-                            Text(
-                              widget.leftLabel,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: fgColor,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Icon(widget.leftIcon, color: fgColor, size: 19),
-                          ],
-                        ],
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onHorizontalDragStart: _handleDragStart,
+      onHorizontalDragUpdate: _handleDragUpdate,
+      onHorizontalDragEnd: _handleDragEnd,
+      onHorizontalDragCancel: _handleDragCancel,
+      child: ClipRect(
+        child: Stack(
+          children: [
+            if (showRightTray)
+              Positioned(
+                right: 0,
+                top: 0,
+                bottom: 0,
+                width: math.max(_rightTrayWidth, -_visualOffset),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final action in widget.rightActions)
+                      Expanded(
+                        child: _SwipeActionButton(
+                          action: action,
+                          onTap: () => _invokeAction(action),
+                        ),
                       ),
-                    ),
-                  ),
-                ),
-              Transform.translate(
-                offset: Offset(_visualOffset, 0),
-                child: ColoredBox(
-                  color: c.surface,
-                  child: widget.child,
+                  ],
                 ),
               ),
-            ],
+            if (showLeftTray)
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: math.max(_leftTrayWidth, _visualOffset),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final action in widget.leftActions)
+                      Expanded(
+                        child: _SwipeActionButton(
+                          action: action,
+                          onTap: () => _invokeAction(action),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            Transform.translate(
+              offset: Offset(_visualOffset, 0),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _isOpen ? _close : null,
+                child: AbsorbPointer(
+                  absorbing: _isOpen || _isDragging,
+                  child: ColoredBox(
+                    color: c.surface,
+                    child: widget.child,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SwipeActionButton extends StatelessWidget {
+  const _SwipeActionButton({
+    required this.action,
+    required this.onTap,
+  });
+
+  final _SwipeAction action;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: action.semanticsLabel,
+      child: Material(
+        color: action.backgroundColor,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(action.icon, color: action.foregroundColor, size: 20),
+                const SizedBox(height: 4),
+                Text(
+                  action.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: BryfoTypography.minFontSize,
+                    fontWeight: FontWeight.w600,
+                    color: action.foregroundColor,
+                  ),
+                ),
+              ],
+            ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

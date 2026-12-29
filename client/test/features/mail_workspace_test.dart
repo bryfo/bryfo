@@ -312,81 +312,131 @@ void main() {
       expect(find.text('work'), findsOneWidget);
     });
 
-    testWidgets('supports horizontal swipe gestures to archive and toggle read', (tester) async {
-      final archived = <List<String>>[];
-      final markedRead = <(List<String>, bool)>[];
-      final thread = _sampleThread(id: 't-swipe', unreadCount: 1);
+    testWidgets(
+      'swipe reveals persistent action buttons without auto-executing until tapped',
+      (tester) async {
+        final archived = <List<String>>[];
+        final trashed = <List<String>>[];
+        final markedRead = <(List<String>, bool)>[];
+        final opened = <String>[];
+        final threadA = _sampleThread(id: 't-swipe-a', unreadCount: 1);
+        final threadB = ThreadSummary(
+          id: 't-swipe-b',
+          accountId: 'acc-1',
+          accountEmail: 'work@example.com',
+          accountName: 'Work',
+          accountColor: '#2563EB',
+          subject: 'Second Thread',
+          snippet: 'Another message in inbox',
+          primarySender: 'Bob',
+          participants: const [Address(name: 'Bob', email: 'bob@example.com')],
+          messageCount: 1,
+          unreadCount: 0,
+          isStarred: false,
+          hasAttachments: false,
+          primaryRole: 'inbox',
+          lastMessageAt: '2026-12-28T09:00:00Z',
+        );
 
-      await tester.pumpWidget(
-        _wrapTestApp(
-          SizedBox(
-            width: 380,
-            height: 400,
-            child: ThreadListPane(
-              state: MailWorkspaceState(
-                activeTarget: const MailNavTarget.inbox(),
-                threads: [thread],
+        await tester.pumpWidget(
+          _wrapTestApp(
+            SizedBox(
+              width: 380,
+              height: 400,
+              child: ThreadListPane(
+                state: MailWorkspaceState(
+                  activeTarget: const MailNavTarget.inbox(),
+                  threads: [threadA, threadB],
+                ),
+                onSelectThread: opened.add,
+                onToggleMultiSelect: (_) {},
+                onSelectAllVisible: () {},
+                onClearMultiSelect: () {},
+                onSearchChanged: (_) {},
+                onSearchSubmitted: () {},
+                onToggleSemanticSearch: () {},
+                onToggleQuickFilter: ({
+                  unreadOnly,
+                  hasAttachment,
+                  starredOnly,
+                }) {},
+                onClearQuickFilters: () {},
+                onSelectCategory: (_) {},
+                onRefresh: () async {},
+                onLoadMore: () async {},
+                onArchive: (ids) async {
+                  archived.add(ids);
+                  return () {};
+                },
+                onTrash: (ids) async {
+                  trashed.add(ids);
+                  return () {};
+                },
+                onMarkRead: (ids, read) async {
+                  markedRead.add((ids, read));
+                  return null;
+                },
+                onToggleStar: (_, _) async => null,
+                onMarkSpam: (_, {notSpam = false}) async => null,
               ),
-              onSelectThread: (_) {},
-              onToggleMultiSelect: (_) {},
-              onSelectAllVisible: () {},
-              onClearMultiSelect: () {},
-              onSearchChanged: (_) {},
-              onSearchSubmitted: () {},
-              onToggleSemanticSearch: () {},
-              onToggleQuickFilter: ({unreadOnly, hasAttachment, starredOnly}) {},
-              onClearQuickFilters: () {},
-              onSelectCategory: (_) {},
-              onRefresh: () async {},
-              onLoadMore: () async {},
-              onArchive: (ids) async {
-                archived.add(ids);
-                return () {};
-              },
-              onTrash: (_) async => null,
-              onMarkRead: (ids, read) async {
-                markedRead.add((ids, read));
-                return null;
-              },
-              onToggleStar: (_, _) async => null,
-              onMarkSpam: (_, {notSpam = false}) async => null,
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      // Short accidental flick (< 42% width) must NOT trigger archive or read
-      await tester.fling(
-        find.text('Quarterly Update'),
-        const Offset(-95, 0),
-        1800,
-      );
-      await tester.pumpAndSettle();
-      expect(archived, isEmpty);
-      expect(markedRead, isEmpty);
+        // Edge-back gesture starting within 36px of viewport edge must be ignored.
+        final rowCenterY = tester.getCenter(find.text('Quarterly Update')).dy;
+        await tester.dragFrom(Offset(12, rowCenterY), const Offset(220, 0));
+        await tester.pumpAndSettle();
+        expect(find.text('Read'), findsNothing);
+        expect(archived, isEmpty);
+        expect(markedRead, isEmpty);
 
-      // Edge-back gesture starting within 36px of viewport edge must be ignored
-      final rowCenterY = tester.getCenter(find.text('Quarterly Update')).dy;
-      await tester.dragFrom(Offset(12, rowCenterY), const Offset(280, 0));
-      await tester.pumpAndSettle();
-      expect(archived, isEmpty);
-      expect(markedRead, isEmpty);
+        // Left swipe reveals Archive & Delete buttons and NEVER auto-executes.
+        await tester.drag(find.text('Quarterly Update'), const Offset(-160, 0));
+        await tester.pumpAndSettle();
+        expect(find.text('Archive'), findsOneWidget);
+        expect(find.text('Delete'), findsOneWidget);
+        expect(archived, isEmpty);
+        expect(trashed, isEmpty);
 
-      // Deliberate left swipe past 42% threshold -> Archive
-      await tester.drag(find.text('Quarterly Update'), const Offset(-260, 0));
-      await tester.pumpAndSettle();
-      expect(archived, [
-        ['t-swipe'],
-      ]);
+        // Tapping another row closes the open swipe drawer instead of opening it.
+        await tester.tap(find.text('Second Thread'));
+        await tester.pumpAndSettle();
+        expect(find.text('Archive'), findsNothing);
+        expect(opened, isEmpty);
 
-      // Deliberate right swipe past 42% threshold -> Toggle Read
-      await tester.drag(find.text('Quarterly Update'), const Offset(260, 0));
-      await tester.pumpAndSettle();
-      expect(markedRead, hasLength(1));
-      expect(markedRead.single.$1, ['t-swipe']);
-      expect(markedRead.single.$2, isTrue);
-    });
+        // Left swipe again and explicitly tap Archive.
+        await tester.drag(find.text('Quarterly Update'), const Offset(-160, 0));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Archive'));
+        await tester.pumpAndSettle();
+        expect(archived, [
+          ['t-swipe-a'],
+        ]);
+        expect(find.text('Archive'), findsNothing);
+
+        // Left swipe and explicitly tap Delete.
+        await tester.drag(find.text('Quarterly Update'), const Offset(-160, 0));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete'));
+        await tester.pumpAndSettle();
+        expect(trashed, [
+          ['t-swipe-a'],
+        ]);
+
+        // Right swipe reveals Read button without auto-executing until tapped.
+        await tester.drag(find.text('Quarterly Update'), const Offset(120, 0));
+        await tester.pumpAndSettle();
+        expect(find.text('Read'), findsOneWidget);
+        expect(markedRead, isEmpty);
+        await tester.tap(find.text('Read'));
+        await tester.pumpAndSettle();
+        expect(markedRead, hasLength(1));
+        expect(markedRead.single.$1, ['t-swipe-a']);
+        expect(markedRead.single.$2, isTrue);
+      },
+    );
   });
 
   group('MailController undo batch contract', () {
