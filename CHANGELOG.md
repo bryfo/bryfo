@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-29
+
+### Added
+- **In-App Auto-Update Download, SHA-256 Verification & Native Installation (`client/`)**:
+  - **Android**: Added ABI-aware APK selection (`arm64-v8a` vs `universal`), scoped `FileProvider` (`cache-path bryfo-updates/` only), `REQUEST_INSTALL_PACKAGES` permission prompt with automatic resume upon returning from Android Settings, and native installer handoff via `dev.bryfo.mobile/updater`.
+  - **Desktop (Linux, Windows, macOS)**: Added atomic in-place Linux `$APPIMAGE` replacement with graceful local Go sidecar shutdown and detached relaunch, Linux `.deb`/`.tar.gz` handoff, Windows Inno Setup `setup.exe` launch after cleanly stopping the local sidecar (plus Explorer reveal for portable builds), macOS Universal `.dmg` mount/open, and iOS release-page fallback.
+  - **Security & UX**: Enforced a strict HTTPS GitHub Releases origin allowlist and fail-closed streaming SHA-256 verification against `SHA256SUMS-android.txt` / `SHA256SUMS-desktop.txt`, added silent startup checks (12-hour throttle, persisted `autoCheckUpdates` toggle and `skippedUpdateVersion`), live progress/speed/cancel `AppUpdateDialog`, and an inline update status card in Client Settings.
+
+### Changed
+- **Swipe-to-Reveal Persistent Action Buttons (`client/lib/features/mail/widgets/thread_list_pane.dart`)**: Replaced auto-executing horizontal swipes with a native reveal-on-swipe action tray (`Archive` + `Delete` on left swipe; `Mark Read` / `Mark Unread` on right swipe) that stays open until explicitly tapped, enforcing single-open-row coordination across scroll, folder switch, multi-select, and row taps while preserving the 36px screen-edge back-gesture guard.
+
 ## [0.4.1] - 2026-12-29
 
 ### Fixed
