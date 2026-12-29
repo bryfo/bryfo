@@ -11,30 +11,51 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showBryfoUndoBanner(
   String? undoLabel,
   Duration duration = const Duration(seconds: 5),
 }) {
-  final c = context.bryfo;
-  final s = AppStrings.maybeOf(context);
-  final messenger = ScaffoldMessenger.of(context);
+  return showBryfoUndoBannerOnMessenger(
+    ScaffoldMessenger.of(context),
+    colors: context.bryfo,
+    strings: AppStrings.maybeOf(context),
+    message: message,
+    onUndo: onUndo,
+    undoLabel: undoLabel,
+    duration: duration,
+  );
+}
+
+/// Displays a floating undo banner directly on a pre-captured [ScaffoldMessengerState],
+/// useful when the triggering widget may unmount immediately after an optimistic mutation
+/// (e.g. archiving a thread from mobile reading view).
+ScaffoldFeatureController<SnackBar, SnackBarClosedReason>
+    showBryfoUndoBannerOnMessenger(
+  ScaffoldMessengerState messenger, {
+  required BryfoColors colors,
+  required AppStrings strings,
+  required String message,
+  required VoidCallback onUndo,
+  String? undoLabel,
+  Duration duration = const Duration(seconds: 5),
+}) {
   messenger.hideCurrentSnackBar();
 
   return messenger.showSnackBar(
     SnackBar(
       duration: duration,
       behavior: SnackBarBehavior.floating,
-      elevation: c.useHardShadow ? 0 : 4,
-      backgroundColor: c.overlay,
+      elevation: colors.useHardShadow ? 0 : 4,
+      backgroundColor: colors.overlay,
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(c.radius),
-        side: BorderSide(color: c.border, width: c.borderWidth),
+        borderRadius: BorderRadius.circular(colors.radius),
+        side: BorderSide(color: colors.border, width: colors.borderWidth),
       ),
       content: Text(
         message,
-        style: TextStyle(fontSize: 13, color: c.foreground),
+        style: TextStyle(fontSize: 13, color: colors.foreground),
       ),
       action: SnackBarAction(
-        label: undoLabel ?? s.undo,
-        textColor: c.accentSoftForeground,
+        label: undoLabel ?? strings.undo,
+        textColor: colors.accentSoftForeground,
         onPressed: onUndo,
       ),
     ),

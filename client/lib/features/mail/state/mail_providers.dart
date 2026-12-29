@@ -836,6 +836,15 @@ class MailController extends Notifier<MailWorkspaceState> {
     }
   }
 
+  /// Maps the active view to the canonical backend `PATCH /threads/batch`
+  /// restore action (`inbox`, `archive`, `spam`, `trash`).
+  String _restoreActionForTarget(MailNavTarget target) {
+    if (target.isArchive) return 'archive';
+    if (target.isSpam) return 'spam';
+    if (target.isTrash) return 'trash';
+    return 'inbox';
+  }
+
   Future<VoidCallback?> _removeAndBatch(
     List<String> threadIds, {
     required String action,
@@ -845,6 +854,7 @@ class MailController extends Notifier<MailWorkspaceState> {
     if (ids.isEmpty) return null;
     final idSet = ids.toSet();
 
+    final originTarget = state.activeTarget;
     final prevThreads = state.threads;
     final prevSelected = state.selectedThreadId;
     final prevActive = state.activeThread;
@@ -868,11 +878,24 @@ class MailController extends Notifier<MailWorkspaceState> {
     try {
       await api.batchUpdateThreads(threadIds: ids, action: action);
       unawaited(_refreshUnreadOnly());
-      return () async {
-        try {
-          await api.batchUpdateThreads(threadIds: ids, action: undoAction);
-          await _silentRefreshListAndUnread();
-        } catch (_) {}
+      return () {
+        // Optimistically restore removed rows right away if still in the same view.
+        if (state.activeTarget == originTarget) {
+          state = state.copyWith(
+            threads: prevThreads,
+            selectedThreadId: prevSelected,
+            activeThread: prevActive,
+          );
+        }
+        unawaited(() async {
+          try {
+            await api.batchUpdateThreads(threadIds: ids, action: undoAction);
+          } catch (_) {
+            // Reconcile truth from server below if undo failed.
+          } finally {
+            await _silentRefreshListAndUnread();
+          }
+        }());
       };
     } catch (_) {
       state = state.copyWith(
@@ -887,20 +910,20 @@ class MailController extends Notifier<MailWorkspaceState> {
   Future<VoidCallback?> archiveThreads(List<String> ids) => _removeAndBatch(
         ids,
         action: 'archive',
-        undoAction: 'unarchive',
+        undoAction: _restoreActionForTarget(state.activeTarget),
       );
 
   Future<VoidCallback?> trashThreads(List<String> ids) => _removeAndBatch(
         ids,
         action: 'trash',
-        undoAction: 'untrash',
+        undoAction: _restoreActionForTarget(state.activeTarget),
       );
 
   Future<VoidCallback?> markSpam(List<String> ids, {bool notSpam = false}) =>
       _removeAndBatch(
         ids,
-        action: notSpam ? 'not_spam' : 'spam',
-        undoAction: notSpam ? 'spam' : 'not_spam',
+        action: notSpam ? 'inbox' : 'spam',
+        undoAction: notSpam ? 'spam' : _restoreActionForTarget(state.activeTarget),
       );
 
   Future<bool> deleteThreadPermanent(String threadId) async {
@@ -936,6 +959,7 @@ class MailController extends Notifier<MailWorkspaceState> {
   Future<VoidCallback?> snoozeThread(String threadId, DateTime? until) async {
     final api = _api;
     if (api == null) return null;
+    final originTarget = state.activeTarget;
     final untilIso = until?.toUtc().toIso8601String();
     final prevList = state.threads;
     final prevSelected = state.selectedThreadId;
@@ -959,11 +983,23 @@ class MailController extends Notifier<MailWorkspaceState> {
     try {
       await api.snoozeThread(threadId, untilIso);
       unawaited(_refreshUnreadOnly());
-      return () async {
-        try {
-          await api.snoozeThread(threadId, null);
-          await _silentRefreshListAndUnread();
-        } catch (_) {}
+      return () {
+        if (state.activeTarget == originTarget) {
+          state = state.copyWith(
+            threads: prevList,
+            selectedThreadId: prevSelected,
+            activeThread: prevActive,
+          );
+        }
+        unawaited(() async {
+          try {
+            await api.snoozeThread(threadId, null);
+          } catch (_) {
+            // Reconcile below.
+          } finally {
+            await _silentRefreshListAndUnread();
+          }
+        }());
       };
     } catch (_) {
       state = state.copyWith(

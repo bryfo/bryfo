@@ -81,6 +81,7 @@ class MailNavTarget {
       };
 
   bool get isInbox => kind == MailNavTargetKind.inbox;
+  bool get isArchive => kind == MailNavTargetKind.archive;
   bool get isSpam => kind == MailNavTargetKind.spam;
   bool get isTrash => kind == MailNavTargetKind.trash;
   bool get isDrafts => kind == MailNavTargetKind.drafts;

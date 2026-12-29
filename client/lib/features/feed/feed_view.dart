@@ -153,7 +153,7 @@ class _FeedViewState extends ConsumerState<FeedView> {
     try {
       await api.batchUpdateThreads(
         threadIds: <String>[item.threadId],
-        action: nextRead ? 'read' : 'unread',
+        action: nextRead ? 'mark_read' : 'mark_unread',
       );
       if (!mounted) return;
       setState(() {
@@ -186,22 +186,32 @@ class _FeedViewState extends ConsumerState<FeedView> {
         action: 'archive',
       );
       if (!mounted) return;
+      final removedIndex = _items.indexWhere((e) => e.threadId == item.threadId);
       setState(() => _items.removeWhere((e) => e.threadId == item.threadId));
       showBryfoUndoBanner(
         context,
         message: s.threadArchivedUndo,
         onUndo: () {
+          if (mounted && !_items.any((e) => e.threadId == item.threadId)) {
+            setState(() {
+              final insertAt = removedIndex >= 0 && removedIndex <= _items.length
+                  ? removedIndex
+                  : 0;
+              _items.insert(insertAt, item);
+            });
+          }
           unawaited(() async {
             try {
               await api.batchUpdateThreads(
                 threadIds: <String>[item.threadId],
-                action: 'unarchive',
+                action: 'inbox',
               );
+            } catch (_) {
+              // Re-sync below on failure.
+            } finally {
               if (mounted) {
                 unawaited(_load(reset: true));
               }
-            } catch (_) {
-              // Ignore undo failure.
             }
           }());
         },

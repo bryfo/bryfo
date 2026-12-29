@@ -1,10 +1,18 @@
 import 'package:bryfo_client/app/shortcuts.dart';
+import 'package:bryfo_client/core/cache/local_cache_db.dart';
 import 'package:bryfo_client/core/models/models.dart';
+import 'package:bryfo_client/core/network/bryfo_api_client.dart';
+import 'package:bryfo_client/core/providers/core_providers.dart';
+import 'package:bryfo_client/core/storage/workspace_store.dart';
 import 'package:bryfo_client/core/theme/theme.dart';
 import 'package:bryfo_client/features/mail/mail.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mocktail/mocktail.dart';
+
+class _MockApiClient extends Mock implements BryfoApiClient {}
 
 Widget _wrapTestApp(
   Widget child, {
@@ -348,19 +356,143 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Left swipe -> Archive
+      // Short accidental flick (< 42% width) must NOT trigger archive or read
+      await tester.fling(
+        find.text('Quarterly Update'),
+        const Offset(-95, 0),
+        1800,
+      );
+      await tester.pumpAndSettle();
+      expect(archived, isEmpty);
+      expect(markedRead, isEmpty);
+
+      // Edge-back gesture starting within 36px of viewport edge must be ignored
+      final rowCenterY = tester.getCenter(find.text('Quarterly Update')).dy;
+      await tester.dragFrom(Offset(12, rowCenterY), const Offset(280, 0));
+      await tester.pumpAndSettle();
+      expect(archived, isEmpty);
+      expect(markedRead, isEmpty);
+
+      // Deliberate left swipe past 42% threshold -> Archive
       await tester.drag(find.text('Quarterly Update'), const Offset(-260, 0));
       await tester.pumpAndSettle();
       expect(archived, [
         ['t-swipe'],
       ]);
 
-      // Right swipe -> Toggle Read
+      // Deliberate right swipe past 42% threshold -> Toggle Read
       await tester.drag(find.text('Quarterly Update'), const Offset(260, 0));
       await tester.pumpAndSettle();
       expect(markedRead, hasLength(1));
       expect(markedRead.single.$1, ['t-swipe']);
       expect(markedRead.single.$2, isTrue);
+    });
+  });
+
+  group('MailController undo batch contract', () {
+    test('archive, trash, and markSpam undo use canonical backend actions and restore immediately',
+        () async {
+      final api = _MockApiClient();
+      final store = WorkspaceStore.inMemory(onboardingCompleted: true);
+      await store.upsertLocalWorkspace('http://127.0.0.1:18470');
+      final cacheDb = LocalCacheDb.inMemory();
+
+      final recordedActions = <(List<String>, String)>[];
+      when(
+        () => api.batchUpdateThreads(
+          threadIds: any(named: 'threadIds'),
+          action: any(named: 'action'),
+        ),
+      ).thenAnswer((inv) async {
+        recordedActions.add((
+          inv.namedArguments[#threadIds] as List<String>,
+          inv.namedArguments[#action] as String,
+        ));
+      });
+      when(
+        () => api.listThreads(
+          scope: any(named: 'scope'),
+          folder: any(named: 'folder'),
+          folderId: any(named: 'folderId'),
+          category: any(named: 'category'),
+          labelId: any(named: 'labelId'),
+          query: any(named: 'query'),
+          limit: any(named: 'limit'),
+          offset: any(named: 'offset'),
+        ),
+      ).thenAnswer((_) async => [_sampleThread(id: 't1')]);
+      when(() => api.unreadSummary(scope: any(named: 'scope'))).thenAnswer(
+        (_) async => const UnreadSummary(
+          totalInbox: 1,
+          byRole: {'inbox': 1},
+          totalByRole: {'inbox': 1},
+        ),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          workspaceStoreProvider.overrideWithValue(store),
+          localCacheDbProvider.overrideWithValue(cacheDb),
+          apiClientProvider.overrideWithValue(api),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        cacheDb.close();
+      });
+
+      final ctrl = container.read(mailControllerProvider.notifier);
+      // Seed inbox state with one thread
+      ctrl.state = MailWorkspaceState(
+        activeTarget: const MailNavTarget.inbox(),
+        threads: [_sampleThread(id: 't1')],
+      );
+
+      // 1. Archive from Inbox -> undo restores immediately & calls action='inbox'
+      final undoArchive = await ctrl.archiveThreads(['t1']);
+      expect(undoArchive, isNotNull);
+      expect(container.read(mailControllerProvider).threads, isEmpty);
+      expect(recordedActions.last.$1, ['t1']);
+      expect(recordedActions.last.$2, 'archive');
+
+      undoArchive!();
+      expect(
+        container.read(mailControllerProvider).threads.map((t) => t.id),
+        ['t1'],
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(recordedActions.last.$1, ['t1']);
+      expect(recordedActions.last.$2, 'inbox');
+
+      // 2. Trash from Archive -> undo calls action='archive' (never 'untrash')
+      ctrl.state = MailWorkspaceState(
+        activeTarget: const MailNavTarget.archive(),
+        threads: [_sampleThread(id: 't1')],
+      );
+      final undoTrash = await ctrl.trashThreads(['t1']);
+      expect(undoTrash, isNotNull);
+      expect(recordedActions.last.$1, ['t1']);
+      expect(recordedActions.last.$2, 'trash');
+
+      undoTrash!();
+      await Future<void>.delayed(Duration.zero);
+      expect(recordedActions.last.$1, ['t1']);
+      expect(recordedActions.last.$2, 'archive');
+
+      // 3. Not Spam from Spam -> calls action='inbox' (never 'not_spam'), undo -> 'spam'
+      ctrl.state = MailWorkspaceState(
+        activeTarget: const MailNavTarget.spam(),
+        threads: [_sampleThread(id: 't1')],
+      );
+      final undoNotSpam = await ctrl.markSpam(['t1'], notSpam: true);
+      expect(undoNotSpam, isNotNull);
+      expect(recordedActions.last.$1, ['t1']);
+      expect(recordedActions.last.$2, 'inbox');
+
+      undoNotSpam!();
+      await Future<void>.delayed(Duration.zero);
+      expect(recordedActions.last.$1, ['t1']);
+      expect(recordedActions.last.$2, 'spam');
     });
   });
 

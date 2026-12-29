@@ -246,9 +246,18 @@ class _ThreadViewPaneState extends State<ThreadViewPane> {
     Future<VoidCallback?> Function() op,
     String message,
   ) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final colors = context.bryfo;
+    final strings = AppStrings.maybeOf(context);
     final undo = await op();
-    if (!mounted || undo == null) return;
-    showBryfoUndoBanner(context, message: message, onUndo: undo);
+    if (undo == null || messenger == null) return;
+    showBryfoUndoBannerOnMessenger(
+      messenger,
+      colors: colors,
+      strings: strings,
+      message: message,
+      onUndo: undo,
+    );
   }
 
   Future<void> _showRawSourceModal(MessageDetail message) async {

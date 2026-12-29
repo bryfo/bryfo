@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -169,9 +170,18 @@ class _ThreadListPaneState extends State<ThreadListPane> {
     Future<VoidCallback?> Function() op,
     String message,
   ) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final colors = context.bryfo;
+    final strings = AppStrings.maybeOf(context);
     final undo = await op();
-    if (!context.mounted || undo == null) return;
-    showBryfoUndoBanner(context, message: message, onUndo: undo);
+    if (undo == null || messenger == null) return;
+    showBryfoUndoBannerOnMessenger(
+      messenger,
+      colors: colors,
+      strings: strings,
+      message: message,
+      onUndo: undo,
+    );
   }
 
   Future<void> _showContextMenu(
@@ -573,25 +583,26 @@ class _ThreadListPaneState extends State<ThreadListPane> {
                                   details.globalPosition,
                                   thread,
                                 ),
-                                onSwipeArchive: () async {
-                                  HapticFeedback.lightImpact();
-                                  if (st.activeTarget.isTrash ||
-                                      st.activeTarget.isSpam) {
-                                    await _runWithUndo(
-                                      context,
-                                      () => widget.onTrash([thread.id]),
-                                      s.threadTrashedUndo,
-                                    );
-                                  } else {
-                                    await _runWithUndo(
-                                      context,
-                                      () => widget.onArchive([thread.id]),
-                                      s.threadArchivedUndo,
-                                    );
-                                  }
-                                },
+                                swipeLeftIsTrash: st.activeTarget.isArchive,
+                                onSwipeArchive: (st.activeTarget.isTrash ||
+                                        st.activeTarget.isSpam)
+                                    ? null
+                                    : () async {
+                                        if (st.activeTarget.isArchive) {
+                                          await _runWithUndo(
+                                            context,
+                                            () => widget.onTrash([thread.id]),
+                                            s.threadTrashedUndo,
+                                          );
+                                        } else {
+                                          await _runWithUndo(
+                                            context,
+                                            () => widget.onArchive([thread.id]),
+                                            s.threadArchivedUndo,
+                                          );
+                                        }
+                                      },
                                 onSwipeToggleRead: () async {
-                                  HapticFeedback.lightImpact();
                                   await widget.onMarkRead(
                                     [thread.id],
                                     thread.isUnread,
@@ -623,6 +634,7 @@ class _ThreadListRow extends StatelessWidget {
     required this.onToggleStar,
     required this.onOtpCopied,
     required this.onSecondaryTapDown,
+    required this.swipeLeftIsTrash,
     required this.onSwipeArchive,
     required this.onSwipeToggleRead,
   });
@@ -639,7 +651,8 @@ class _ThreadListRow extends StatelessWidget {
   final VoidCallback onToggleStar;
   final VoidCallback onOtpCopied;
   final GestureTapDownCallback onSecondaryTapDown;
-  final Future<void> Function() onSwipeArchive;
+  final bool swipeLeftIsTrash;
+  final Future<void> Function()? onSwipeArchive;
   final Future<void> Function() onSwipeToggleRead;
 
   @override
@@ -901,40 +914,302 @@ class _ThreadListRow extends StatelessWidget {
       ),
     );
 
-    return Dismissible(
-      key: ValueKey<String>('dismiss_${thread.id}'),
-      direction: DismissDirection.horizontal,
-      confirmDismiss: (direction) async {
-        if (direction == DismissDirection.endToStart) {
-          await onSwipeArchive();
-          return false; // State mutation removes the item cleanly
-        }
-        await onSwipeToggleRead();
-        return false;
-      },
-      background: Container(
-        color: c.accentSoft,
-        alignment: Alignment.centerLeft,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        child: Icon(
-          thread.isUnread
-              ? Icons.mark_email_read_outlined
-              : Icons.mark_email_unread_outlined,
-          color: c.accentSoftForeground,
-          size: 20,
-        ),
-      ),
-      secondaryBackground: Container(
-        color: c.surfaceTertiary,
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        child: Icon(
-          Icons.archive_outlined,
-          color: c.foreground,
-          size: 20,
-        ),
-      ),
+    if (showCheckbox) {
+      return rowContent;
+    }
+
+    return _SwipeableThreadRow(
+      key: ValueKey<String>('swipe_${thread.id}'),
+      onSwipeLeft: onSwipeArchive,
+      onSwipeRight: onSwipeToggleRead,
+      leftIcon: swipeLeftIsTrash
+          ? Icons.delete_outline_rounded
+          : Icons.archive_outlined,
+      leftLabel: swipeLeftIsTrash ? s.moveToTrash : s.archive,
+      leftArmedColor: swipeLeftIsTrash ? c.danger : c.accent,
+      leftArmedForeground: swipeLeftIsTrash ? c.dangerForeground : c.accentForeground,
+      rightIcon: thread.isUnread
+          ? Icons.mark_email_read_outlined
+          : Icons.mark_email_unread_outlined,
+      rightLabel: thread.isUnread ? s.markRead : s.markUnread,
+      rightArmedColor: c.accent,
+      rightArmedForeground: c.accentForeground,
       child: rowContent,
+    );
+  }
+}
+
+/// Intentional swipe-to-act container replacing Flutter's hair-trigger [Dismissible].
+///
+/// Guards against accidental mobile triggers:
+/// 1. Ignores drags starting within 36px of the left/right viewport edges so OS
+///    edge-back gestures and drawer drags never misfire mail actions.
+/// 2. Requires a 24px horizontal deadzone before the row begins moving.
+/// 3. Commits strictly on deliberate drag distance (`>= max(120px, 42% width)`),
+///    never on fast diagonal scroll flicks (zero fling-velocity trigger).
+/// 4. Provides a clear haptic + visual detent when crossing the commit threshold.
+class _SwipeableThreadRow extends StatefulWidget {
+  const _SwipeableThreadRow({
+    super.key,
+    required this.child,
+    required this.leftIcon,
+    required this.leftLabel,
+    required this.leftArmedColor,
+    required this.leftArmedForeground,
+    required this.rightIcon,
+    required this.rightLabel,
+    required this.rightArmedColor,
+    required this.rightArmedForeground,
+    this.onSwipeLeft,
+    this.onSwipeRight,
+  });
+
+  final Widget child;
+  final IconData leftIcon;
+  final String leftLabel;
+  final Color leftArmedColor;
+  final Color leftArmedForeground;
+  final IconData rightIcon;
+  final String rightLabel;
+  final Color rightArmedColor;
+  final Color rightArmedForeground;
+  final Future<void> Function()? onSwipeLeft;
+  final Future<void> Function()? onSwipeRight;
+
+  @override
+  State<_SwipeableThreadRow> createState() => _SwipeableThreadRowState();
+}
+
+class _SwipeableThreadRowState extends State<_SwipeableThreadRow>
+    with SingleTickerProviderStateMixin {
+  static const double _kEdgeGuardPx = 36.0;
+  static const double _kDeadzonePx = 24.0;
+  static const double _kMinCommitPx = 120.0;
+  static const double _kCommitFraction = 0.42;
+
+  late final AnimationController _snapController;
+  Animation<double>? _snapAnimation;
+
+  double _rawDx = 0.0;
+  double _visualOffset = 0.0;
+  double _rowWidth = 360.0;
+  bool _ignoredGesture = false;
+  bool _armed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _snapController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 200),
+    )..addListener(() {
+        final anim = _snapAnimation;
+        if (anim != null && mounted) {
+          setState(() => _visualOffset = anim.value);
+        }
+      });
+  }
+
+  @override
+  void dispose() {
+    _snapController.dispose();
+    super.dispose();
+  }
+
+  double get _commitThreshold =>
+      math.max(_kMinCommitPx, _rowWidth * _kCommitFraction);
+
+  void _animateBackToZero() {
+    final start = _visualOffset;
+    if (start == 0.0) return;
+    _snapAnimation = Tween<double>(begin: start, end: 0.0).animate(
+      CurvedAnimation(parent: _snapController, curve: Curves.easeOutCubic),
+    );
+    _snapController.forward(from: 0.0);
+  }
+
+  void _handleDragStart(DragStartDetails details) {
+    _snapController.stop();
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final gx = details.globalPosition.dx;
+    _ignoredGesture =
+        gx < _kEdgeGuardPx || gx > (screenWidth - _kEdgeGuardPx);
+    _rawDx = 0.0;
+    _armed = false;
+  }
+
+  void _handleDragUpdate(DragUpdateDetails details) {
+    if (_ignoredGesture) return;
+    _rawDx += details.delta.dx;
+
+    final absRaw = _rawDx.abs();
+    if (absRaw <= _kDeadzonePx) {
+      if (_visualOffset != 0.0 || _armed) {
+        setState(() {
+          _visualOffset = 0.0;
+          _armed = false;
+        });
+      }
+      return;
+    }
+
+    final isLeft = _rawDx < 0;
+    if (isLeft && widget.onSwipeLeft == null) {
+      if (_visualOffset != 0.0) {
+        setState(() {
+          _visualOffset = 0.0;
+          _armed = false;
+        });
+      }
+      return;
+    }
+    if (!isLeft && widget.onSwipeRight == null) {
+      if (_visualOffset != 0.0) {
+        setState(() {
+          _visualOffset = 0.0;
+          _armed = false;
+        });
+      }
+      return;
+    }
+
+    final effectiveAbs = absRaw - _kDeadzonePx;
+    final threshold = _commitThreshold;
+    final nextArmed = effectiveAbs >= threshold;
+    if (nextArmed != _armed) {
+      if (nextArmed) {
+        HapticFeedback.mediumImpact();
+      } else {
+        HapticFeedback.selectionClick();
+      }
+    }
+
+    // Soft rubber-band resistance beyond the commit threshold.
+    final dampedAbs = effectiveAbs <= threshold
+        ? effectiveAbs * 0.85
+        : (threshold * 0.85) + (effectiveAbs - threshold) * 0.28;
+    final maxVisual = math.min(_rowWidth * 0.55, threshold + 40.0);
+    final nextOffset =
+        (isLeft ? -1.0 : 1.0) * math.min(dampedAbs, maxVisual);
+
+    setState(() {
+      _armed = nextArmed;
+      _visualOffset = nextOffset;
+    });
+  }
+
+  void _handleDragEnd(DragEndDetails details) {
+    if (_ignoredGesture) {
+      _ignoredGesture = false;
+      return;
+    }
+    // Deliberately ignore `details.primaryVelocity`: only commit when the user
+    // dragged past the commit threshold and released while armed.
+    final shouldCommit = _armed;
+    final isLeft = _rawDx < 0;
+    _rawDx = 0.0;
+    _armed = false;
+    _animateBackToZero();
+
+    if (!shouldCommit) return;
+    if (isLeft) {
+      final cb = widget.onSwipeLeft;
+      if (cb != null) unawaited(cb());
+    } else {
+      final cb = widget.onSwipeRight;
+      if (cb != null) unawaited(cb());
+    }
+  }
+
+  void _handleDragCancel() {
+    _ignoredGesture = false;
+    _rawDx = 0.0;
+    _armed = false;
+    _animateBackToZero();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.bryfo;
+    final isSwiping = _visualOffset.abs() > 0.5;
+    final isLeft = _visualOffset < 0;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth.isFinite && constraints.maxWidth > 0) {
+          _rowWidth = constraints.maxWidth;
+        }
+
+        final bgColor = _armed
+            ? (isLeft ? widget.leftArmedColor : widget.rightArmedColor)
+            : c.surfaceTertiary;
+        final fgColor = _armed
+            ? (isLeft
+                ? widget.leftArmedForeground
+                : widget.rightArmedForeground)
+            : c.muted;
+
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: _handleDragStart,
+          onHorizontalDragUpdate: _handleDragUpdate,
+          onHorizontalDragEnd: _handleDragEnd,
+          onHorizontalDragCancel: _handleDragCancel,
+          child: Stack(
+            children: [
+              if (isSwiping)
+                Positioned.fill(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 120),
+                    color: bgColor,
+                    alignment:
+                        isLeft ? Alignment.centerRight : Alignment.centerLeft,
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: AnimatedScale(
+                      scale: _armed ? 1.08 : 0.94,
+                      duration: const Duration(milliseconds: 120),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (!isLeft) ...[
+                            Icon(widget.rightIcon, color: fgColor, size: 19),
+                            const SizedBox(width: 6),
+                            Text(
+                              widget.rightLabel,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: fgColor,
+                              ),
+                            ),
+                          ] else ...[
+                            Text(
+                              widget.leftLabel,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: fgColor,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Icon(widget.leftIcon, color: fgColor, size: 19),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              Transform.translate(
+                offset: Offset(_visualOffset, 0),
+                child: ColoredBox(
+                  color: c.surface,
+                  child: widget.child,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

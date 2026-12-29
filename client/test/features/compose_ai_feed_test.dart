@@ -439,7 +439,7 @@ void main() {
       when(
         () => api.batchUpdateThreads(
           threadIds: ['thr-feed-1'],
-          action: 'read',
+          action: 'mark_read',
         ),
       ).thenAnswer((_) async {});
 
@@ -461,7 +461,7 @@ void main() {
       verify(
         () => api.batchUpdateThreads(
           threadIds: ['thr-feed-1'],
-          action: 'read',
+          action: 'mark_read',
         ),
       ).called(1);
 
