@@ -1239,7 +1239,9 @@ class _ComposeModalState extends ConsumerState<ComposeModal> {
                                         ),
                                       ),
                                     ),
-                                  if (fromOptions.isNotEmpty)
+                                  if (fromOptions.length > 1 ||
+                                      (_accounts.length <= 1 &&
+                                          fromOptions.isNotEmpty))
                                     ConstrainedBox(
                                       constraints:
                                           const BoxConstraints(maxWidth: 320),

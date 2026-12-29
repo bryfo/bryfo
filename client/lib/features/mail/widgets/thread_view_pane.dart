@@ -1004,7 +1004,12 @@ class _ThreadViewPaneState extends State<ThreadViewPane> {
                     ),
                     style: TextButton.styleFrom(
                       minimumSize: const Size(0, 26),
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: VisualDensity.compact,
                     ),
                     child: Text(
                       s.showRemoteImages,
@@ -1015,7 +1020,12 @@ class _ThreadViewPaneState extends State<ThreadViewPane> {
                     onPressed: () => widget.onTrustSender(message.fromEmail),
                     style: TextButton.styleFrom(
                       minimumSize: const Size(0, 26),
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: VisualDensity.compact,
                     ),
                     child: Text(
                       s.trustSender,

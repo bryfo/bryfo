@@ -327,11 +327,57 @@ class _MailWorkspaceShellState extends ConsumerState<MailWorkspaceShell> {
     );
   }
 
+  void _openAiModalSheet(BuildContext context, ThreadDetail? activeThread) {
+    final builder = widget.aiSidebarBuilder;
+    if (builder == null) return;
+    final c = context.bryfo;
+    unawaited(
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: c.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(c.radius + 4)),
+          side: BorderSide(color: c.border, width: c.borderWidth),
+        ),
+        builder: (sheetCtx) => SafeArea(
+          top: false,
+          child: SizedBox(
+            height: MediaQuery.sizeOf(sheetCtx).height * 0.86,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 4),
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: c.border.withValues(alpha: 0.6),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: builder(
+                    sheetCtx,
+                    activeThread,
+                    () => Navigator.of(sheetCtx).pop(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildReadingPane(
     MailWorkspaceState st,
     MailController ctrl, {
     required bool showBackButton,
     VoidCallback? onBack,
+    bool useModalAiSheet = false,
   }) {
     final api = ref.watch(apiClientProvider);
     final ws = ref.watch(activeWorkspaceProvider);
@@ -368,9 +414,11 @@ class _MailWorkspaceShellState extends ConsumerState<MailWorkspaceShell> {
       onDeleteDraft: ctrl.deleteDraft,
       onOpenCompose: widget.onOpenCompose,
       onToggleAiSidebar: widget.aiSidebarBuilder != null
-          ? () => setState(() => _aiSidebarOpen = !_aiSidebarOpen)
+          ? (useModalAiSheet
+              ? () => _openAiModalSheet(context, st.activeThread)
+              : () => setState(() => _aiSidebarOpen = !_aiSidebarOpen))
           : null,
-      aiSidebarOpen: _aiSidebarOpen,
+      aiSidebarOpen: !useModalAiSheet && _aiSidebarOpen,
     );
   }
 
@@ -451,78 +499,94 @@ class _MailWorkspaceShellState extends ConsumerState<MailWorkspaceShell> {
     AppStrings s,
   ) {
     final showReader = _mobileReadingOpen && st.selectedThreadId != null && !st.activeTarget.isSpecialView;
+    final canInterceptBack =
+        showReader || st.isMultiSelecting || !st.activeTarget.isInbox;
 
-    return Scaffold(
-      key: _scaffoldKey,
-      drawer: Drawer(
-        width: 280,
-        child: SafeArea(
-          child: _buildSidebar(
-            st,
-            ctrl,
-            settings,
-            onAfterNavigate: () => Navigator.of(context).pop(),
+    return PopScope(
+      canPop: !canInterceptBack,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (showReader) {
+          setState(() => _mobileReadingOpen = false);
+        } else if (st.isMultiSelecting) {
+          ctrl.clearMultiSelect();
+        } else if (!st.activeTarget.isInbox) {
+          unawaited(ctrl.selectTarget(const MailNavTarget.inbox()));
+        }
+      },
+      child: Scaffold(
+        key: _scaffoldKey,
+        drawer: Drawer(
+          width: 280,
+          child: SafeArea(
+            child: _buildSidebar(
+              st,
+              ctrl,
+              settings,
+              onAfterNavigate: () => Navigator.of(context).pop(),
+            ),
           ),
         ),
-      ),
-      body: SafeArea(
-        child: showReader
-            ? _buildReadingPane(
-                st,
-                ctrl,
-                showBackButton: true,
-                onBack: () => setState(() => _mobileReadingOpen = false),
-              )
-            : st.activeTarget.isSpecialView
-                ? Column(
-                    children: [
-                      _MobileTopBar(
-                        title: _targetTitle(st, s),
-                        onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
-                        onCompose: () => widget.onOpenCompose?.call(),
+        body: SafeArea(
+          child: showReader
+              ? _buildReadingPane(
+                  st,
+                  ctrl,
+                  showBackButton: true,
+                  useModalAiSheet: true,
+                  onBack: () => setState(() => _mobileReadingOpen = false),
+                )
+              : st.activeTarget.isSpecialView
+                  ? Column(
+                      children: [
+                        _MobileTopBar(
+                          title: _targetTitle(st, s),
+                          onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
+                          onCompose: () => widget.onOpenCompose?.call(),
+                        ),
+                        Expanded(child: _buildSpecialView(context, st, s)),
+                      ],
+                    )
+                  : ThreadListPane(
+                      state: st,
+                      searchFocusNode: _searchFocusNode,
+                      headerTitle: _targetTitle(st, s),
+                      // <= 3 icon buttons on mobile top bar (DESIGN.md rule)
+                      leadingHeaderWidget: IconButton(
+                        tooltip: s.isZh ? '菜单' : 'Menu',
+                        icon: const Icon(Icons.menu_rounded, size: 20),
+                        onPressed: () => _scaffoldKey.currentState?.openDrawer(),
                       ),
-                      Expanded(child: _buildSpecialView(context, st, s)),
-                    ],
-                  )
-                : ThreadListPane(
-                    state: st,
-                    searchFocusNode: _searchFocusNode,
-                    headerTitle: _targetTitle(st, s),
-                    // <= 3 icon buttons on mobile top bar (DESIGN.md rule)
-                    leadingHeaderWidget: IconButton(
-                      tooltip: s.isZh ? '菜单' : 'Menu',
-                      icon: const Icon(Icons.menu_rounded, size: 20),
-                      onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+                      trailingHeaderActions: [
+                        IconButton(
+                          tooltip: s.composeNew,
+                          icon: const Icon(Icons.edit_outlined, size: 20),
+                          onPressed: () => widget.onOpenCompose?.call(),
+                        ),
+                      ],
+                      onSelectThread: (id) {
+                        unawaited(ctrl.selectThread(id));
+                        setState(() => _mobileReadingOpen = true);
+                      },
+                      onToggleMultiSelect: ctrl.toggleMultiSelect,
+                      onSelectAllVisible: ctrl.selectAllVisible,
+                      onClearMultiSelect: ctrl.clearMultiSelect,
+                      onSearchChanged: ctrl.setSearchQuery,
+                      onSearchSubmitted: () => unawaited(ctrl.submitSearchNow()),
+                      onToggleSemanticSearch: ctrl.toggleSemanticSearch,
+                      onToggleQuickFilter: ctrl.toggleQuickFilter,
+                      onClearQuickFilters: ctrl.clearQuickFilters,
+                      onSelectCategory: (c) => unawaited(ctrl.selectCategory(c)),
+                      onRefresh: ctrl.refresh,
+                      onLoadMore: ctrl.loadMore,
+                      onArchive: ctrl.archiveThreads,
+                      onTrash: ctrl.trashThreads,
+                      onMarkRead: ctrl.markRead,
+                      onToggleStar: ctrl.toggleStar,
+                      onMarkSpam: ctrl.markSpam,
+                      onOpenDraft: (d) => widget.onOpenCompose?.call(draft: d),
                     ),
-                    trailingHeaderActions: [
-                      IconButton(
-                        tooltip: s.composeNew,
-                        icon: const Icon(Icons.edit_outlined, size: 20),
-                        onPressed: () => widget.onOpenCompose?.call(),
-                      ),
-                    ],
-                    onSelectThread: (id) {
-                      unawaited(ctrl.selectThread(id));
-                      setState(() => _mobileReadingOpen = true);
-                    },
-                    onToggleMultiSelect: ctrl.toggleMultiSelect,
-                    onSelectAllVisible: ctrl.selectAllVisible,
-                    onClearMultiSelect: ctrl.clearMultiSelect,
-                    onSearchChanged: ctrl.setSearchQuery,
-                    onSearchSubmitted: () => unawaited(ctrl.submitSearchNow()),
-                    onToggleSemanticSearch: ctrl.toggleSemanticSearch,
-                    onToggleQuickFilter: ctrl.toggleQuickFilter,
-                    onClearQuickFilters: ctrl.clearQuickFilters,
-                    onSelectCategory: (c) => unawaited(ctrl.selectCategory(c)),
-                    onRefresh: ctrl.refresh,
-                    onLoadMore: ctrl.loadMore,
-                    onArchive: ctrl.archiveThreads,
-                    onTrash: ctrl.trashThreads,
-                    onMarkRead: ctrl.markRead,
-                    onToggleStar: ctrl.toggleStar,
-                    onMarkSpam: ctrl.markSpam,
-                    onOpenDraft: (d) => widget.onOpenCompose?.call(draft: d),
-                  ),
+        ),
       ),
     );
   }
@@ -602,7 +666,12 @@ class _MailWorkspaceShellState extends ConsumerState<MailWorkspaceShell> {
                   ),
                   VerticalDivider(width: 1, thickness: 1, color: c.separator),
                   Expanded(
-                    child: _buildReadingPane(st, ctrl, showBackButton: false),
+                    child: _buildReadingPane(
+                      st,
+                      ctrl,
+                      showBackButton: false,
+                      useModalAiSheet: true,
+                    ),
                   ),
                 ],
               ),
@@ -691,7 +760,11 @@ class _MailWorkspaceShellState extends ConsumerState<MailWorkspaceShell> {
 
                   // Reading pane
                   Expanded(
-                    child: _buildReadingPane(st, ctrl, showBackButton: false),
+                    child: _buildReadingPane(
+                      st,
+                      ctrl,
+                      showBackButton: false,
+                    ),
                   ),
 
                   // Optional 4th AI Sidebar (340..420px)
