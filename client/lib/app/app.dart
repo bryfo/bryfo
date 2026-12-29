@@ -31,7 +31,7 @@ import '../features/workspaces/workspaces.dart';
 import '../shared/widgets/widgets.dart';
 
 /// Current client semantic version for update checks and Settings display.
-const String kBryfoAppVersion = '0.4.0';
+const String kBryfoAppVersion = '0.4.1';
 
 /// Mutable callback bridge bound by [_BryfoRootShell] so desktop platform
 /// services initialized in `main.dart` can dispatch UI actions cleanly.

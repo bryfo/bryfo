@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-29
+
+### Fixed
+- **Android/iOS CGO SQLite Out-of-Order `$N` Placeholder Binding (`backend/internal/dbx/sqlite.go`)**: Rewrote PostgreSQL-style numbered placeholders (`$1`, `$2`, ...) to SQLite native positional placeholders (`?1`, `?2`, ...) outside string literals, quoted identifiers, and comments in `sqliteDB` and `sqliteTx`. Fixes silent zero-row misbinding on `mattn/go-sqlite3` (CGO) that broke Undo restoration (`BatchUpdateThreads` `action=inbox`) and Inbox OTP verification code pills (`ThreadOTPs`) on mobile.
+- **Mobile Swipe Ergonomics & Batch Undo Actions (`client/lib/features/mail/`, `client/lib/features/feed/`, `client/lib/shared/widgets/undo_toast.dart`)**: Replaced Flutter's hair-trigger `Dismissible` with a custom `_SwipeableThreadRow` featuring 36px left/right edge-gesture guards, a 24px deadzone, rubber-band damping, and distance-only commit thresholds (`>= max(120px, 42% width)`) without fling-velocity misfires; aligned client batch actions to canonical backend verbs (`inbox`, `archive`, `spam`, `mark_read`, `mark_unread`) with instant optimistic Undo restoration and pre-captured `ScaffoldMessenger` state.
+- **Mobile System Back Navigation, AI Assistant Bottom Sheet & UI Polish (`client/lib/features/mail/`, `client/lib/features/compose/`)**: Wrapped the mobile workspace in `PopScope` so Android system Back closes the reading pane, exits multi-select, and returns to Inbox instead of exiting the app; added a modal bottom sheet for the AI Assistant on mobile and tablet (preserving the docked desktop sidebar); removed duplicate `From` alias dropdowns in Compose when no send-as aliases exist; and tightened tracking-pixel banner buttons in `ThreadViewPane`.
+
 ## [0.4.0] - 2026-12-28
 
 ### Added

@@ -54,7 +54,7 @@ Future<void> showSettingsScreen(
   VoidCallback? onAccountsChanged,
   ValueChanged<User>? onUserUpdated,
   VoidCallback? onAccountDeleted,
-  String currentVersion = '0.4.0',
+  String currentVersion = '0.4.1',
   bool isAdmin = false,
   TargetPlatform? platformOverride,
 }) {
@@ -135,7 +135,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
     this.onAccountsChanged,
     this.onUserUpdated,
     this.onAccountDeleted,
-    this.currentVersion = '0.4.0',
+    this.currentVersion = '0.4.1',
     this.isAdmin = false,
     this.platformOverride,
     this.strings,
