@@ -238,8 +238,122 @@ func isMutatingSQL(query string) bool {
 	return false
 }
 
+// rewriteSQLitePlaceholders converts PostgreSQL-style numbered placeholders
+// (`$1`, `$2`, ...) to SQLite's native numbered parameter syntax (`?1`, `?2`, ...).
+//
+// Why this is critical: SQLite's C parser treats `$NNN` as a *named* parameter
+// indexed in order of first appearance, whereas `?NNN` explicitly sets the
+// 1-based positional parameter index. `modernc.org/sqlite` adds custom `$N`
+// handling, but `mattn/go-sqlite3` (CGO on Android/iOS) binds positional args
+// directly to `args[i].Ordinal`, so any query with out-of-order placeholders
+// (e.g. `SET updated_at = $3 WHERE user_id = $1 AND id IN ($2)`) silently
+// misbinds parameters unless rewritten to `?N`.
+func rewriteSQLitePlaceholders(query string) string {
+	if strings.IndexByte(query, '$') < 0 {
+		return query
+	}
+	var b strings.Builder
+	b.Grow(len(query))
+	n := len(query)
+	i := 0
+	for i < n {
+		ch := query[i]
+		// Single-quoted string literal ('...''...')
+		if ch == '\'' {
+			b.WriteByte(ch)
+			i++
+			for i < n {
+				c := query[i]
+				b.WriteByte(c)
+				i++
+				if c == '\'' {
+					if i < n && query[i] == '\'' {
+						b.WriteByte(query[i])
+						i++
+						continue
+					}
+					break
+				}
+			}
+			continue
+		}
+		// Double-quoted identifier ("...""...")
+		if ch == '"' {
+			b.WriteByte(ch)
+			i++
+			for i < n {
+				c := query[i]
+				b.WriteByte(c)
+				i++
+				if c == '"' {
+					if i < n && query[i] == '"' {
+						b.WriteByte(query[i])
+						i++
+						continue
+					}
+					break
+				}
+			}
+			continue
+		}
+		// Line comment (-- ...\n)
+		if ch == '-' && i+1 < n && query[i+1] == '-' {
+			b.WriteByte('-')
+			b.WriteByte('-')
+			i += 2
+			for i < n {
+				c := query[i]
+				b.WriteByte(c)
+				i++
+				if c == '\n' {
+					break
+				}
+			}
+			continue
+		}
+		// Block comment (/* ... */)
+		if ch == '/' && i+1 < n && query[i+1] == '*' {
+			b.WriteByte('/')
+			b.WriteByte('*')
+			i += 2
+			for i < n {
+				c := query[i]
+				b.WriteByte(c)
+				i++
+				if c == '*' && i < n && query[i] == '/' {
+					b.WriteByte('/')
+					i++
+					break
+				}
+			}
+			continue
+		}
+		// PostgreSQL numbered placeholder: $<digits> not followed by identifier char
+		if ch == '$' && i+1 < n && query[i+1] >= '1' && query[i+1] <= '9' {
+			j := i + 1
+			for j < n && query[j] >= '0' && query[j] <= '9' {
+				j++
+			}
+			// Guard against identifiers like $1foo or $$dollar-quoted$$
+			if j == n || !isSQLIdentCont(query[j]) {
+				b.WriteByte('?')
+				b.WriteString(query[i+1 : j])
+				i = j
+				continue
+			}
+		}
+		b.WriteByte(ch)
+		i++
+	}
+	return b.String()
+}
+
+func isSQLIdentCont(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'
+}
+
 func (s *sqliteDB) Exec(ctx context.Context, query string, args ...any) (CommandTag, error) {
-	res, err := s.writer.ExecContext(ctx, query, encodeSQLiteArgs(args)...)
+	res, err := s.writer.ExecContext(ctx, rewriteSQLitePlaceholders(query), encodeSQLiteArgs(args)...)
 	if err != nil {
 		return simpleCommandTag(0), normalizeErr(err)
 	}
@@ -252,7 +366,7 @@ func (s *sqliteDB) Query(ctx context.Context, query string, args ...any) (Rows, 
 	if isMutatingSQL(query) {
 		target = s.writer
 	}
-	rows, err := target.QueryContext(ctx, query, encodeSQLiteArgs(args)...)
+	rows, err := target.QueryContext(ctx, rewriteSQLitePlaceholders(query), encodeSQLiteArgs(args)...)
 	if err != nil {
 		return nil, normalizeErr(err)
 	}
@@ -264,7 +378,7 @@ func (s *sqliteDB) QueryRow(ctx context.Context, query string, args ...any) Row 
 	if isMutatingSQL(query) {
 		target = s.writer
 	}
-	rows, err := target.QueryContext(ctx, query, encodeSQLiteArgs(args)...)
+	rows, err := target.QueryContext(ctx, rewriteSQLitePlaceholders(query), encodeSQLiteArgs(args)...)
 	if err != nil {
 		return &sqliteSingleRow{err: normalizeErr(err)}
 	}
@@ -309,7 +423,7 @@ type sqliteTx struct {
 func (t *sqliteTx) Dialect() Dialect { return NewDialect(DialectSQLite) }
 
 func (t *sqliteTx) Exec(ctx context.Context, query string, args ...any) (CommandTag, error) {
-	res, err := t.conn.ExecContext(ctx, query, encodeSQLiteArgs(args)...)
+	res, err := t.conn.ExecContext(ctx, rewriteSQLitePlaceholders(query), encodeSQLiteArgs(args)...)
 	if err != nil {
 		return simpleCommandTag(0), normalizeErr(err)
 	}
@@ -318,7 +432,7 @@ func (t *sqliteTx) Exec(ctx context.Context, query string, args ...any) (Command
 }
 
 func (t *sqliteTx) Query(ctx context.Context, query string, args ...any) (Rows, error) {
-	rows, err := t.conn.QueryContext(ctx, query, encodeSQLiteArgs(args)...)
+	rows, err := t.conn.QueryContext(ctx, rewriteSQLitePlaceholders(query), encodeSQLiteArgs(args)...)
 	if err != nil {
 		return nil, normalizeErr(err)
 	}
@@ -326,7 +440,7 @@ func (t *sqliteTx) Query(ctx context.Context, query string, args ...any) (Rows, 
 }
 
 func (t *sqliteTx) QueryRow(ctx context.Context, query string, args ...any) Row {
-	rows, err := t.conn.QueryContext(ctx, query, encodeSQLiteArgs(args)...)
+	rows, err := t.conn.QueryContext(ctx, rewriteSQLitePlaceholders(query), encodeSQLiteArgs(args)...)
 	if err != nil {
 		return &sqliteSingleRow{err: normalizeErr(err)}
 	}

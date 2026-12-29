@@ -265,3 +265,70 @@ func TestNormalizeSQLiteDriverErrorMessages(t *testing.T) {
 		}
 	}
 }
+
+func TestRewriteSQLitePlaceholdersAndOutOfOrderBinding(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{
+			in:   `SELECT 1`,
+			want: `SELECT 1`,
+		},
+		{
+			in:   `UPDATE threads SET primary_role = 'inbox', updated_at = $3 WHERE user_id = $1 AND id IN ($2)`,
+			want: `UPDATE threads SET primary_role = 'inbox', updated_at = ?3 WHERE user_id = ?1 AND id IN (?2)`,
+		},
+		{
+			in:   `SELECT '$1', "$2", $1, $12 -- $3` + "\n/* $4 */ WHERE a = $2 AND b = '$5''$6'",
+			want: `SELECT '$1', "$2", ?1, ?12 -- $3` + "\n/* $4 */ WHERE a = ?2 AND b = '$5''$6'",
+		},
+		{
+			in:   `SELECT $0, $1foo, $10`,
+			want: `SELECT $0, $1foo, ?10`,
+		},
+	}
+	for _, tc := range cases {
+		if got := rewriteSQLitePlaceholders(tc.in); got != tc.want {
+			t.Fatalf("rewriteSQLitePlaceholders(%q)\n got: %q\nwant: %q", tc.in, got, tc.want)
+		}
+	}
+
+	// Execute a real out-of-order UPDATE inside a transaction (matching BatchUpdateThreads action=inbox)
+	ctx := context.Background()
+	db, err := OpenSQLite(ctx, "sqlite://:memory:")
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	if _, err := db.Exec(ctx, `CREATE TABLE threads (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, primary_role TEXT NOT NULL, updated_at TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO threads (id, user_id, primary_role, updated_at) VALUES ($1, $2, 'archive', '2026-01-01T00:00:00Z')`, "t1", "u1"); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	tag, err := tx.Exec(ctx, `UPDATE threads SET primary_role = 'inbox', updated_at = $3 WHERE user_id = $1 AND id IN ($2)`, "u1", "t1", "2026-12-29T04:00:00Z")
+	if err != nil {
+		t.Fatalf("out-of-order update: %v", err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("expected 1 row affected, got %d", tag.RowsAffected())
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	var role, updatedAt string
+	if err := db.QueryRow(ctx, `SELECT primary_role, updated_at FROM threads WHERE id = $2 AND user_id = $1`, "u1", "t1").Scan(&role, &updatedAt); err != nil {
+		t.Fatalf("select: %v", err)
+	}
+	if role != "inbox" || updatedAt != "2026-12-29T04:00:00Z" {
+		t.Fatalf("unexpected row after out-of-order update: role=%q updated_at=%q", role, updatedAt)
+	}
+}
