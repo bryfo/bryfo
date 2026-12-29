@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,10 +9,12 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/engine/local_engine_interface.dart';
 import '../../../core/l10n/l10n.dart';
 import '../../../core/models/models.dart';
+import '../../../core/platform/app_updater.dart';
 import '../../../core/platform/update_checker.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/theme/theme.dart';
 import '../../../shared/widgets/widgets.dart';
+import '../../updates/update_dialog.dart';
 
 /// Client appearance, local SQLite engine controls, desktop tray hibernation,
 /// mobile background sync, self-hosted TOFU cert pins, migration & updater.
@@ -172,13 +176,24 @@ class _ClientSettingsPanelState extends ConsumerState<ClientSettingsPanel> {
   }
 
   Future<void> _checkUpdates(AppStrings s) async {
+    if (widget.onCheckUpdates == null) {
+      await ref
+          .read(appUpdaterProvider.notifier)
+          .checkForUpdates(currentVersion: widget.currentVersion, manual: true);
+      if (!mounted) return;
+      final st = ref.read(appUpdaterProvider);
+      if (st.phase == AppUpdatePhase.available ||
+          st.phase == AppUpdatePhase.readyToInstall) {
+        unawaited(
+          showAppUpdateDialog(context, onOpenUrl: widget.onOpenUrl),
+        );
+      }
+      return;
+    }
+
     setState(() => _checkingUpdates = true);
     try {
-      final result = widget.onCheckUpdates != null
-          ? await widget.onCheckUpdates!()
-          : await UpdateChecker().checkForUpdates(
-              currentVersion: widget.currentVersion,
-            );
+      final result = await widget.onCheckUpdates!();
       if (!mounted) return;
       setState(() {
         _updateResult = result;
@@ -579,44 +594,78 @@ class _ClientSettingsPanelState extends ConsumerState<ClientSettingsPanel> {
                   color: c.foreground,
                 ),
               ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (widget.onOpenMigration != null)
-                    BryfoButton(
-                      variant: BryfoButtonVariant.secondary,
-                      icon: Icons.swap_horiz_rounded,
-                      onPressed: widget.onOpenMigration,
-                      label: s.isZh
-                          ? '从云端 / 自建迁移到本地…'
-                          : 'Migrate from Cloud / Self-Hosted to Local…',
-                    ),
-                  if (widget.onReopenOnboarding != null)
-                    BryfoButton(
-                      variant: BryfoButtonVariant.ghost,
-                      icon: Icons.explore_outlined,
-                      onPressed: widget.onReopenOnboarding,
-                      label: s.isZh ? '重新打开模式引导' : 'Reopen Mode Setup Guide',
-                    ),
-                  BryfoButton(
-                    variant: BryfoButtonVariant.secondary,
-                    icon: Icons.system_update_alt_rounded,
-                    loading: _checkingUpdates,
-                    onPressed: _checkingUpdates ? null : () => _checkUpdates(s),
-                    label: s.clientCheckUpdates,
+              const SizedBox(height: 6),
+              Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(
+                    s.isZh ? '启动时自动检查更新' : 'Check for updates automatically',
+                    style: TextStyle(fontSize: 13, color: c.foreground),
                   ),
-                ],
+                  subtitle: Text(
+                    s.isZh
+                        ? '发现新版本时支持应用内下载、SHA-256 校验与一键安装'
+                        : 'Supports in-app download, SHA-256 verification, and native installation',
+                    style: BryfoTypography.metaCaption(c),
+                  ),
+                  value: settings.autoCheckUpdates,
+                  onChanged: (v) => unawaited(
+                    settingsNotifier.updateWith(
+                      (st) => st.copyWith(autoCheckUpdates: v),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Builder(
+                builder: (context) {
+                  final updaterState = ref.watch(appUpdaterProvider);
+                  final checking = _checkingUpdates ||
+                      updaterState.phase == AppUpdatePhase.checking;
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (widget.onOpenMigration != null)
+                        BryfoButton(
+                          variant: BryfoButtonVariant.secondary,
+                          icon: Icons.swap_horiz_rounded,
+                          onPressed: widget.onOpenMigration,
+                          label: s.isZh
+                              ? '从云端 / 自建迁移到本地…'
+                              : 'Migrate from Cloud / Self-Hosted to Local…',
+                        ),
+                      if (widget.onReopenOnboarding != null)
+                        BryfoButton(
+                          variant: BryfoButtonVariant.ghost,
+                          icon: Icons.explore_outlined,
+                          onPressed: widget.onReopenOnboarding,
+                          label: s.isZh ? '重新打开模式引导' : 'Reopen Mode Setup Guide',
+                        ),
+                      BryfoButton(
+                        variant: BryfoButtonVariant.secondary,
+                        icon: Icons.system_update_alt_rounded,
+                        loading: checking,
+                        onPressed: checking ? null : () => _checkUpdates(s),
+                        label: s.clientCheckUpdates,
+                      ),
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: 10),
               Text(
                 '${s.clientVersionLabel}: v${widget.currentVersion}',
                 style: BryfoTypography.metaCaption(c),
               ),
-              if (_updateResult != null) ...[
+              if (widget.onCheckUpdates != null && _updateResult != null) ...[
                 const SizedBox(height: 8),
                 _buildUpdateBanner(_updateResult!, c, s),
+              ] else if (widget.onCheckUpdates == null) ...[
+                const SizedBox(height: 8),
+                AppUpdateStatusCard(onOpenUrl: widget.onOpenUrl),
               ],
             ],
           ),

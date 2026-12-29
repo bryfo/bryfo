@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Strictly scope APK installer URIs to the dedicated update cache directory -->
+    <cache-path name="updates" path="bryfo-updates/" />
+</paths>

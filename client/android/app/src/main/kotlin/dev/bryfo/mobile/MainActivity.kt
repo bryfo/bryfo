@@ -3,10 +3,14 @@ package dev.bryfo.mobile
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import java.io.File
 import dev.bryfo.mobile.background.MailSyncWorker
 import dev.bryfo.mobile.background.NotificationHelper
 import dev.bryfo.mobile.engine.LocalEngineHost
@@ -58,6 +62,7 @@ class MainActivity : FlutterActivity() {
 
         MethodChannel(messenger, CHANNEL_LOCAL_ENGINE).setMethodCallHandler(::handleEngineCall)
         MethodChannel(messenger, CHANNEL_BACKGROUND).setMethodCallHandler(::handleBackgroundCall)
+        MethodChannel(messenger, CHANNEL_UPDATER).setMethodCallHandler(::handleUpdaterCall)
 
         EventChannel(messenger, CHANNEL_ENGINE_EVENTS).setStreamHandler(
             object : EventChannel.StreamHandler {
@@ -187,6 +192,68 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun handleUpdaterCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "getSupportedAbis" -> {
+                result.success(Build.SUPPORTED_ABIS.toList())
+            }
+            "canRequestPackageInstalls" -> {
+                result.success(packageManager.canRequestPackageInstalls())
+            }
+            "openInstallUnknownAppsSettings" -> {
+                try {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName"),
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(intent)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("OPEN_SETTINGS_FAILED", e.message ?: e.javaClass.simpleName, null)
+                }
+            }
+            "installApk" -> {
+                val rawPath = call.argument<String>("path")?.trim().orEmpty()
+                if (rawPath.isEmpty()) {
+                    result.error("INVALID_APK_PATH", "APK path is empty", null)
+                    return
+                }
+                try {
+                    val updatesRoot = File(cacheDir, "bryfo-updates").canonicalFile
+                    val apkFile = File(rawPath).canonicalFile
+                    val rootPrefix = updatesRoot.path + File.separator
+                    if (!apkFile.path.startsWith(rootPrefix) || !apkFile.name.endsWith(".apk", ignoreCase = true)) {
+                        result.error("INVALID_APK_PATH", "APK must reside inside app update cache", null)
+                        return
+                    }
+                    if (!apkFile.isFile || apkFile.length() <= 0L) {
+                        result.error("APK_NOT_FOUND", "Downloaded APK file does not exist", null)
+                        return
+                    }
+                    if (!packageManager.canRequestPackageInstalls()) {
+                        result.success("needs_permission")
+                        return
+                    }
+                    val apkUri = FileProvider.getUriForFile(
+                        this,
+                        "$packageName.update_fileprovider",
+                        apkFile,
+                    )
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(apkUri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(intent)
+                    result.success("launched")
+                } catch (e: Exception) {
+                    result.error("APK_INSTALL_FAILED", e.message ?: e.javaClass.simpleName, null)
+                }
+            }
+            else -> result.notImplemented()
+        }
+    }
+
     private fun requestNotificationPermission(result: MethodChannel.Result) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             result.success(true)
@@ -287,6 +354,7 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL_LOCAL_ENGINE = "dev.bryfo.mobile/local_engine"
         private const val CHANNEL_ENGINE_EVENTS = "dev.bryfo.mobile/engine_events"
         private const val CHANNEL_BACKGROUND = "dev.bryfo.mobile/background"
+        private const val CHANNEL_UPDATER = "dev.bryfo.mobile/updater"
         private const val REQ_POST_NOTIFICATIONS = 1001
     }
 }

@@ -14,6 +14,9 @@ class ClientSettings {
     this.syncIntervalMinutes = 15,
     this.wifiOnlySync = false,
     this.defaultCloudUrl = 'https://app.bryfo.com',
+    this.autoCheckUpdates = true,
+    this.skippedUpdateVersion,
+    this.lastUpdateCheckAt,
   });
 
   /// UI skin identifier: e.g. 'contrast', 'neutral', 'soft'.
@@ -46,6 +49,15 @@ class ClientSettings {
   /// Default Bryfo Cloud origin URL.
   final String defaultCloudUrl;
 
+  /// Whether to check GitHub Releases automatically on app startup.
+  final bool autoCheckUpdates;
+
+  /// Semantic version explicitly skipped by the user (e.g. `0.4.2`).
+  final String? skippedUpdateVersion;
+
+  /// ISO-8601 UTC timestamp of the last automatic update check.
+  final String? lastUpdateCheckAt;
+
   factory ClientSettings.fromJson(Map<String, dynamic> json) {
     return ClientSettings(
       skin: json['skin'] as String? ?? 'contrast',
@@ -75,6 +87,13 @@ class ClientSettings {
       defaultCloudUrl: json['default_cloud_url'] as String? ??
           json['defaultCloudUrl'] as String? ??
           'https://app.bryfo.com',
+      autoCheckUpdates: json['auto_check_updates'] as bool? ??
+          json['autoCheckUpdates'] as bool? ??
+          true,
+      skippedUpdateVersion: json['skipped_update_version'] as String? ??
+          json['skippedUpdateVersion'] as String?,
+      lastUpdateCheckAt: json['last_update_check_at'] as String? ??
+          json['lastUpdateCheckAt'] as String?,
     );
   }
 
@@ -90,6 +109,11 @@ class ClientSettings {
       'sync_interval_minutes': syncIntervalMinutes,
       'wifi_only_sync': wifiOnlySync,
       'default_cloud_url': defaultCloudUrl,
+      'auto_check_updates': autoCheckUpdates,
+      if (skippedUpdateVersion != null && skippedUpdateVersion!.isNotEmpty)
+        'skipped_update_version': skippedUpdateVersion,
+      if (lastUpdateCheckAt != null && lastUpdateCheckAt!.isNotEmpty)
+        'last_update_check_at': lastUpdateCheckAt,
     };
   }
 
@@ -104,6 +128,10 @@ class ClientSettings {
     int? syncIntervalMinutes,
     bool? wifiOnlySync,
     String? defaultCloudUrl,
+    bool? autoCheckUpdates,
+    String? skippedUpdateVersion,
+    bool clearSkippedUpdateVersion = false,
+    String? lastUpdateCheckAt,
   }) {
     return ClientSettings(
       skin: skin ?? this.skin,
@@ -117,6 +145,11 @@ class ClientSettings {
       syncIntervalMinutes: syncIntervalMinutes ?? this.syncIntervalMinutes,
       wifiOnlySync: wifiOnlySync ?? this.wifiOnlySync,
       defaultCloudUrl: defaultCloudUrl ?? this.defaultCloudUrl,
+      autoCheckUpdates: autoCheckUpdates ?? this.autoCheckUpdates,
+      skippedUpdateVersion: clearSkippedUpdateVersion
+          ? null
+          : (skippedUpdateVersion ?? this.skippedUpdateVersion),
+      lastUpdateCheckAt: lastUpdateCheckAt ?? this.lastUpdateCheckAt,
     );
   }
 
@@ -134,7 +167,10 @@ class ClientSettings {
           railMode == other.railMode &&
           syncIntervalMinutes == other.syncIntervalMinutes &&
           wifiOnlySync == other.wifiOnlySync &&
-          defaultCloudUrl == other.defaultCloudUrl;
+          defaultCloudUrl == other.defaultCloudUrl &&
+          autoCheckUpdates == other.autoCheckUpdates &&
+          skippedUpdateVersion == other.skippedUpdateVersion &&
+          lastUpdateCheckAt == other.lastUpdateCheckAt;
 
   @override
   int get hashCode => Object.hash(
@@ -148,5 +184,8 @@ class ClientSettings {
         syncIntervalMinutes,
         wifiOnlySync,
         defaultCloudUrl,
+        autoCheckUpdates,
+        skippedUpdateVersion,
+        lastUpdateCheckAt,
       );
 }

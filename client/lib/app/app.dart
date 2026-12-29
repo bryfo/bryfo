@@ -27,6 +27,7 @@ import '../features/migration/migration.dart';
 import '../features/onboarding/onboarding_screen.dart';
 import '../features/screener/screener.dart';
 import '../features/settings/settings.dart';
+import '../features/updates/update_dialog.dart';
 import '../features/workspaces/workspaces.dart';
 import '../shared/widgets/widgets.dart';
 
@@ -131,11 +132,11 @@ class _BryfoRootShellState extends ConsumerState<_BryfoRootShell>
   bool _trayHibernated = false;
   bool _certDialogOpen = false;
   bool _mcpDialogOpen = false;
+  bool _updateDialogOpen = false;
 
   DeepLinkHandler? _deepLinkHandler;
   StreamSubscription<SSEEvent>? _sseAlertSub;
   StreamSubscription<MobileEngineEvent>? _mobileEventSub;
-  final UpdateChecker _updateChecker = UpdateChecker();
   String? _lastInitializedWorkspaceKey;
 
   bool get _isDesktop =>
@@ -169,6 +170,13 @@ class _BryfoRootShellState extends ConsumerState<_BryfoRootShell>
       sse?.pause();
     } else if (state == AppLifecycleState.resumed) {
       sse?.resume();
+      if (widget.enablePlatformBridges && !kIsWeb && Platform.isAndroid) {
+        unawaited(
+          ref
+              .read(appUpdaterProvider.notifier)
+              .resumeInstallIfPermissionGranted(),
+        );
+      }
     }
   }
 
@@ -199,6 +207,60 @@ class _BryfoRootShellState extends ConsumerState<_BryfoRootShell>
     final store = ref.read(workspaceStoreProvider);
     if (store.onboardingCompleted && store.activeWorkspace != null) {
       await _initWorkspaceIfChanged(store.activeWorkspace);
+    }
+
+    // 5. Wire in-app auto-updater lifecycle hooks & delayed background check
+    if (widget.enablePlatformBridges) {
+      final updater = ref.read(appUpdaterProvider.notifier);
+      updater.setLifecycleHooks(
+        onPrepareForRestart: _stopServicesBeforeDesktopUpdate,
+        onExitApp: _exitDesktopAfterUpdate,
+      );
+      unawaited(_scheduleStartupUpdateCheck());
+    }
+  }
+
+  Future<void> _stopServicesBeforeDesktopUpdate() async {
+    final engine = ref.read(localEngineControllerProvider);
+    if (engine != null && engine.isRunning) {
+      try {
+        await engine.stop();
+      } catch (_) {}
+    }
+    if (_isDesktop) {
+      final tray = ref.read(desktopTrayManagerProvider);
+      if (tray != null) {
+        try {
+          await tray.dispose();
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<void> _exitDesktopAfterUpdate() async {
+    if (!_isDesktop) return;
+    final wm = ref.read(desktopWindowManagerProvider);
+    if (wm != null) {
+      await wm.quit();
+    } else {
+      exit(0);
+    }
+  }
+
+  Future<void> _scheduleStartupUpdateCheck() async {
+    await Future<void>.delayed(const Duration(seconds: 4));
+    if (!mounted) return;
+    final updater = ref.read(appUpdaterProvider.notifier);
+    await updater.checkForUpdates(
+      currentVersion: kBryfoAppVersion,
+      manual: false,
+    );
+    if (!mounted) return;
+    final st = ref.read(appUpdaterProvider);
+    if (st.shouldPromptUser && !_updateDialogOpen) {
+      _updateDialogOpen = true;
+      await showAppUpdateDialog(context);
+      _updateDialogOpen = false;
     }
   }
 
@@ -600,8 +662,6 @@ class _BryfoRootShellState extends ConsumerState<_BryfoRootShell>
         onRequestMobileNotificationPerm: mobileBg == null
             ? null
             : () => mobileBg.requestNotificationPermission(),
-        onCheckUpdates: () =>
-            _updateChecker.checkForUpdates(currentVersion: kBryfoAppVersion),
         onAccountsChanged: () {
           unawaited(ref.read(mailControllerProvider.notifier).refreshAll());
         },
