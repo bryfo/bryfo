@@ -52,3 +52,5 @@ flutter:
   assets:
     - assets/icons/
     - assets/tray/
+  shaders:
+    - shaders/liquid_glass.frag

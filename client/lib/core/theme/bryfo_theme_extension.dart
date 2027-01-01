@@ -2,6 +2,8 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'bryfo_design_system.dart';
+
 /// Semantic design token extension for Bryfo's 5 skins x light/dark modes.
 ///
 /// Mirrors the CSS custom properties in `web/src/styles/index.css` and usage
@@ -49,6 +51,16 @@ class BryfoColors extends ThemeExtension<BryfoColors> {
     required this.glassBlur,
     required this.ambientGradientColors,
     required this.shadowColor,
+    this.designSystem = BryfoDesignSystem.liquidGlass,
+    this.liquidGlassMode = LiquidGlassMode.frosted,
+    this.surfaceContainer = const Color(0xFFF0F1F4),
+    this.surfaceContainerHigh = const Color(0xFFE6E8EE),
+    this.tertiaryContainer = const Color(0xFFEAF2FF),
+    this.onTertiaryContainer = const Color(0xFF1D4ED8),
+    this.panelRadius = 22.0,
+    this.fabRadius = 999.0,
+    this.borderlessCards = false,
+    this.useConnectedCards = false,
   });
 
   final Color background;
@@ -109,6 +121,36 @@ class BryfoColors extends ThemeExtension<BryfoColors> {
 
   /// Shadow color used for overlays / hard offset shadows.
   final Color shadowColor;
+
+  /// Active flagship design system token identity.
+  final BryfoDesignSystem designSystem;
+
+  /// Active optical profile when [designSystem] is [BryfoDesignSystem.liquidGlass].
+  final LiquidGlassMode liquidGlassMode;
+
+  /// Tonal container surface used for grouped lists, pills, and cards.
+  final Color surfaceContainer;
+
+  /// Elevated tonal container surface for pressed/selected states.
+  final Color surfaceContainerHigh;
+
+  /// Expressive tertiary container fill (used prominently in MD3E).
+  final Color tertiaryContainer;
+
+  /// Foreground color rendered atop [tertiaryContainer].
+  final Color onTertiaryContainer;
+
+  /// Outer workspace panel/sheet corner radius.
+  final double panelRadius;
+
+  /// Floating action button corner radius (`999` pill vs `18` squircle).
+  final double fabRadius;
+
+  /// When true, cards rely on tonal separation instead of hairline strokes.
+  final bool borderlessCards;
+
+  /// When true, grouped cards share connected inner radii (MD3E style).
+  final bool useConnectedCards;
 
   /// Returns a semantic border matching the current skin's structural stroke.
   BorderSide structuralBorder([Color? color]) =>
@@ -192,6 +234,16 @@ class BryfoColors extends ThemeExtension<BryfoColors> {
     double? glassBlur,
     List<Color>? ambientGradientColors,
     Color? shadowColor,
+    BryfoDesignSystem? designSystem,
+    LiquidGlassMode? liquidGlassMode,
+    Color? surfaceContainer,
+    Color? surfaceContainerHigh,
+    Color? tertiaryContainer,
+    Color? onTertiaryContainer,
+    double? panelRadius,
+    double? fabRadius,
+    bool? borderlessCards,
+    bool? useConnectedCards,
   }) {
     return BryfoColors(
       background: background ?? this.background,
@@ -237,6 +289,16 @@ class BryfoColors extends ThemeExtension<BryfoColors> {
       ambientGradientColors:
           ambientGradientColors ?? this.ambientGradientColors,
       shadowColor: shadowColor ?? this.shadowColor,
+      designSystem: designSystem ?? this.designSystem,
+      liquidGlassMode: liquidGlassMode ?? this.liquidGlassMode,
+      surfaceContainer: surfaceContainer ?? this.surfaceContainer,
+      surfaceContainerHigh: surfaceContainerHigh ?? this.surfaceContainerHigh,
+      tertiaryContainer: tertiaryContainer ?? this.tertiaryContainer,
+      onTertiaryContainer: onTertiaryContainer ?? this.onTertiaryContainer,
+      panelRadius: panelRadius ?? this.panelRadius,
+      fabRadius: fabRadius ?? this.fabRadius,
+      borderlessCards: borderlessCards ?? this.borderlessCards,
+      useConnectedCards: useConnectedCards ?? this.useConnectedCards,
     );
   }
 
@@ -297,6 +359,20 @@ class BryfoColors extends ThemeExtension<BryfoColors> {
       glassBlur: lerpDouble(glassBlur, other.glassBlur, t)!,
       ambientGradientColors: lerpAmbient,
       shadowColor: Color.lerp(shadowColor, other.shadowColor, t)!,
+      designSystem: t < 0.5 ? designSystem : other.designSystem,
+      liquidGlassMode: t < 0.5 ? liquidGlassMode : other.liquidGlassMode,
+      surfaceContainer:
+          Color.lerp(surfaceContainer, other.surfaceContainer, t)!,
+      surfaceContainerHigh:
+          Color.lerp(surfaceContainerHigh, other.surfaceContainerHigh, t)!,
+      tertiaryContainer:
+          Color.lerp(tertiaryContainer, other.tertiaryContainer, t)!,
+      onTertiaryContainer:
+          Color.lerp(onTertiaryContainer, other.onTertiaryContainer, t)!,
+      panelRadius: lerpDouble(panelRadius, other.panelRadius, t)!,
+      fabRadius: lerpDouble(fabRadius, other.fabRadius, t)!,
+      borderlessCards: t < 0.5 ? borderlessCards : other.borderlessCards,
+      useConnectedCards: t < 0.5 ? useConnectedCards : other.useConnectedCards,
     );
   }
 }

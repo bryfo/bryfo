@@ -89,16 +89,67 @@ Future<void> showSettingsScreen(
       barrierColor: Colors.black54,
       builder: (ctx) {
         final c = ctx.bryfo;
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        final ShapeBorder shape = switch (c.designSystem) {
+          BryfoDesignSystem.liquidGlass => RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+              side: BorderSide(color: c.border, width: 1.0),
+            ),
+          BryfoDesignSystem.miuix => bryfoSquircleShape(26),
+          BryfoDesignSystem.md3e => RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(28),
+            ),
+        };
+        final List<BoxShadow> shadows = switch (c.designSystem) {
+          BryfoDesignSystem.liquidGlass => <BoxShadow>[
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.46 : 0.12),
+                blurRadius: 30,
+                offset: const Offset(0, 12),
+              ),
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.04),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          BryfoDesignSystem.miuix => <BoxShadow>[
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.56 : 0.16),
+                blurRadius: 36,
+                offset: const Offset(0, 16),
+              ),
+            ],
+          BryfoDesignSystem.md3e => <BoxShadow>[
+              BoxShadow(
+                color: c.shadowColor.withValues(alpha: isDark ? 0.48 : 0.18),
+                blurRadius: 28,
+                offset: const Offset(0, 12),
+              ),
+            ],
+        };
+        final modalBg = switch (c.designSystem) {
+          BryfoDesignSystem.liquidGlass => c.background,
+          BryfoDesignSystem.miuix => c.background,
+          BryfoDesignSystem.md3e => c.surfaceSecondary,
+        };
         return Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
           insetPadding: const EdgeInsets.all(24),
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(c.cardRadius),
-            side: c.structuralBorder(),
-          ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1080, maxHeight: 740),
-            child: screen,
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                color: modalBg,
+                shape: shape,
+                shadows: shadows,
+              ),
+              child: ClipPath(
+                clipper: ShapeBorderClipper(shape: shape),
+                child: screen,
+              ),
+            ),
           ),
         );
       },
@@ -287,6 +338,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         currentVersion: widget.currentVersion,
         platformOverride: widget.platformOverride,
         strings: s,
+        initiallyExpandAdvanced: false,
       );
     }
 
@@ -431,17 +483,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         }
 
         // Desktop 2-column layout (228px left nav rail)
+        final system = c.designSystem;
+        final isMd3e = system == BryfoDesignSystem.md3e;
+        final isMiuix = system == BryfoDesignSystem.miuix;
+        final railBg = isMiuix
+            ? c.background
+            : isMd3e
+                ? c.surfaceSecondary
+                : c.surfaceSecondary;
+        final contentBg = isMiuix ? c.background : c.surface;
+
         return Scaffold(
-          backgroundColor: c.background,
+          backgroundColor: isMd3e ? c.surfaceSecondary : c.background,
           body: Row(
             children: [
               Container(
                 width: 228,
                 decoration: BoxDecoration(
-                  color: c.surfaceSecondary,
-                  border: Border(
-                    right: BorderSide(color: c.separator, width: 1),
-                  ),
+                  color: railBg,
+                  border: c.borderlessCards
+                      ? null
+                      : Border(
+                          right: BorderSide(color: c.separator, width: 1),
+                        ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -511,7 +575,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               Expanded(
                 child: Container(
-                  color: c.surface,
+                  color: contentBg,
                   child: _buildPanel(
                     effectiveTab,
                     apiClient,
@@ -578,7 +642,14 @@ class _DesktopNavTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.bryfo;
-    final radius = BorderRadius.circular(c.buttonRadius);
+    final system = c.designSystem;
+    final isMd3e = system == BryfoDesignSystem.md3e;
+    final isMiuix = system == BryfoDesignSystem.miuix;
+    final radius = BorderRadius.circular(
+      isMd3e ? 999.0 : (isMiuix ? 12.0 : 10.0),
+    );
+    final duration = BryfoMotion.durationFor(system);
+    final curve = BryfoMotion.curveFor(system);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 1.5),
@@ -586,7 +657,7 @@ class _DesktopNavTile extends StatelessWidget {
         color: active ? c.activePillBg : Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: radius,
-          side: active
+          side: active && !c.borderlessCards
               ? BorderSide(color: c.activePillBorder, width: 1.0)
               : BorderSide.none,
         ),
@@ -595,22 +666,24 @@ class _DesktopNavTile extends StatelessWidget {
           onTap: onTap,
           borderRadius: radius,
           child: SizedBox(
-            height: 36,
+            height: isMd3e ? 40 : 36,
             child: Row(
               children: [
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 140),
-                  width: 3,
-                  height: active ? 18 : 0,
-                  decoration: BoxDecoration(
-                    color: c.accent,
-                    borderRadius: BorderRadius.circular(2),
+                if (!isMd3e)
+                  AnimatedContainer(
+                    duration: duration,
+                    curve: curve,
+                    width: 3,
+                    height: active ? 18 : 0,
+                    decoration: BoxDecoration(
+                      color: c.accent,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 9),
+                SizedBox(width: isMd3e ? 14 : 9),
                 Icon(
                   item.icon,
-                  size: 16,
+                  size: isMd3e ? 18 : 16,
                   color: active ? c.accentSoftForeground : c.muted,
                 ),
                 const SizedBox(width: 9),
@@ -622,11 +695,13 @@ class _DesktopNavTile extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                      color: active ? c.foreground : c.foreground.withValues(alpha: 0.85),
+                      color: active
+                          ? (isMd3e ? c.accentSoftForeground : c.foreground)
+                          : c.foreground.withValues(alpha: 0.85),
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 10),
               ],
             ),
           ),

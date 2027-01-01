@@ -15,6 +15,24 @@ Widget _wrap(
   );
 }
 
+Widget _wrapSystem(
+  Widget child, {
+  required BryfoDesignSystem system,
+  LiquidGlassMode glassMode = LiquidGlassMode.frosted,
+  Brightness brightness = Brightness.light,
+  Locale locale = const Locale('en'),
+}) {
+  return MaterialApp(
+    locale: locale,
+    theme: BryfoThemes.buildForDesignSystem(
+      system,
+      brightness,
+      liquidGlassMode: glassMode,
+    ),
+    home: Scaffold(body: Center(child: child)),
+  );
+}
+
 void main() {
   group('initialsOf', () {
     test('extracts CJK and Latin initials and strips annotations', () {
@@ -338,6 +356,366 @@ void main() {
       expect(AppStrings.forLangCode('zh-CN'), AppStrings.zh);
       expect(AppStrings.of(const Locale('en')).skinStandard, 'Default');
       expect(AppStrings.of(const Locale('zh')).skinNameByKey('glass'), '毛玻璃');
+    });
+  });
+
+  group('Adaptive 3-Design-System widgets', () {
+    testWidgets('LiquidGlassSurface renders across all modes and tint states',
+        (tester) async {
+      for (final mode in LiquidGlassMode.values) {
+        await tester.pumpWidget(
+          _wrapSystem(
+            LiquidGlassSurface(
+              padding: const EdgeInsets.all(12),
+              tintColor: mode == LiquidGlassMode.liquid
+                  ? const Color(0xFF2563EB)
+                  : null,
+              tintAlpha: mode == LiquidGlassMode.liquid ? 0.5 : 0.0,
+              child: Text('Glass ${mode.key}'),
+            ),
+            system: BryfoDesignSystem.liquidGlass,
+            glassMode: mode,
+          ),
+        );
+        expect(find.text('Glass ${mode.key}'), findsOneWidget);
+      }
+
+      // Guard inside unbounded Row width.
+      await tester.pumpWidget(
+        _wrapSystem(
+          const Row(
+            children: [
+              LiquidGlassSurface(
+                padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: Text('Row Glass'),
+              ),
+            ],
+          ),
+          system: BryfoDesignSystem.liquidGlass,
+        ),
+      );
+      expect(find.text('Row Glass'), findsOneWidget);
+    });
+
+    testWidgets('BryfoDesignSwitcherBar switches liquidGlass -> miuix -> md3e',
+        (tester) async {
+      var active = BryfoDesignSystem.liquidGlass;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: BryfoThemes.buildForDesignSystem(active, Brightness.light),
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              return Scaffold(
+                body: Center(
+                  child: BryfoDesignSwitcherBar(
+                    value: active,
+                    strings: AppStrings.en,
+                    onChanged: (next) => setState(() => active = next),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+
+      await tester.tap(find.text(AppStrings.en.designMiuix));
+      await tester.pumpAndSettle();
+      expect(active, BryfoDesignSystem.miuix);
+
+      await tester.tap(find.text(AppStrings.en.designMd3e));
+      await tester.pumpAndSettle();
+      expect(active, BryfoDesignSystem.md3e);
+
+      await tester.tap(find.text(AppStrings.en.designLiquidGlass));
+      await tester.pumpAndSettle();
+      expect(active, BryfoDesignSystem.liquidGlass);
+    });
+
+    testWidgets(
+        'BryfoAdaptiveSwitch shows checkmark only when checked in MD3E and toggles',
+        (tester) async {
+      // Checked MD3E -> shows checkmark
+      await tester.pumpWidget(
+        _wrapSystem(
+          BryfoAdaptiveSwitch(value: true, onChanged: (_) {}),
+          system: BryfoDesignSystem.md3e,
+        ),
+      );
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+
+      // Unchecked MD3E -> no checkmark
+      await tester.pumpWidget(
+        _wrapSystem(
+          BryfoAdaptiveSwitch(value: false, onChanged: (_) {}),
+          system: BryfoDesignSystem.md3e,
+        ),
+      );
+      expect(find.byIcon(Icons.check_rounded), findsNothing);
+
+      // Checked Liquid Glass & MIUIX -> no checkmark
+      for (final sys in const [
+        BryfoDesignSystem.liquidGlass,
+        BryfoDesignSystem.miuix,
+      ]) {
+        await tester.pumpWidget(
+          _wrapSystem(
+            BryfoAdaptiveSwitch(
+              key: ValueKey('switch_${sys.key}'),
+              value: true,
+              onChanged: (_) {},
+            ),
+            system: sys,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byIcon(Icons.check_rounded), findsNothing);
+      }
+
+      // Toggle callback + disabled behavior
+      bool? nextValue;
+      await tester.pumpWidget(
+        _wrapSystem(
+          BryfoAdaptiveSwitch(
+            value: false,
+            onChanged: (v) => nextValue = v,
+          ),
+          system: BryfoDesignSystem.miuix,
+        ),
+      );
+      await tester.tap(find.byType(BryfoAdaptiveSwitch));
+      expect(nextValue, isTrue);
+
+      await tester.pumpWidget(
+        _wrapSystem(
+          const BryfoAdaptiveSwitch(value: false, onChanged: null),
+          system: BryfoDesignSystem.miuix,
+        ),
+      );
+      await tester.tap(find.byType(BryfoAdaptiveSwitch));
+      expect(nextValue, isTrue);
+    });
+
+    testWidgets('BryfoAdaptiveSegmented adapts across all 3 systems',
+        (tester) async {
+      for (final sys in BryfoDesignSystem.values) {
+        String selected = 'a';
+        await tester.pumpWidget(
+          _wrapSystem(
+            StatefulBuilder(
+              key: ValueKey('seg_${sys.key}'),
+              builder: (context, setState) => BryfoAdaptiveSegmented<String>(
+                value: selected,
+                onChanged: (v) => setState(() => selected = v),
+                options: const [
+                  BryfoSegmentOption<String>(value: 'a', label: 'Alpha'),
+                  BryfoSegmentOption<String>(value: 'b', label: 'Beta'),
+                  BryfoSegmentOption<String>(value: 'c', label: 'Gamma'),
+                ],
+              ),
+            ),
+            system: sys,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Beta'));
+        await tester.pumpAndSettle();
+        expect(selected, 'b', reason: 'failed on ${sys.key}');
+      }
+    });
+
+    testWidgets('BryfoAdaptiveFab handles tap and extended label across systems',
+        (tester) async {
+      for (final sys in BryfoDesignSystem.values) {
+        var tapped = 0;
+        await tester.pumpWidget(
+          _wrapSystem(
+            BryfoAdaptiveFab(
+              extendedLabel: 'Compose',
+              tooltip: 'New message',
+              onPressed: () => tapped++,
+            ),
+            system: sys,
+          ),
+        );
+
+        expect(find.text('Compose'), findsOneWidget);
+        await tester.tap(find.byType(BryfoAdaptiveFab));
+        await tester.pumpAndSettle();
+        expect(tapped, 1, reason: 'FAB tap failed on ${sys.key}');
+      }
+    });
+
+    testWidgets(
+        'BryfoAdaptiveBottomBar renders 4 tabs, 99+ badge, and fires tab/compose callbacks',
+        (tester) async {
+      final items = const <BryfoNavTabItem>[
+        BryfoNavTabItem(
+          id: 'inbox',
+          label: 'Inbox',
+          icon: Icons.inbox_outlined,
+          activeIcon: Icons.inbox_rounded,
+          badge: 120,
+        ),
+        BryfoNavTabItem(
+          id: 'brief',
+          label: 'Brief',
+          icon: Icons.auto_awesome_outlined,
+          activeIcon: Icons.auto_awesome_rounded,
+        ),
+        BryfoNavTabItem(
+          id: 'feed',
+          label: 'Feed',
+          icon: Icons.rss_feed_outlined,
+          activeIcon: Icons.rss_feed_rounded,
+        ),
+        BryfoNavTabItem(
+          id: 'settings',
+          label: 'Settings',
+          icon: Icons.settings_outlined,
+          activeIcon: Icons.settings_rounded,
+        ),
+      ];
+
+      for (final sys in BryfoDesignSystem.values) {
+        String activeId = 'inbox';
+        var composeCount = 0;
+
+        await tester.pumpWidget(
+          _wrapSystem(
+            SizedBox(
+              width: 390,
+              child: StatefulBuilder(
+                builder: (context, setState) => BryfoAdaptiveBottomBar(
+                  items: items,
+                  activeId: activeId,
+                  onSelect: (id) => setState(() => activeId = id),
+                  onCompose: () => composeCount++,
+                  composeTooltip: 'Compose mail',
+                ),
+              ),
+            ),
+            system: sys,
+          ),
+        );
+
+        expect(find.text('99+'), findsOneWidget);
+        await tester.tap(find.byIcon(Icons.rss_feed_outlined));
+        await tester.pumpAndSettle();
+        expect(activeId, 'feed', reason: 'tab switch failed on ${sys.key}');
+
+        await tester.tap(find.byType(BryfoAdaptiveFab));
+        await tester.pumpAndSettle();
+        expect(composeCount, 1, reason: 'compose FAB failed on ${sys.key}');
+      }
+    });
+
+    testWidgets('BryfoAdaptiveActionBar fires actions across all 3 systems',
+        (tester) async {
+      for (final sys in BryfoDesignSystem.values) {
+        var archived = false;
+        var deleted = false;
+        await tester.pumpWidget(
+          _wrapSystem(
+            BryfoAdaptiveActionBar(
+              actions: [
+                BryfoToolbarAction(
+                  icon: Icons.archive_outlined,
+                  tooltip: 'Archive',
+                  active: true,
+                  onPressed: () => archived = true,
+                ),
+                BryfoToolbarAction(
+                  icon: Icons.delete_outline,
+                  tooltip: 'Delete',
+                  destructive: true,
+                  onPressed: () => deleted = true,
+                ),
+              ],
+            ),
+            system: sys,
+          ),
+        );
+
+        await tester.tap(find.byIcon(Icons.archive_outlined));
+        await tester.tap(find.byIcon(Icons.delete_outline));
+        expect(archived, isTrue, reason: 'archive failed on ${sys.key}');
+        expect(deleted, isTrue, reason: 'delete failed on ${sys.key}');
+      }
+    });
+
+    testWidgets(
+        'DesignSystemPicker switches selection in both wide row and narrow column layouts',
+        (tester) async {
+      var selected = BryfoDesignSystem.liquidGlass;
+      // Wide row layout
+      await tester.pumpWidget(
+        _wrapSystem(
+          SizedBox(
+            width: 560,
+            child: StatefulBuilder(
+              builder: (context, setState) => DesignSystemPicker(
+                value: selected,
+                strings: AppStrings.en,
+                onChanged: (next) => setState(() => selected = next),
+              ),
+            ),
+          ),
+          system: BryfoDesignSystem.liquidGlass,
+        ),
+      );
+      await tester.tap(find.text(AppStrings.en.designMiuix));
+      await tester.pumpAndSettle();
+      expect(selected, BryfoDesignSystem.miuix);
+
+      // Narrow column layout
+      await tester.pumpWidget(
+        _wrapSystem(
+          SizedBox(
+            width: 280,
+            child: StatefulBuilder(
+              builder: (context, setState) => DesignSystemPicker(
+                value: selected,
+                strings: AppStrings.en,
+                onChanged: (next) => setState(() => selected = next),
+              ),
+            ),
+          ),
+          system: BryfoDesignSystem.miuix,
+        ),
+      );
+      await tester.tap(find.text(AppStrings.en.designMd3e));
+      await tester.pumpAndSettle();
+      expect(selected, BryfoDesignSystem.md3e);
+    });
+
+    testWidgets('LiquidGlassModePicker switches frosted -> hybrid -> liquid',
+        (tester) async {
+      var mode = LiquidGlassMode.frosted;
+      await tester.pumpWidget(
+        _wrapSystem(
+          SizedBox(
+            width: 420,
+            child: StatefulBuilder(
+              builder: (context, setState) => LiquidGlassModePicker(
+                value: mode,
+                strings: AppStrings.en,
+                onChanged: (next) => setState(() => mode = next),
+              ),
+            ),
+          ),
+          system: BryfoDesignSystem.liquidGlass,
+        ),
+      );
+
+      await tester.tap(find.text(AppStrings.en.liquidGlassModeHybrid));
+      await tester.pumpAndSettle();
+      expect(mode, LiquidGlassMode.hybrid);
+
+      await tester.tap(find.text(AppStrings.en.liquidGlassModeLiquid));
+      await tester.pumpAndSettle();
+      expect(mode, LiquidGlassMode.liquid);
     });
   });
 }

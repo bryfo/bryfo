@@ -713,4 +713,70 @@ final class AppStringsZh extends AppStrings {
   String get migrationReauthAction => '重新授权';
   @override
   String get migrationComplete => '迁移已完成';
+
+  // Design Systems (Liquid Glass / MIUIX / MD3E)
+  @override
+  String get designSystemTitle => '设计体系';
+  @override
+  String get designSystemSubtitle => '随时切换整套界面形态与交互手感，无需重启';
+  @override
+  String get designLiquidGlass => '液态玻璃';
+  @override
+  String get designLiquidGlassDesc => '克制通透 · 悬浮光学折射';
+  @override
+  String get designMiuix => 'MIUIX';
+  @override
+  String get designMiuixDesc => 'HyperOS · 超椭圆分层与阻尼手感';
+  @override
+  String get designMd3e => 'MD3E';
+  @override
+  String get designMd3eDesc => 'Android 16 · 表现力色调与形变弹簧';
+  @override
+  String get liquidGlassModeTitle => '液态玻璃质感';
+  @override
+  String get liquidGlassModeFrosted => '柔雾';
+  @override
+  String get liquidGlassModeHybrid => '混合';
+  @override
+  String get liquidGlassModeLiquid => '澄澈';
+
+  // Mobile Bottom Navigation & Quick Filters
+  @override
+  String get navShortInbox => '收件箱';
+  @override
+  String get navShortBrief => '简报';
+  @override
+  String get navShortFeed => '阅读流';
+  @override
+  String get navShortSettings => '设置';
+  @override
+  String get navShortScreener => '筛选';
+  @override
+  String get filterAll => '全部';
+  @override
+  String get filterNeedsReply => '待回复';
+  @override
+  String get moreFolders => '更多文件夹';
+  @override
+  String get mailActions => '邮件操作';
+  @override
+  String get quickReplyHint => '快速回复…';
+
+  // Progressive Disclosure & Simplified Onboarding
+  @override
+  String get advancedEngineTitle => '高级与本地引擎';
+  @override
+  String get advancedEngineSubtitle => '本地端口、托盘休眠、证书指纹与同步诊断';
+  @override
+  String get onboardingHeroTitle => '欢迎使用 Bryfo';
+  @override
+  String get onboardingHeroSubtitle => '纯净专注的多邮箱与 AI 邮件客户端';
+  @override
+  String get onboardingLocalDesc => '邮件保存在本机，打开即用、离线随时可查';
+  @override
+  String get onboardingCloudDesc => '跨设备云端同步，随时随地接续处理邮件';
+  @override
+  String get onboardingSelfHostedDesc => '连接你自己部署的 Bryfo 服务器';
+  @override
+  String get onboardingDesignHint => '先挑一套顺眼的界面风格，之后随时可在设置切换';
 }

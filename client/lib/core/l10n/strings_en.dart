@@ -756,4 +756,76 @@ final class AppStringsEn extends AppStrings {
   String get migrationReauthAction => 'Re-authorize';
   @override
   String get migrationComplete => 'Migration complete';
+
+  // Design Systems (Liquid Glass / MIUIX / MD3E)
+  @override
+  String get designSystemTitle => 'Design System';
+  @override
+  String get designSystemSubtitle =>
+      'Switch full native UI style and motion physics live';
+  @override
+  String get designLiquidGlass => 'Liquid Glass';
+  @override
+  String get designLiquidGlassDesc => 'Restrained · Floating optical glass';
+  @override
+  String get designMiuix => 'MIUIX';
+  @override
+  String get designMiuixDesc => 'HyperOS · Squircle cards & Folme spring';
+  @override
+  String get designMd3e => 'MD3E';
+  @override
+  String get designMd3eDesc => 'Android 16 · Expressive tones & spring';
+  @override
+  String get liquidGlassModeTitle => 'Glass Appearance';
+  @override
+  String get liquidGlassModeFrosted => 'Frosted';
+  @override
+  String get liquidGlassModeHybrid => 'Hybrid';
+  @override
+  String get liquidGlassModeLiquid => 'Clear';
+
+  // Mobile Bottom Navigation & Quick Filters
+  @override
+  String get navShortInbox => 'Inbox';
+  @override
+  String get navShortBrief => 'Brief';
+  @override
+  String get navShortFeed => 'Feed';
+  @override
+  String get navShortSettings => 'Settings';
+  @override
+  String get navShortScreener => 'Screen';
+  @override
+  String get filterAll => 'All';
+  @override
+  String get filterNeedsReply => 'Reply';
+  @override
+  String get moreFolders => 'More folders';
+  @override
+  String get mailActions => 'Mail actions';
+  @override
+  String get quickReplyHint => 'Quick reply…';
+
+  // Progressive Disclosure & Simplified Onboarding
+  @override
+  String get advancedEngineTitle => 'Advanced & Local Engine';
+  @override
+  String get advancedEngineSubtitle =>
+      'Local port, tray hibernation, certificates & diagnostics';
+  @override
+  String get onboardingHeroTitle => 'Welcome to Bryfo';
+  @override
+  String get onboardingHeroSubtitle =>
+      'A calm, fast multi-account AI mail app';
+  @override
+  String get onboardingLocalDesc =>
+      'Stored privately on your device, instant & offline-ready';
+  @override
+  String get onboardingCloudDesc => 'Sync seamlessly across all your devices';
+  @override
+  String get onboardingSelfHostedDesc =>
+      'Connect to your own self-hosted Bryfo server';
+  @override
+  String get onboardingDesignHint =>
+      'Pick a look you like — switch anytime in Settings';
 }

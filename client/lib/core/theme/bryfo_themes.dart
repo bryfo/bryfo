@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'bryfo_design_system.dart';
 import 'bryfo_skin.dart';
 import 'bryfo_theme_extension.dart';
 
@@ -97,6 +98,387 @@ abstract final class BryfoThemes {
   static Color swatchColor(BryfoSkin skin, Brightness brightness) {
     final c = colorsFor(skin, brightness);
     return c.accent;
+  }
+
+  /// Returns the [BryfoColors] token set for one of the 3 flagship design
+  /// systems (`Liquid Glass`, `MIUIX`, `MD3E`) and [brightness].
+  static BryfoColors colorsForDesignSystem(
+    BryfoDesignSystem system,
+    Brightness brightness, {
+    LiquidGlassMode liquidGlassMode = LiquidGlassMode.frosted,
+  }) {
+    final isDark = brightness == Brightness.dark;
+    final base = switch ((system, isDark)) {
+      (BryfoDesignSystem.liquidGlass, false) => _liquidGlassLight,
+      (BryfoDesignSystem.liquidGlass, true) => _liquidGlassDark,
+      (BryfoDesignSystem.miuix, false) => _miuixLight,
+      (BryfoDesignSystem.miuix, true) => _miuixDark,
+      (BryfoDesignSystem.md3e, false) => _md3eLight,
+      (BryfoDesignSystem.md3e, true) => _md3eDark,
+    };
+    if (system == BryfoDesignSystem.liquidGlass &&
+        base.liquidGlassMode != liquidGlassMode) {
+      return base.copyWith(liquidGlassMode: liquidGlassMode);
+    }
+    return base;
+  }
+
+  /// Builds a fully configured [ThemeData] for one of the 3 flagship design
+  /// systems without affecting legacy [build] callers.
+  static ThemeData buildForDesignSystem(
+    BryfoDesignSystem system,
+    Brightness brightness, {
+    LiquidGlassMode liquidGlassMode = LiquidGlassMode.frosted,
+  }) {
+    final c = colorsForDesignSystem(
+      system,
+      brightness,
+      liquidGlassMode: liquidGlassMode,
+    );
+    final isDark = brightness == Brightness.dark;
+    final isMd3e = system == BryfoDesignSystem.md3e;
+    final isMiuix = system == BryfoDesignSystem.miuix;
+
+    final colorScheme = ColorScheme(
+      brightness: brightness,
+      primary: c.accent,
+      onPrimary: c.accentForeground,
+      primaryContainer: c.accentSoft,
+      onPrimaryContainer: c.accentSoftForeground,
+      secondary: c.surfaceSecondary,
+      onSecondary: c.foreground,
+      secondaryContainer: c.surfaceContainer,
+      onSecondaryContainer: c.foreground,
+      tertiary: c.onTertiaryContainer,
+      onTertiary: c.tertiaryContainer,
+      tertiaryContainer: c.tertiaryContainer,
+      onTertiaryContainer: c.onTertiaryContainer,
+      error: c.danger,
+      onError: c.dangerForeground,
+      errorContainer: c.dangerSoft,
+      onErrorContainer: c.dangerSoftForeground,
+      surface: c.surface,
+      onSurface: c.foreground,
+      onSurfaceVariant: c.muted,
+      outline: c.border,
+      outlineVariant: c.separator,
+      shadow: c.shadowColor,
+      scrim: Colors.black.withValues(alpha: isDark ? 0.6 : 0.4),
+      inverseSurface: c.foreground,
+      onInverseSurface: c.background,
+      inversePrimary: c.accentSoftForeground,
+      surfaceContainerLowest: c.background,
+      surfaceContainerLow: c.surface,
+      surfaceContainer: c.surfaceContainer,
+      surfaceContainerHigh: c.surfaceContainerHigh,
+      surfaceContainerHighest: c.defaultFill,
+    );
+
+    final baseText = (isDark
+            ? Typography.material2021().white
+            : Typography.material2021().black)
+        .apply(bodyColor: c.foreground, displayColor: c.foreground);
+
+    TextStyle clampStyle(TextStyle? style, double fallbackSize) {
+      final s = style ?? TextStyle(fontSize: fallbackSize, color: c.foreground);
+      final rawSize = s.fontSize ?? fallbackSize;
+      return s.copyWith(
+        fontSize: rawSize < BryfoTypography.minFontSize
+            ? BryfoTypography.minFontSize
+            : rawSize,
+      );
+    }
+
+    final textTheme = baseText.copyWith(
+      displayLarge: clampStyle(baseText.displayLarge, 32).copyWith(
+        fontWeight: isMd3e ? FontWeight.w700 : FontWeight.w600,
+        letterSpacing: isMd3e ? -0.6 : -0.3,
+      ),
+      displayMedium: clampStyle(baseText.displayMedium, 28).copyWith(
+        fontWeight: isMd3e ? FontWeight.w700 : FontWeight.w600,
+      ),
+      displaySmall: clampStyle(baseText.displaySmall, 24).copyWith(
+        fontWeight: isMd3e ? FontWeight.w700 : FontWeight.w600,
+      ),
+      headlineLarge: clampStyle(baseText.headlineLarge, 22).copyWith(
+        fontWeight: isMd3e ? FontWeight.w700 : FontWeight.w600,
+        letterSpacing: isMd3e ? -0.4 : -0.2,
+      ),
+      headlineMedium: clampStyle(baseText.headlineMedium, 20).copyWith(
+        fontWeight: isMd3e ? FontWeight.w700 : FontWeight.w600,
+      ),
+      headlineSmall: clampStyle(baseText.headlineSmall, 18).copyWith(
+        fontWeight: isMd3e ? FontWeight.w700 : FontWeight.w600,
+      ),
+      titleLarge: clampStyle(baseText.titleLarge, 18).copyWith(
+        fontWeight: isMd3e ? FontWeight.w700 : FontWeight.w600,
+        letterSpacing: isMd3e ? -0.25 : -0.1,
+      ),
+      titleMedium: clampStyle(baseText.titleMedium, 15).copyWith(
+        fontWeight: isMd3e ? FontWeight.w700 : FontWeight.w600,
+      ),
+      titleSmall: clampStyle(baseText.titleSmall, 13).copyWith(
+        fontWeight: FontWeight.w600,
+      ),
+      bodyLarge: clampStyle(baseText.bodyLarge, 14),
+      bodyMedium: clampStyle(baseText.bodyMedium, 13),
+      bodySmall: clampStyle(baseText.bodySmall, 12).copyWith(color: c.muted),
+      labelLarge: clampStyle(baseText.labelLarge, 13).copyWith(
+        fontWeight: isMd3e ? FontWeight.w700 : FontWeight.w600,
+      ),
+      labelMedium: clampStyle(baseText.labelMedium, 12).copyWith(
+        fontWeight: FontWeight.w500,
+      ),
+      labelSmall: clampStyle(baseText.labelSmall, 11).copyWith(
+        fontSize: 11.0,
+        color: c.muted,
+        fontFeatures: BryfoTypography.tabularNums,
+      ),
+    );
+
+    final fieldRadius = BorderRadius.circular(c.buttonRadius);
+    final cardRadius = BorderRadius.circular(c.cardRadius);
+    final panelRadius = BorderRadius.circular(c.panelRadius);
+    final buttonShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(c.buttonRadius),
+    );
+    final cardSide = c.borderlessCards
+        ? BorderSide.none
+        : BorderSide(color: c.border, width: c.borderWidth);
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: brightness,
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: c.background,
+      canvasColor: c.surface,
+      cardColor: c.surface,
+      dividerColor: c.separator,
+      focusColor: c.focus.withValues(alpha: 0.14),
+      hoverColor: c.defaultFill.withValues(alpha: isDark ? 0.45 : 0.65),
+      splashFactory: isMiuix
+          ? NoSplash.splashFactory
+          : InkSparkle.splashFactory,
+      splashColor: isMiuix ? Colors.transparent : c.accent.withValues(alpha: 0.08),
+      highlightColor: c.accent.withValues(alpha: isMiuix ? 0.04 : 0.05),
+      textTheme: textTheme,
+      primaryTextTheme: textTheme,
+      extensions: <ThemeExtension<dynamic>>[c],
+      appBarTheme: AppBarTheme(
+        backgroundColor: c.background,
+        foregroundColor: c.foreground,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
+        titleTextStyle: textTheme.titleLarge,
+        iconTheme: IconThemeData(color: c.foreground, size: 20),
+        shape: const Border(),
+      ),
+      cardTheme: CardThemeData(
+        color: c.surface,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: cardRadius,
+          side: cardSide,
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: c.overlay,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: panelRadius,
+          side: c.borderlessCards
+              ? BorderSide.none
+              : BorderSide(color: c.border, width: c.borderWidth),
+        ),
+        titleTextStyle: textTheme.titleMedium,
+        contentTextStyle: textTheme.bodyMedium,
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: c.overlay,
+        surfaceTintColor: Colors.transparent,
+        elevation: isMiuix ? 6 : 4,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(c.radius + 4),
+          side: c.borderlessCards
+              ? BorderSide.none
+              : BorderSide(color: c.border, width: c.borderWidth),
+        ),
+        textStyle: textTheme.bodyMedium,
+      ),
+      dividerTheme: DividerThemeData(
+        color: c.separator,
+        thickness: 0.75,
+        space: 1.0,
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: c.fieldBackground,
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        hintStyle: textTheme.bodyMedium?.copyWith(color: c.muted),
+        labelStyle: textTheme.bodyMedium?.copyWith(color: c.muted),
+        errorStyle: TextStyle(
+          fontSize: BryfoTypography.minFontSize,
+          color: c.danger,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: fieldRadius,
+          borderSide: c.borderlessCards
+              ? BorderSide.none
+              : BorderSide(color: c.fieldBorder, width: c.borderWidth),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: fieldRadius,
+          borderSide: c.borderlessCards
+              ? BorderSide.none
+              : BorderSide(color: c.fieldBorder, width: c.borderWidth),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: fieldRadius,
+          borderSide: BorderSide(color: c.focus, width: 1.5),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: fieldRadius,
+          borderSide: BorderSide(color: c.danger, width: 1.0),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: fieldRadius,
+          borderSide: BorderSide(color: c.danger, width: 1.5),
+        ),
+        disabledBorder: OutlineInputBorder(
+          borderRadius: fieldRadius,
+          borderSide: c.borderlessCards
+              ? BorderSide.none
+              : BorderSide(
+                  color: c.fieldBorder.withValues(alpha: 0.45),
+                  width: c.borderWidth,
+                ),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: c.accent,
+          foregroundColor: c.accentForeground,
+          disabledBackgroundColor: c.defaultFill,
+          disabledForegroundColor: c.muted,
+          elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          minimumSize: const Size(0, 38),
+          textStyle: textTheme.labelLarge,
+          shape: buttonShape,
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: c.foreground,
+          backgroundColor: c.borderlessCards ? c.surfaceContainer : c.surface,
+          side: c.borderlessCards
+              ? BorderSide.none
+              : BorderSide(color: c.border, width: c.borderWidth),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          minimumSize: const Size(0, 38),
+          textStyle: textTheme.labelLarge,
+          shape: buttonShape,
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: c.foreground,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          minimumSize: const Size(0, 36),
+          textStyle: textTheme.labelLarge,
+          shape: buttonShape,
+        ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(
+          foregroundColor: c.foreground,
+          shape: buttonShape,
+          side: BorderSide.none,
+        ),
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: isMd3e ? c.accentSoft : c.accent,
+        foregroundColor: isMd3e ? c.accentSoftForeground : c.accentForeground,
+        elevation: isMiuix ? 3 : 2,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(c.fabRadius),
+        ),
+      ),
+      scrollbarTheme: ScrollbarThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.hovered) ||
+              states.contains(WidgetState.dragged)) {
+            return c.foreground.withValues(alpha: 0.30);
+          }
+          return c.foreground.withValues(alpha: 0.14);
+        }),
+        thickness: WidgetStateProperty.all(5.0),
+        radius: const Radius.circular(999.0),
+        crossAxisMargin: 2.0,
+      ),
+      tooltipTheme: TooltipThemeData(
+        waitDuration: const Duration(milliseconds: 280),
+        decoration: BoxDecoration(
+          color: c.overlay,
+          borderRadius: BorderRadius.circular(c.radius),
+          border: c.borderlessCards
+              ? null
+              : Border.all(color: c.border, width: c.borderWidth),
+        ),
+        textStyle: TextStyle(
+          fontSize: BryfoTypography.minFontSize,
+          color: c.foreground,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: c.overlay,
+        contentTextStyle: textTheme.bodyMedium?.copyWith(color: c.foreground),
+        actionTextColor: c.accentSoftForeground,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(c.cardRadius),
+          side: c.borderlessCards
+              ? BorderSide.none
+              : BorderSide(color: c.border, width: c.borderWidth),
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+      checkboxTheme: CheckboxThemeData(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(isMd3e ? 6.0 : 5.0),
+        ),
+        side: BorderSide(
+          color: isDark ? c.muted : c.border,
+          width: 1.5,
+        ),
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return c.accent;
+          return Colors.transparent;
+        }),
+        checkColor: WidgetStateProperty.all(c.accentForeground),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return c.accentForeground;
+          return isMiuix ? Colors.white : c.muted;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return c.accent;
+          return c.surfaceContainerHigh;
+        }),
+        trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+        trackOutlineWidth: WidgetStateProperty.all(0.0),
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: c.accent,
+        linearTrackColor: c.surfaceContainer,
+      ),
+    );
   }
 
   /// Builds a fully configured [ThemeData] for the given [skin] and [brightness].
@@ -869,6 +1251,335 @@ abstract final class BryfoThemes {
     glassBlur: 0.0,
     ambientGradientColors: <Color>[],
     shadowColor: Color(0x47EEEEEE),
+  );
+
+  // ---------------------------------------------------------------------------
+  // Flagship Design Systems (Liquid Glass / MIUIX / MD3E)
+  // ---------------------------------------------------------------------------
+
+  // A. Liquid Glass — Restrained macOS Tahoe / iOS 26
+  static const BryfoColors _liquidGlassLight = BryfoColors(
+    designSystem: BryfoDesignSystem.liquidGlass,
+    liquidGlassMode: LiquidGlassMode.frosted,
+    background: Color(0xFFF1F2F5),
+    foreground: Color(0xFF0F172A),
+    surface: Color(0xFFFFFFFF),
+    surfaceSecondary: Color(0xFFF6F7F9),
+    surfaceTertiary: Color(0xFFECEEF2),
+    surfaceContainer: Color(0xFFECEEF2),
+    surfaceContainerHigh: Color(0xFFE4E6EC),
+    overlay: Color(0xE8FFFFFF),
+    muted: Color(0xFF475569),
+    defaultFill: Color(0x120F172A),
+    accent: Color(0xFF2563EB),
+    accentForeground: Color(0xFFFFFFFF),
+    accentSoft: Color(0xFFEAF1FF),
+    accentSoftForeground: Color(0xFF1D4ED8),
+    tertiaryContainer: Color(0xFFEAF2FF),
+    onTertiaryContainer: Color(0xFF1D4ED8),
+    danger: Color(0xFFC81E2B),
+    dangerForeground: Color(0xFFFFFFFF),
+    dangerSoft: Color(0x1EC81E2B),
+    dangerSoftForeground: Color(0xFF91111C),
+    success: Color(0xFF006224),
+    successForeground: Color(0xFFFFFFFF),
+    successSoft: Color(0x1E006224),
+    successSoftForeground: Color(0xFF004B1B),
+    warning: Color(0xFF813E00),
+    warningForeground: Color(0xFFFFFFFF),
+    warningSoft: Color(0x1E813E00),
+    warningSoftForeground: Color(0xFF663100),
+    fieldBackground: Color(0xFFF6F7F9),
+    fieldBorder: Color(0x1F0F172A),
+    border: Color(0x140F172A),
+    separator: Color(0x120F172A),
+    focus: Color(0xFF2563EB),
+    activePillBg: Color(0xFFEAF1FF),
+    activePillBorder: Color(0x3D2563EB),
+    borderWidth: 1.0,
+    radius: 14.0,
+    buttonRadius: 14.0,
+    cardRadius: 20.0,
+    panelRadius: 22.0,
+    fabRadius: 999.0,
+    borderlessCards: false,
+    useConnectedCards: false,
+    useHardShadow: false,
+    useGlassBlur: true,
+    glassBlur: 20.0,
+    ambientGradientColors: <Color>[
+      Color(0x1F60A5FA),
+      Color(0x1A94A3B8),
+    ],
+    shadowColor: Color(0x120F172A),
+  );
+
+  static const BryfoColors _liquidGlassDark = BryfoColors(
+    designSystem: BryfoDesignSystem.liquidGlass,
+    liquidGlassMode: LiquidGlassMode.frosted,
+    background: Color(0xFF0C0D11),
+    foreground: Color(0xFFF8FAFC),
+    surface: Color(0xFF13151C),
+    surfaceSecondary: Color(0xFF1A1D26),
+    surfaceTertiary: Color(0xFF1B1E27),
+    surfaceContainer: Color(0xFF1B1E27),
+    surfaceContainerHigh: Color(0xFF252935),
+    overlay: Color(0xDB151821),
+    muted: Color(0xFF94A3B8),
+    defaultFill: Color(0x14FFFFFF),
+    accent: Color(0xFF3B82F6),
+    accentForeground: Color(0xFF0B1120),
+    accentSoft: Color(0xFF1A2B4C),
+    accentSoftForeground: Color(0xFF93C5FD),
+    tertiaryContainer: Color(0xFF1A2B4C),
+    onTertiaryContainer: Color(0xFF93C5FD),
+    danger: Color(0xFFFF6B6E),
+    dangerForeground: Color(0xFF160405),
+    dangerSoft: Color(0x24FF6B6E),
+    dangerSoftForeground: Color(0xFFFFB4B6),
+    success: Color(0xFF17C964),
+    successForeground: Color(0xFF04140A),
+    successSoft: Color(0x2417C964),
+    successSoftForeground: Color(0xFF7AEFA8),
+    warning: Color(0xFFF7B750),
+    warningForeground: Color(0xFF181002),
+    warningSoft: Color(0x24F7B750),
+    warningSoftForeground: Color(0xFFFAD796),
+    fieldBackground: Color(0xFF1A1D26),
+    fieldBorder: Color(0x1FFFFFFF),
+    border: Color(0x18FFFFFF),
+    separator: Color(0x14FFFFFF),
+    focus: Color(0xFF3B82F6),
+    activePillBg: Color(0xFF1A2B4C),
+    activePillBorder: Color(0x473B82F6),
+    borderWidth: 1.0,
+    radius: 14.0,
+    buttonRadius: 14.0,
+    cardRadius: 20.0,
+    panelRadius: 22.0,
+    fabRadius: 999.0,
+    borderlessCards: false,
+    useConnectedCards: false,
+    useHardShadow: false,
+    useGlassBlur: true,
+    glassBlur: 22.0,
+    ambientGradientColors: <Color>[
+      Color(0x242563EB),
+      Color(0x1F334155),
+    ],
+    shadowColor: Color(0x52000000),
+  );
+
+  // B. MIUIX — Authentic Xiaomi HyperOS aesthetic
+  static const BryfoColors _miuixLight = BryfoColors(
+    designSystem: BryfoDesignSystem.miuix,
+    background: Color(0xFFF7F7F7),
+    foreground: Color(0xFF141414),
+    surface: Color(0xFFFFFFFF),
+    surfaceSecondary: Color(0xFFF7F7F7),
+    surfaceTertiary: Color(0xFFF0F0F0),
+    surfaceContainer: Color(0xFFF0F0F0),
+    surfaceContainerHigh: Color(0xFFE8E8E8),
+    overlay: Color(0xFFFFFFFF),
+    muted: Color(0xFF666666),
+    defaultFill: Color(0xFFEEEEEE),
+    // Tuned slightly deeper than raw #3482FF so white text clears WCAG AA (5.32:1).
+    accent: Color(0xFF1B64E0),
+    accentForeground: Color(0xFFFFFFFF),
+    accentSoft: Color(0xFFEAF2FF),
+    accentSoftForeground: Color(0xFF1B64E0),
+    tertiaryContainer: Color(0xFFEAF2FF),
+    onTertiaryContainer: Color(0xFF1B64E0),
+    // Tuned slightly deeper than raw #E94634 so white text clears WCAG AA (5.48:1).
+    danger: Color(0xFFC92A1D),
+    dangerForeground: Color(0xFFFFFFFF),
+    dangerSoft: Color(0x1FC92A1D),
+    dangerSoftForeground: Color(0xFF991B1B),
+    success: Color(0xFF0F6E32),
+    successForeground: Color(0xFFFFFFFF),
+    successSoft: Color(0x1F0F6E32),
+    successSoftForeground: Color(0xFF0A4D22),
+    warning: Color(0xFF8A4700),
+    warningForeground: Color(0xFFFFFFFF),
+    warningSoft: Color(0x1F8A4700),
+    warningSoftForeground: Color(0xFF6B3600),
+    fieldBackground: Color(0xFFF0F0F0),
+    fieldBorder: Color(0xFFE0E0E0),
+    border: Color(0xFFE0E0E0),
+    separator: Color(0xFFEBEBEB),
+    focus: Color(0xFF1B64E0),
+    activePillBg: Color(0xFFEAF2FF),
+    activePillBorder: Color(0x3D1B64E0),
+    borderWidth: 1.0,
+    radius: 15.0,
+    buttonRadius: 15.0,
+    cardRadius: 20.0,
+    panelRadius: 22.0,
+    fabRadius: 999.0,
+    borderlessCards: true,
+    useConnectedCards: false,
+    useHardShadow: false,
+    useGlassBlur: false,
+    glassBlur: 0.0,
+    ambientGradientColors: <Color>[],
+    shadowColor: Color(0x14000000),
+  );
+
+  static const BryfoColors _miuixDark = BryfoColors(
+    designSystem: BryfoDesignSystem.miuix,
+    background: Color(0xFF000000),
+    foreground: Color(0xFFF2F2F7),
+    surface: Color(0xFF1C1C1E),
+    surfaceSecondary: Color(0xFF141416),
+    surfaceTertiary: Color(0xFF262629),
+    surfaceContainer: Color(0xFF262629),
+    surfaceContainerHigh: Color(0xFF323236),
+    overlay: Color(0xFF1C1C1E),
+    muted: Color(0xFF98989D),
+    defaultFill: Color(0xFF2C2C2E),
+    accent: Color(0xFF277AF7),
+    accentForeground: Color(0xFF050B14),
+    accentSoft: Color(0xFF1E3250),
+    accentSoftForeground: Color(0xFF6EB0FF),
+    tertiaryContainer: Color(0xFF1E3250),
+    onTertiaryContainer: Color(0xFF6EB0FF),
+    danger: Color(0xFFF12522),
+    dangerForeground: Color(0xFF160404),
+    dangerSoft: Color(0x26F12522),
+    dangerSoftForeground: Color(0xFFFF8F8C),
+    success: Color(0xFF30D158),
+    successForeground: Color(0xFF04140A),
+    successSoft: Color(0x2430D158),
+    successSoftForeground: Color(0xFF86EFAC),
+    warning: Color(0xFFFF9F0A),
+    warningForeground: Color(0xFF1A1000),
+    warningSoft: Color(0x24FF9F0A),
+    warningSoftForeground: Color(0xFFFDE68A),
+    fieldBackground: Color(0xFF262629),
+    fieldBorder: Color(0xFF323236),
+    border: Color(0xFF2C2C2E),
+    separator: Color(0xFF262629),
+    focus: Color(0xFF277AF7),
+    activePillBg: Color(0xFF1E3250),
+    activePillBorder: Color(0x47277AF7),
+    borderWidth: 1.0,
+    radius: 15.0,
+    buttonRadius: 15.0,
+    cardRadius: 20.0,
+    panelRadius: 22.0,
+    fabRadius: 999.0,
+    borderlessCards: true,
+    useConnectedCards: false,
+    useHardShadow: false,
+    useGlassBlur: false,
+    glassBlur: 0.0,
+    ambientGradientColors: <Color>[],
+    shadowColor: Color(0x66000000),
+  );
+
+  // C. MD3E — Authentic Android 16 Material 3 Expressive
+  static const BryfoColors _md3eLight = BryfoColors(
+    designSystem: BryfoDesignSystem.md3e,
+    background: Color(0xFFF3F3FB),
+    foreground: Color(0xFF191C24),
+    surface: Color(0xFFFFFFFF),
+    surfaceSecondary: Color(0xFFF6F7FD),
+    surfaceTertiary: Color(0xFFECEEF9),
+    surfaceContainer: Color(0xFFECEEF9),
+    surfaceContainerHigh: Color(0xFFE2E5F3),
+    overlay: Color(0xFFF6F7FD),
+    muted: Color(0xFF555B6E),
+    defaultFill: Color(0xFFE2E5F3),
+    accent: Color(0xFF2B59C3),
+    accentForeground: Color(0xFFFFFFFF),
+    accentSoft: Color(0xFFD8E2FF),
+    accentSoftForeground: Color(0xFF001A41),
+    tertiaryContainer: Color(0xFFF0DBFF),
+    onTertiaryContainer: Color(0xFF2C1042),
+    danger: Color(0xFFBA1A1A),
+    dangerForeground: Color(0xFFFFFFFF),
+    dangerSoft: Color(0xFFFFDAD6),
+    dangerSoftForeground: Color(0xFF410002),
+    success: Color(0xFF006937),
+    successForeground: Color(0xFFFFFFFF),
+    successSoft: Color(0xFFCCF2D8),
+    successSoftForeground: Color(0xFF00210E),
+    warning: Color(0xFF824700),
+    warningForeground: Color(0xFFFFFFFF),
+    warningSoft: Color(0xFFFFE1BA),
+    warningSoftForeground: Color(0xFF2A1800),
+    fieldBackground: Color(0xFFECEEF9),
+    fieldBorder: Color(0xFFD8DBE9),
+    border: Color(0xFFD8DBE9),
+    separator: Color(0xFFE2E5F3),
+    focus: Color(0xFF2B59C3),
+    activePillBg: Color(0xFFD8E2FF),
+    activePillBorder: Color(0x3D2B59C3),
+    borderWidth: 1.0,
+    radius: 20.0,
+    buttonRadius: 20.0,
+    cardRadius: 24.0,
+    panelRadius: 28.0,
+    fabRadius: 18.0,
+    borderlessCards: true,
+    useConnectedCards: true,
+    useHardShadow: false,
+    useGlassBlur: false,
+    glassBlur: 0.0,
+    ambientGradientColors: <Color>[],
+    shadowColor: Color(0x14191C24),
+  );
+
+  static const BryfoColors _md3eDark = BryfoColors(
+    designSystem: BryfoDesignSystem.md3e,
+    background: Color(0xFF111319),
+    foreground: Color(0xFFE3E5F0),
+    surface: Color(0xFF1A1C24),
+    surfaceSecondary: Color(0xFF171920),
+    surfaceTertiary: Color(0xFF1F222C),
+    surfaceContainer: Color(0xFF1F222C),
+    surfaceContainerHigh: Color(0xFF292D3A),
+    overlay: Color(0xFF1F222C),
+    muted: Color(0xFF9EA4B8),
+    defaultFill: Color(0xFF292D3A),
+    accent: Color(0xFFADC6FF),
+    accentForeground: Color(0xFF002E69),
+    accentSoft: Color(0xFF004494),
+    accentSoftForeground: Color(0xFFD8E2FF),
+    tertiaryContainer: Color(0xFF503866),
+    onTertiaryContainer: Color(0xFFF0DBFF),
+    danger: Color(0xFFFFB4AB),
+    dangerForeground: Color(0xFF410002),
+    dangerSoft: Color(0xFF690005),
+    dangerSoftForeground: Color(0xFFFFDAD6),
+    success: Color(0xFF7ADBA0),
+    successForeground: Color(0xFF00210E),
+    successSoft: Color(0xFF00522A),
+    successSoftForeground: Color(0xFFCCF2D8),
+    warning: Color(0xFFFFBA63),
+    warningForeground: Color(0xFF2A1800),
+    warningSoft: Color(0xFF633500),
+    warningSoftForeground: Color(0xFFFFE1BA),
+    fieldBackground: Color(0xFF1F222C),
+    fieldBorder: Color(0xFF2C3040),
+    border: Color(0xFF2C3040),
+    separator: Color(0xFF252836),
+    focus: Color(0xFFADC6FF),
+    activePillBg: Color(0xFF004494),
+    activePillBorder: Color(0x47ADC6FF),
+    borderWidth: 1.0,
+    radius: 20.0,
+    buttonRadius: 20.0,
+    cardRadius: 24.0,
+    panelRadius: 28.0,
+    fabRadius: 18.0,
+    borderlessCards: true,
+    useConnectedCards: true,
+    useHardShadow: false,
+    useGlassBlur: false,
+    glassBlur: 0.0,
+    ambientGradientColors: <Color>[],
+    shadowColor: Color(0x66000000),
   );
 }
 

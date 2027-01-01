@@ -270,13 +270,24 @@ class _ThreadListPaneState extends State<ThreadListPane> {
     final s = AppStrings.maybeOf(context);
     final st = widget.state;
     final threads = st.visibleThreads;
+    final isMobile = MediaQuery.sizeOf(context).width < 700;
+    final system = c.designSystem;
+    final isMd3e = c.useConnectedCards;
+    final isMiuix = system == BryfoDesignSystem.miuix;
+    final isLiquidGlass = system == BryfoDesignSystem.liquidGlass;
+    final outerCanvas = (isMd3e || isMiuix) ? c.background : c.surface;
+    final quickSegmentValue = st.quickFilters.unreadOnly
+        ? 'unread'
+        : (st.quickFilters.starredOnly
+            ? 'starred'
+            : (st.quickFilters.hasAttachment ? 'attachment' : 'all'));
     final expandFilters = _searchFocused ||
         st.searchQuery.trim().isNotEmpty ||
-        st.quickFilters.hasAny ||
+        st.quickFilters.hasAttachment ||
         (st.activeTarget.isInbox && st.aiCategory != MailAiCategories.all);
 
     return Container(
-      color: c.surface,
+      color: outerCanvas,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -312,8 +323,8 @@ class _ThreadListPaneState extends State<ThreadListPane> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
+                          fontSize: isMiuix ? 17 : 15,
+                          fontWeight: isMiuix ? FontWeight.w700 : FontWeight.w600,
                           color: c.foreground,
                         ),
                       ),
@@ -324,81 +335,100 @@ class _ThreadListPaneState extends State<ThreadListPane> {
               ),
             ),
 
-          // Inline search bar with trailing Semantic Search toggle
+          // Borderless pill search bar with trailing Semantic Search toggle
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
-            child: TextField(
+            padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
+            child: BryfoSearchField(
               controller: _searchController,
               focusNode: _searchFocus,
+              hintText: s.searchPlaceholder,
               onChanged: widget.onSearchChanged,
               onSubmitted: (_) => widget.onSearchSubmitted(),
-              style: TextStyle(fontSize: 13, color: c.foreground),
-              decoration: InputDecoration(
-                hintText: s.searchPlaceholder,
-                prefixIcon: Icon(Icons.search_rounded, size: 17, color: c.muted),
-                prefixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                suffixIcon: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (st.searchQuery.isNotEmpty)
-                      IconButton(
-                        tooltip: s.clear,
-                        icon: Icon(Icons.close_rounded, size: 15, color: c.muted),
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () {
-                          _searchController.clear();
-                          widget.onSearchChanged('');
-                        },
-                      ),
-                    Tooltip(
-                      message: s.semanticSearch,
-                      child: InkWell(
-                        onTap: widget.onToggleSemanticSearch,
-                        borderRadius: BorderRadius.circular(6),
-                        child: Container(
-                          margin: const EdgeInsets.only(right: 6),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: st.semanticSearch
-                                ? c.activePillBg
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(6),
-                            border: st.semanticSearch
-                                ? Border.all(color: c.activePillBorder, width: 1)
-                                : null,
-                          ),
-                          child: Icon(
-                            Icons.auto_awesome_rounded,
-                            size: 15,
-                            color: st.semanticSearch
-                                ? c.accentSoftForeground
-                                : c.muted,
-                          ),
-                        ),
-                      ),
+              trailing: Tooltip(
+                message: s.semanticSearch,
+                child: InkWell(
+                  onTap: widget.onToggleSemanticSearch,
+                  borderRadius: BorderRadius.circular(999),
+                  child: AnimatedContainer(
+                    duration: BryfoMotion.durationFor(system),
+                    curve: BryfoMotion.curveFor(system),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 5,
                     ),
-                  ],
-                ),
-                suffixIconConstraints: const BoxConstraints(minHeight: 32),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
+                    decoration: BoxDecoration(
+                      color: st.semanticSearch
+                          ? (isMd3e ? c.tertiaryContainer : c.accentSoft)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Icon(
+                      Icons.auto_awesome_rounded,
+                      size: 16,
+                      color: st.semanticSearch
+                          ? (isMd3e
+                              ? c.onTertiaryContainer
+                              : c.accentSoftForeground)
+                          : c.muted,
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
 
-          // Expandable quick filters + Inbox AI category tabs
+          // Native adaptive quick filter segmented strip
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: BryfoAdaptiveSegmented<String>(
+                compact: true,
+                value: quickSegmentValue,
+                onChanged: (next) {
+                  switch (next) {
+                    case 'all':
+                      widget.onClearQuickFilters();
+                    case 'unread':
+                      widget.onToggleQuickFilter(
+                        unreadOnly: true,
+                        starredOnly: false,
+                        hasAttachment: false,
+                      );
+                    case 'starred':
+                      widget.onToggleQuickFilter(
+                        unreadOnly: false,
+                        starredOnly: true,
+                        hasAttachment: false,
+                      );
+                  }
+                },
+                options: <BryfoSegmentOption<String>>[
+                  BryfoSegmentOption<String>(
+                    value: 'all',
+                    label: s.isZh ? '全部' : 'All',
+                  ),
+                  BryfoSegmentOption<String>(
+                    value: 'unread',
+                    label: s.filterUnread,
+                  ),
+                  BryfoSegmentOption<String>(
+                    value: 'starred',
+                    label: s.filterStarred,
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // Expandable Inbox AI category tabs + attachment filter when search active
           AnimatedSize(
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOutCubic,
+            duration: BryfoMotion.durationFor(system),
+            curve: BryfoMotion.curveFor(system),
             alignment: Alignment.topCenter,
             child: expandFilters
                 ? Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -425,36 +455,21 @@ class _ThreadListPaneState extends State<ThreadListPane> {
                           child: Row(
                             children: [
                               _FilterPill(
-                                label: s.filterUnread,
-                                selected: st.quickFilters.unreadOnly,
-                                onTap: () => widget.onToggleQuickFilter(
-                                  unreadOnly: !st.quickFilters.unreadOnly,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              _FilterPill(
                                 label: s.filterHasAttachments,
                                 selected: st.quickFilters.hasAttachment,
                                 onTap: () => widget.onToggleQuickFilter(
                                   hasAttachment: !st.quickFilters.hasAttachment,
                                 ),
                               ),
-                              const SizedBox(width: 6),
-                              _FilterPill(
-                                label: s.filterStarred,
-                                selected: st.quickFilters.starredOnly,
-                                onTap: () => widget.onToggleQuickFilter(
-                                  starredOnly: !st.quickFilters.starredOnly,
-                                ),
-                              ),
                               if (st.quickFilters.hasAny) ...[
                                 const SizedBox(width: 6),
                                 InkWell(
                                   onTap: widget.onClearQuickFilters,
+                                  borderRadius: BorderRadius.circular(999),
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                      vertical: 2,
+                                      horizontal: 6,
+                                      vertical: 3,
                                     ),
                                     child: Text(
                                       s.clear,
@@ -485,7 +500,8 @@ class _ThreadListPaneState extends State<ThreadListPane> {
               ),
             ),
 
-          Divider(color: c.separator, height: 1),
+          if (isLiquidGlass && c.borderWidth > 1.0)
+            Divider(color: c.separator, height: 1),
 
           // Scheduled messages strip when viewing Scheduled folder
           if (st.activeTarget.isScheduled && st.scheduledMessages.isNotEmpty)
@@ -511,6 +527,7 @@ class _ThreadListPaneState extends State<ThreadListPane> {
                     child: threads.isEmpty
                         ? ListView(
                             physics: const AlwaysScrollableScrollPhysics(),
+                            padding: EdgeInsets.only(bottom: isMobile ? 104 : 16),
                             children: [
                               const SizedBox(height: 64),
                               BryfoEmptyState(
@@ -533,10 +550,35 @@ class _ThreadListPaneState extends State<ThreadListPane> {
                             child: ListView.separated(
                               controller: _scrollController,
                               physics: const AlwaysScrollableScrollPhysics(),
+                              padding: EdgeInsets.fromLTRB(
+                                0,
+                                isMd3e || isMiuix ? 2 : 0,
+                                0,
+                                isMobile ? 104 : 14,
+                              ),
                               itemCount:
                                   threads.length + (st.loadingMore ? 1 : 0),
-                              separatorBuilder: (_, _) =>
-                                  Divider(color: c.separator, height: 1),
+                              separatorBuilder: (_, index) {
+                                if (isMd3e) {
+                                  return const SizedBox(height: 3);
+                                }
+                                if (index >= threads.length - 1) {
+                                  return const SizedBox.shrink();
+                                }
+                                return Container(
+                                  margin: EdgeInsets.symmetric(
+                                    horizontal: isMiuix || isLiquidGlass ? 10 : 0,
+                                  ),
+                                  color: c.surface,
+                                  child: Divider(
+                                    color: c.separator,
+                                    height: 0.5,
+                                    thickness: 0.5,
+                                    indent: 64,
+                                    endIndent: 12,
+                                  ),
+                                );
+                              },
                               itemBuilder: (context, index) {
                                 if (index >= threads.length) {
                                   return const Padding(
@@ -555,6 +597,28 @@ class _ThreadListPaneState extends State<ThreadListPane> {
                                 final isTrashOrSpam =
                                     st.activeTarget.isTrash ||
                                         st.activeTarget.isSpam;
+                                final sheetRadius = isMiuix ? 20.0 : 22.0;
+                                final BorderRadius itemRadius;
+                                if (isMd3e) {
+                                  itemRadius = bryfoConnectedCardRadius(
+                                    system: system,
+                                    index: index,
+                                    count: threads.length,
+                                  );
+                                } else if (threads.length == 1) {
+                                  itemRadius = BorderRadius.circular(sheetRadius);
+                                } else if (index == 0) {
+                                  itemRadius = BorderRadius.vertical(
+                                    top: Radius.circular(sheetRadius),
+                                  );
+                                } else if (index == threads.length - 1) {
+                                  itemRadius = BorderRadius.vertical(
+                                    bottom: Radius.circular(sheetRadius),
+                                  );
+                                } else {
+                                  itemRadius = BorderRadius.zero;
+                                }
+
                                 return _ThreadListRow(
                                   key: ValueKey<String>(thread.id),
                                   thread: thread,
@@ -567,6 +631,11 @@ class _ThreadListPaneState extends State<ThreadListPane> {
                                       widget.showAccountIndicator &&
                                           st.accounts.length > 1,
                                   allowOtpPill: st.activeTarget.allowsOtpPill,
+                                  itemRadius: itemRadius,
+                                  horizontalMargin:
+                                      (isMd3e || isMiuix || isLiquidGlass)
+                                          ? 10.0
+                                          : 0.0,
                                   onTap: () {
                                     if (_openSwipeId.value != null) {
                                       _openSwipeId.value = null;
@@ -656,6 +725,8 @@ class _ThreadListRow extends StatelessWidget {
     required this.showCheckbox,
     required this.showAccountBadge,
     required this.allowOtpPill,
+    required this.itemRadius,
+    required this.horizontalMargin,
     required this.onTap,
     required this.onLongPress,
     required this.onToggleMultiSelect,
@@ -674,6 +745,8 @@ class _ThreadListRow extends StatelessWidget {
   final bool showCheckbox;
   final bool showAccountBadge;
   final bool allowOtpPill;
+  final BorderRadius itemRadius;
+  final double horizontalMargin;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
   final VoidCallback onToggleMultiSelect;
@@ -688,6 +761,12 @@ class _ThreadListRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.bryfo;
     final s = AppStrings.maybeOf(context);
+    final system = c.designSystem;
+    final isMd3e = c.useConnectedCards;
+    final isMiuix = system == BryfoDesignSystem.miuix;
+    final isLiquidGlass = system == BryfoDesignSystem.liquidGlass;
+    final isActive = selected || multiSelected;
+
     final sender = thread.primarySender.isNotEmpty
         ? thread.primarySender
         : (thread.participants.isNotEmpty
@@ -711,47 +790,95 @@ class _ThreadListRow extends StatelessWidget {
     final hasFollowup = thread.followupAt != null && thread.followupAt!.isNotEmpty;
     final isSnoozed = thread.snoozedUntil != null && thread.snoozedUntil!.isNotEmpty;
 
+    final Color activeHighlight = isMd3e
+        ? Color.alphaBlend(c.accentSoft.withValues(alpha: 0.78), c.surface)
+        : (isMiuix
+            ? Color.alphaBlend(c.accentSoft, c.surface)
+            : Color.alphaBlend(c.activePillBg, c.surface));
+    final Color cardBg = isMd3e && isActive ? activeHighlight : c.surface;
+    final BorderRadius innerHighlightRadius = isMiuix
+        ? BorderRadius.circular(14)
+        : (isLiquidGlass ? BorderRadius.circular(14) : BorderRadius.zero);
+
+    final Widget avatarWidget = showCheckbox
+        ? SizedBox.square(
+            dimension: 32,
+            child: Checkbox(
+              value: multiSelected,
+              onChanged: (_) => onToggleMultiSelect(),
+            ),
+          )
+        : GestureDetector(
+            onTap: onToggleMultiSelect,
+            child: isMd3e
+                ? ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: SenderAvatar(
+                      name: sender,
+                      email: senderEmail,
+                      size: 36,
+                      roundedSquare: true,
+                    ),
+                  )
+                : SenderAvatar(
+                    name: sender,
+                    email: senderEmail,
+                    size: 34,
+                  ),
+          );
+
     final rowContent = GestureDetector(
       onSecondaryTapDown: onSecondaryTapDown,
       child: Material(
-        color: (selected || multiSelected) ? c.activePillBg : Colors.transparent,
+        color: cardBg,
         child: InkWell(
           onTap: onTap,
           onLongPress: onLongPress,
+          borderRadius: isMd3e ? itemRadius : innerHighlightRadius,
           child: Stack(
             children: [
-              if (selected)
+              if (isActive && !isMd3e)
+                Positioned.fill(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isMiuix ? 6 : 4,
+                      vertical: 2,
+                    ),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: activeHighlight,
+                        borderRadius: innerHighlightRadius,
+                      ),
+                    ),
+                  ),
+                ),
+              if (selected && isLiquidGlass && c.borderWidth > 1.0)
                 Positioned(
                   left: 0,
-                  top: 0,
-                  bottom: 0,
+                  top: 6,
+                  bottom: 6,
                   width: 3,
-                  child: ColoredBox(color: c.accent),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: c.accent,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
                 ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
+                padding: EdgeInsets.fromLTRB(
+                  12,
+                  isMd3e ? 11 : 10,
+                  10,
+                  isMd3e ? 11 : 10,
+                ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     // Avatar or checkbox
                     Padding(
                       padding: const EdgeInsets.only(top: 2, right: 10),
-                      child: showCheckbox
-                          ? SizedBox.square(
-                              dimension: 32,
-                              child: Checkbox(
-                                value: multiSelected,
-                                onChanged: (_) => onToggleMultiSelect(),
-                              ),
-                            )
-                          : GestureDetector(
-                              onTap: onToggleMultiSelect,
-                              child: SenderAvatar(
-                                name: sender,
-                                email: senderEmail,
-                                size: 32,
-                              ),
-                            ),
+                      child: avatarWidget,
                     ),
 
                     // Main metadata column
@@ -944,7 +1071,13 @@ class _ThreadListRow extends StatelessWidget {
     );
 
     if (showCheckbox) {
-      return rowContent;
+      return Padding(
+        padding: EdgeInsets.symmetric(horizontal: horizontalMargin),
+        child: ClipRRect(
+          borderRadius: itemRadius,
+          child: rowContent,
+        ),
+      );
     }
 
     final rightActions = <_SwipeAction>[
@@ -983,13 +1116,21 @@ class _ThreadListRow extends StatelessWidget {
       ),
     ];
 
-    return _SwipeableThreadRow(
-      key: ValueKey<String>('swipe_${thread.id}'),
-      rowId: thread.id,
-      openRowId: openSwipeId,
-      rightActions: rightActions,
-      leftActions: leftActions,
-      child: rowContent,
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: horizontalMargin),
+      child: ClipRRect(
+        borderRadius: itemRadius,
+        child: _SwipeableThreadRow(
+          key: ValueKey<String>('swipe_${thread.id}'),
+          rowId: thread.id,
+          openRowId: openSwipeId,
+          surfaceColor: cardBg,
+          actionPillRadius: isLiquidGlass ? 16.0 : 14.0,
+          rightActions: rightActions,
+          leftActions: leftActions,
+          child: rowContent,
+        ),
+      ),
     );
   }
 }
@@ -1031,6 +1172,8 @@ class _SwipeableThreadRow extends StatefulWidget {
     required this.child,
     required this.rightActions,
     required this.leftActions,
+    required this.surfaceColor,
+    this.actionPillRadius = 14.0,
   });
 
   final String rowId;
@@ -1038,6 +1181,8 @@ class _SwipeableThreadRow extends StatefulWidget {
   final Widget child;
   final List<_SwipeAction> rightActions;
   final List<_SwipeAction> leftActions;
+  final Color surfaceColor;
+  final double actionPillRadius;
 
   @override
   State<_SwipeableThreadRow> createState() => _SwipeableThreadRowState();
@@ -1264,7 +1409,6 @@ class _SwipeableThreadRowState extends State<_SwipeableThreadRow>
 
   @override
   Widget build(BuildContext context) {
-    final c = context.bryfo;
     final showRightTray = _visualOffset < -0.5 && _rightTrayWidth > 0;
     final showLeftTray = _visualOffset > 0.5 && _leftTrayWidth > 0;
 
@@ -1275,61 +1419,83 @@ class _SwipeableThreadRowState extends State<_SwipeableThreadRow>
       onHorizontalDragEnd: _handleDragEnd,
       onHorizontalDragCancel: _handleDragCancel,
       child: ClipRect(
-        child: Stack(
-          children: [
-            if (showRightTray)
-              Positioned(
-                right: 0,
-                top: 0,
-                bottom: 0,
-                width: math.max(_rightTrayWidth, -_visualOffset),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final action in widget.rightActions)
-                      Expanded(
-                        child: _SwipeActionButton(
-                          action: action,
-                          onTap: () => _invokeAction(action),
-                        ),
-                      ),
-                  ],
+        child: ColoredBox(
+          color: widget.surfaceColor,
+          child: Stack(
+            children: [
+              if (showRightTray)
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: math.max(_rightTrayWidth, -_visualOffset),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < widget.rightActions.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 4),
+                          Expanded(
+                            child: _SwipeActionButton(
+                              action: widget.rightActions[i],
+                              radius: widget.actionPillRadius,
+                              onTap: () =>
+                                  _invokeAction(widget.rightActions[i]),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-            if (showLeftTray)
-              Positioned(
-                left: 0,
-                top: 0,
-                bottom: 0,
-                width: math.max(_leftTrayWidth, _visualOffset),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final action in widget.leftActions)
-                      Expanded(
-                        child: _SwipeActionButton(
-                          action: action,
-                          onTap: () => _invokeAction(action),
-                        ),
-                      ),
-                  ],
+              if (showLeftTray)
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: math.max(_leftTrayWidth, _visualOffset),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < widget.leftActions.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 4),
+                          Expanded(
+                            child: _SwipeActionButton(
+                              action: widget.leftActions[i],
+                              radius: widget.actionPillRadius,
+                              onTap: () => _invokeAction(widget.leftActions[i]),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-            Transform.translate(
-              offset: Offset(_visualOffset, 0),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _isOpen ? _close : null,
-                child: AbsorbPointer(
-                  absorbing: _isOpen || _isDragging,
-                  child: ColoredBox(
-                    color: c.surface,
-                    child: widget.child,
+              Transform.translate(
+                offset: Offset(_visualOffset, 0),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _isOpen ? _close : null,
+                  child: AbsorbPointer(
+                    absorbing: _isOpen || _isDragging,
+                    child: ColoredBox(
+                      color: widget.surfaceColor,
+                      child: widget.child,
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1339,21 +1505,27 @@ class _SwipeableThreadRowState extends State<_SwipeableThreadRow>
 class _SwipeActionButton extends StatelessWidget {
   const _SwipeActionButton({
     required this.action,
+    required this.radius,
     required this.onTap,
   });
 
   final _SwipeAction action;
+  final double radius;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final borderRadius = BorderRadius.circular(radius);
     return Semantics(
       button: true,
       label: action.semanticsLabel,
       child: Material(
         color: action.backgroundColor,
+        borderRadius: borderRadius,
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
+          borderRadius: borderRadius,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6),
             child: Column(

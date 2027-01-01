@@ -43,6 +43,15 @@ abstract class AppStrings {
         _ => skinContrast,
       };
 
+  /// Returns a localized display label for a design system key
+  /// (`'liquid_glass'`, `'miuix'`, `'md3e'`).
+  String designSystemLabel(String key) => switch (key.trim().toLowerCase()) {
+        'liquid_glass' => designLiquidGlass,
+        'miuix' => designMiuix,
+        'md3e' => designMd3e,
+        _ => designLiquidGlass,
+      };
+
   /// Translates a backend machine error code into localized copy.
   String translateErrorCode(String? code, String fallback);
 
@@ -408,4 +417,46 @@ abstract class AppStrings {
   String get migrationAuthRequiredDesc;
   String get migrationReauthAction;
   String get migrationComplete;
+
+  // ---------------------------------------------------------------------------
+  // Design Systems (Liquid Glass / MIUIX / MD3E)
+  // ---------------------------------------------------------------------------
+  String get designSystemTitle;
+  String get designSystemSubtitle;
+  String get designLiquidGlass;
+  String get designLiquidGlassDesc;
+  String get designMiuix;
+  String get designMiuixDesc;
+  String get designMd3e;
+  String get designMd3eDesc;
+  String get liquidGlassModeTitle;
+  String get liquidGlassModeFrosted;
+  String get liquidGlassModeHybrid;
+  String get liquidGlassModeLiquid;
+
+  // ---------------------------------------------------------------------------
+  // Mobile Bottom Navigation & Quick Filters
+  // ---------------------------------------------------------------------------
+  String get navShortInbox;
+  String get navShortBrief;
+  String get navShortFeed;
+  String get navShortSettings;
+  String get navShortScreener;
+  String get filterAll;
+  String get filterNeedsReply;
+  String get moreFolders;
+  String get mailActions;
+  String get quickReplyHint;
+
+  // ---------------------------------------------------------------------------
+  // Progressive Disclosure & Simplified Onboarding
+  // ---------------------------------------------------------------------------
+  String get advancedEngineTitle;
+  String get advancedEngineSubtitle;
+  String get onboardingHeroTitle;
+  String get onboardingHeroSubtitle;
+  String get onboardingLocalDesc;
+  String get onboardingCloudDesc;
+  String get onboardingSelfHostedDesc;
+  String get onboardingDesignHint;
 }

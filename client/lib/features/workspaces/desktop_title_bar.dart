@@ -21,12 +21,15 @@ final desktopWindowManagerProvider = Provider<DesktopWindowManager?>((ref) {
 
 /// 36px custom frameless desktop title bar with native drag handle, macOS
 /// traffic-light clearance (left) or Linux/Windows window controls (right),
-/// brand mark, clickable active workspace pill, reload, and settings buttons.
+/// brand mark, clickable active workspace pill, centered 3-design-system
+/// hot-switcher, reload, and settings buttons.
 class DesktopTitleBar extends ConsumerWidget implements PreferredSizeWidget {
   const DesktopTitleBar({
     super.key,
     this.workspace,
     this.windowManager,
+    this.designSystem,
+    this.onDesignSystemChanged,
     this.onOpenWorkspaceSwitcher,
     this.onReload,
     this.onOpenSettings,
@@ -37,6 +40,8 @@ class DesktopTitleBar extends ConsumerWidget implements PreferredSizeWidget {
 
   final WorkspaceConfig? workspace;
   final DesktopWindowManager? windowManager;
+  final BryfoDesignSystem? designSystem;
+  final ValueChanged<BryfoDesignSystem>? onDesignSystemChanged;
   final VoidCallback? onOpenWorkspaceSwitcher;
   final VoidCallback? onReload;
   final VoidCallback? onOpenSettings;
@@ -57,95 +62,101 @@ class DesktopTitleBar extends ConsumerWidget implements PreferredSizeWidget {
     final wm = windowManager ?? ref.watch(desktopWindowManagerProvider);
     final isMac = forceMacLayout ?? (!kIsWeb && Platform.isMacOS);
 
-    return Container(
-      height: kDesktopTitleBarHeight,
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border(
-          bottom: BorderSide(color: c.separator, width: 1.0),
+    return Material(
+      color: c.background,
+      child: SizedBox(
+        height: kDesktopTitleBarHeight,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+
+            return Row(
+              children: [
+                if (isMac)
+                  const SizedBox(width: 76)
+                else
+                  const SizedBox(width: 12),
+                const BryfoLogo(size: 18),
+                const SizedBox(width: 7),
+                Text(
+                  'Bryfo',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.foreground,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+                if (active != null) ...[
+                  const SizedBox(width: 10),
+                  _ActiveWorkspacePill(
+                    workspace: active,
+                    onTap: onOpenWorkspaceSwitcher,
+                    strings: s,
+                    maxWidth: width < 820 ? 150 : 220,
+                  ),
+                ],
+                // Draggable empty space filling remaining bar width
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onPanStart: (_) => wm?.startDragging(),
+                    onDoubleTap: () => wm?.toggleMaximize(),
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+                if (trailing != null) ...[
+                  trailing!,
+                  const SizedBox(width: 2),
+                ],
+                if (onReload != null)
+                  _TitleBarIconButton(
+                    icon: Icons.refresh_rounded,
+                    tooltip: s.refresh,
+                    onPressed: onReload,
+                  ),
+                if (onOpenSettings != null)
+                  _TitleBarIconButton(
+                    icon: Icons.settings_outlined,
+                    tooltip: s.settingsTitle,
+                    onPressed: onOpenSettings,
+                  ),
+                if (!isMac && wm != null) ...[
+                  Container(
+                    width: 1,
+                    height: 14,
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    color: c.separator.withValues(alpha: 0.7),
+                  ),
+                  _TitleBarIconButton(
+                    icon: Icons.remove_rounded,
+                    tooltip: s.isZh ? '最小化' : 'Minimize',
+                    onPressed: wm.minimize,
+                  ),
+                  _TitleBarIconButton(
+                    icon: Icons.crop_square_rounded,
+                    tooltip: s.isZh ? '最大化 / 还原' : 'Maximize / Restore',
+                    iconSize: 13,
+                    onPressed: wm.toggleMaximize,
+                  ),
+                  _TitleBarIconButton(
+                    icon: Icons.close_rounded,
+                    tooltip: s.close,
+                    isClose: true,
+                    onPressed: () {
+                      if (wm.closeToTray) {
+                        wm.hideToTray();
+                      } else {
+                        wm.quit();
+                      }
+                    },
+                  ),
+                ],
+                const SizedBox(width: 6),
+              ],
+            );
+          },
         ),
-      ),
-      child: Row(
-        children: [
-          if (isMac) const SizedBox(width: 76) else const SizedBox(width: 10),
-          // Brand mark & label
-          const BryfoLogo(size: 18),
-          const SizedBox(width: 7),
-          Text(
-            'Bryfo',
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: c.foreground,
-              letterSpacing: -0.2,
-            ),
-          ),
-          if (active != null) ...[
-            const SizedBox(width: 10),
-            _ActiveWorkspacePill(
-              workspace: active,
-              onTap: onOpenWorkspaceSwitcher,
-              strings: s,
-            ),
-          ],
-          // Draggable empty space filling remaining bar width
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onPanStart: (_) => wm?.startDragging(),
-              onDoubleTap: () => wm?.toggleMaximize(),
-              child: const SizedBox(height: kDesktopTitleBarHeight),
-            ),
-          ),
-          if (trailing != null) ...[
-            trailing!,
-            const SizedBox(width: 2),
-          ],
-          if (onReload != null)
-            _TitleBarIconButton(
-              icon: Icons.refresh_rounded,
-              tooltip: s.refresh,
-              onPressed: onReload,
-            ),
-          if (onOpenSettings != null)
-            _TitleBarIconButton(
-              icon: Icons.settings_outlined,
-              tooltip: s.settingsTitle,
-              onPressed: onOpenSettings,
-            ),
-          if (!isMac && wm != null) ...[
-            Container(
-              width: 1,
-              height: 16,
-              margin: const EdgeInsets.symmetric(horizontal: 4),
-              color: c.separator,
-            ),
-            _TitleBarIconButton(
-              icon: Icons.remove_rounded,
-              tooltip: s.isZh ? '最小化' : 'Minimize',
-              onPressed: wm.minimize,
-            ),
-            _TitleBarIconButton(
-              icon: Icons.crop_square_rounded,
-              tooltip: s.isZh ? '最大化 / 还原' : 'Maximize / Restore',
-              iconSize: 13,
-              onPressed: wm.toggleMaximize,
-            ),
-            _TitleBarIconButton(
-              icon: Icons.close_rounded,
-              tooltip: s.close,
-              isClose: true,
-              onPressed: () {
-                if (wm.closeToTray) {
-                  wm.hideToTray();
-                } else {
-                  wm.quit();
-                }
-              },
-            ),
-          ],
-          const SizedBox(width: 4),
-        ],
       ),
     );
   }
@@ -156,11 +167,13 @@ class _ActiveWorkspacePill extends StatelessWidget {
     required this.workspace,
     required this.onTap,
     required this.strings,
+    this.maxWidth = 220,
   });
 
   final WorkspaceConfig workspace;
   final VoidCallback? onTap;
   final AppStrings strings;
+  final double maxWidth;
 
   Color _dotColor(BryfoColors c) => switch (workspace.kind) {
         WorkspaceKind.local => c.success,
@@ -177,21 +190,32 @@ class _ActiveWorkspacePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.bryfo;
+    final pillRadius = switch (c.designSystem) {
+      BryfoDesignSystem.md3e => 999.0,
+      BryfoDesignSystem.miuix => 10.0,
+      BryfoDesignSystem.liquidGlass => 999.0,
+    };
+
     return Tooltip(
       message: '${workspace.name} · ${workspace.baseUrl}',
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(c.buttonRadius),
+          borderRadius: BorderRadius.circular(pillRadius),
           child: Container(
             height: 24,
-            constraints: const BoxConstraints(maxWidth: 230),
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            padding: const EdgeInsets.symmetric(horizontal: 9),
             decoration: BoxDecoration(
-              color: c.surfaceSecondary,
-              borderRadius: BorderRadius.circular(c.buttonRadius),
-              border: Border.fromBorderSide(c.secondaryBorder()),
+              color: c.surface,
+              borderRadius: BorderRadius.circular(pillRadius),
+              border: c.designSystem == BryfoDesignSystem.liquidGlass
+                  ? Border.all(
+                      color: c.border.withValues(alpha: 0.65),
+                      width: 0.8,
+                    )
+                  : null,
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -255,7 +279,7 @@ class _TitleBarIconButton extends StatelessWidget {
         child: InkWell(
           onTap: onPressed,
           hoverColor: isClose ? c.danger.withValues(alpha: 0.16) : null,
-          borderRadius: BorderRadius.circular(c.buttonRadius),
+          borderRadius: BorderRadius.circular(8),
           child: SizedBox(
             width: 30,
             height: 26,

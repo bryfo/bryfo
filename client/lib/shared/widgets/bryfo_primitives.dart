@@ -7,8 +7,13 @@ import '../../core/theme/theme.dart';
 /// Semantic button variants aligned with Bryfo's `DESIGN.md`.
 enum BryfoButtonVariant { primary, secondary, ghost, danger }
 
-/// Layered surface container supporting `glass` blur, `brutalism` hard shadow,
-/// and `contrast` softened secondary outlines.
+/// Layered surface container supporting legacy `glass` blur, `brutalism` hard
+/// shadow, `contrast` softened secondary outlines, and borderless squircle
+/// elevation for `MIUIX` / `MD3E` / restrained `Liquid Glass`.
+///
+/// Ordinary cards stay whisper-quiet crisp surfaces in `Liquid Glass` mode —
+/// backdrop blur glass is reserved strictly for floating chrome via
+/// `LiquidGlassSurface`.
 class BryfoSurfaceCard extends StatelessWidget {
   const BryfoSurfaceCard({
     super.key,
@@ -34,22 +39,59 @@ class BryfoSurfaceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.bryfo;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final effectiveRadius = radius ?? c.cardRadius;
     final borderRadius = BorderRadius.circular(effectiveRadius);
-    final side = secondary
-        ? (borderColor != null
-            ? BorderSide(color: borderColor!, width: 1.0)
-            : c.secondaryBorder())
-        : c.structuralBorder(borderColor);
+
+    final bool omitBorder = c.borderlessCards && borderColor == null;
+    final BorderSide side = omitBorder
+        ? BorderSide.none
+        : (secondary
+            ? (borderColor != null
+                ? BorderSide(color: borderColor!, width: 1.0)
+                : c.secondaryBorder())
+            : c.structuralBorder(borderColor));
+
+    final bool useSquircle = c.designSystem == BryfoDesignSystem.miuix ||
+        c.designSystem == BryfoDesignSystem.liquidGlass;
+    final List<BoxShadow> shadows = secondary
+        ? const []
+        : (c.overlayShadows.isNotEmpty
+            ? c.overlayShadows
+            : (c.designSystem == BryfoDesignSystem.miuix && !isDark
+                ? <BoxShadow>[
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.035),
+                      blurRadius: 10,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : const []));
+
+    final fillColor = secondary ? c.surfaceSecondary : c.surface;
+    final ShapeBorder? squircleShape = useSquircle
+        ? ContinuousRectangleBorder(
+            borderRadius: BorderRadius.circular(effectiveRadius * 1.15),
+            side: side,
+          )
+        : null;
 
     Widget content = Container(
       padding: padding,
-      decoration: BoxDecoration(
-        color: secondary ? c.surfaceSecondary : c.surface,
-        borderRadius: borderRadius,
-        border: Border.fromBorderSide(side),
-        boxShadow: secondary ? const [] : c.overlayShadows,
-      ),
+      decoration: squircleShape != null
+          ? ShapeDecoration(
+              color: fillColor,
+              shape: squircleShape,
+              shadows: shadows,
+            )
+          : BoxDecoration(
+              color: fillColor,
+              borderRadius: borderRadius,
+              border: side == BorderSide.none
+                  ? null
+                  : Border.fromBorderSide(side),
+              boxShadow: shadows,
+            ),
       child: child,
     );
 
@@ -58,13 +100,18 @@ class BryfoSurfaceCard extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
-          borderRadius: borderRadius,
+          borderRadius: squircleShape == null ? borderRadius : null,
+          customBorder: squircleShape,
           child: content,
         ),
       );
     }
 
-    if (c.useGlassBlur && !secondary) {
+    // Reserve BackdropFilter strictly for legacy BryfoSkin.glass — ordinary
+    // cards stay calm crisp surfaces in flagship Liquid Glass mode.
+    if (c.useGlassBlur &&
+        c.designSystem != BryfoDesignSystem.liquidGlass &&
+        !secondary) {
       return ClipRRect(
         borderRadius: borderRadius,
         child: BackdropFilter(
@@ -75,6 +122,137 @@ class BryfoSurfaceCard extends StatelessWidget {
     }
 
     return content;
+  }
+}
+
+/// Clean borderless pill search field adapting across `Liquid Glass`, `MIUIX`,
+/// and `MD3E` (with structural border preservation on legacy skins).
+class BryfoSearchField extends StatelessWidget {
+  const BryfoSearchField({
+    super.key,
+    this.controller,
+    this.focusNode,
+    required this.hintText,
+    this.onChanged,
+    this.onSubmitted,
+    this.onClear,
+    this.leadingIcon = Icons.search_rounded,
+    this.trailing,
+    this.autofocus = false,
+  });
+
+  final TextEditingController? controller;
+  final FocusNode? focusNode;
+  final String hintText;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final VoidCallback? onClear;
+  final IconData leadingIcon;
+  final Widget? trailing;
+  final bool autofocus;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.bryfo;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isLegacyContrast = c.borderWidth > 1.0 || c.useHardShadow;
+
+    final Color bg;
+    final BorderRadius radius;
+    final Border? border;
+    if (isLegacyContrast) {
+      bg = c.fieldBackground;
+      radius = BorderRadius.circular(c.radius);
+      border = Border.all(color: c.fieldBorder, width: c.borderWidth);
+    } else {
+      radius = BorderRadius.circular(999);
+      border = null;
+      bg = switch (c.designSystem) {
+        BryfoDesignSystem.liquidGlass => isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.black.withValues(alpha: 0.045),
+        BryfoDesignSystem.miuix => c.surfaceContainer,
+        BryfoDesignSystem.md3e => c.surfaceContainerHigh,
+      };
+    }
+
+    Widget buildClearButton() {
+      if (controller == null) {
+        if (onClear == null) return const SizedBox.shrink();
+        return _clearIcon(c);
+      }
+      return ListenableBuilder(
+        listenable: controller!,
+        builder: (context, _) {
+          if (controller!.text.isEmpty) return const SizedBox.shrink();
+          return _clearIcon(c);
+        },
+      );
+    }
+
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: radius,
+        border: border,
+      ),
+      child: Row(
+        children: [
+          Icon(leadingIcon, size: 18, color: c.muted),
+          const SizedBox(width: 8),
+          Expanded(
+            child: TextField(
+              controller: controller,
+              focusNode: focusNode,
+              autofocus: autofocus,
+              onChanged: onChanged,
+              onSubmitted: onSubmitted,
+              textInputAction: TextInputAction.search,
+              style: TextStyle(
+                fontSize: 13.5,
+                color: c.foreground,
+                height: 1.2,
+              ),
+              decoration: InputDecoration(
+                isDense: true,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                hintText: hintText,
+                hintStyle: TextStyle(
+                  fontSize: 13.5,
+                  color: c.muted,
+                  height: 1.2,
+                ),
+              ),
+            ),
+          ),
+          buildClearButton(),
+          if (trailing != null) ...[
+            const SizedBox(width: 4),
+            trailing!,
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _clearIcon(BryfoColors c) {
+    return InkWell(
+      onTap: () {
+        controller?.clear();
+        onChanged?.call('');
+        onClear?.call();
+      },
+      borderRadius: BorderRadius.circular(999),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Icon(Icons.close_rounded, size: 16, color: c.muted),
+      ),
+    );
   }
 }
 

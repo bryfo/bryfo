@@ -20,19 +20,13 @@ Color parseMailHexColor(String? raw, Color fallback) {
   return fallback;
 }
 
-/// Global mail workspace sidebar obeying `DESIGN.md`.
+/// Adaptive mail workspace sidebar tuned across `Liquid Glass`, `MIUIX`, and
+/// `MD3E`.
 ///
-/// Features:
-/// - Primary Compose CTA at top
-/// - Accounts list with 6px color dot, sync status/error indicator, unread count,
-///   and manual sync button
-/// - System views (Inbox, Starred, Drafts, Scheduled, Snoozed, Awaiting Reply,
-///   Screener with pending count, The Feed, AI Briefs, Sent, Archive, Spam, Trash)
-/// - Custom Folders CRUD (create / rename / delete)
-/// - Custom Labels quick create / delete
-/// - Compact 3-layer footer (ThemeSkinPicker, Settings / Switch Mode / Admin /
-///   Subscription external links / Logout)
-class MailSidebar extends StatelessWidget {
+/// Keeps high-frequency destinations immediately reachable (Inbox, Awaiting
+/// Reply, AI Briefs, The Feed, Screener) while tucking secondary system folders
+/// inside a collapsible disclosure toggle for calm, native-app density.
+class MailSidebar extends StatefulWidget {
   const MailSidebar({
     super.key,
     required this.state,
@@ -51,6 +45,8 @@ class MailSidebar extends StatelessWidget {
     required this.onSkinChanged,
     required this.langCode,
     required this.onLangCodeChanged,
+    this.designSystem,
+    this.onDesignSystemChanged,
     this.onOpenSettings,
     this.onOpenSwitcher,
     this.onOpenSubscriptions,
@@ -80,6 +76,9 @@ class MailSidebar extends StatelessWidget {
   final String langCode;
   final ValueChanged<String> onLangCodeChanged;
 
+  final BryfoDesignSystem? designSystem;
+  final ValueChanged<BryfoDesignSystem>? onDesignSystemChanged;
+
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenSwitcher;
   final VoidCallback? onOpenSubscriptions;
@@ -90,6 +89,11 @@ class MailSidebar extends StatelessWidget {
   final bool showBillingLink;
   final VoidCallback? onAfterNavigate;
 
+  @override
+  State<MailSidebar> createState() => _MailSidebarState();
+}
+
+class _MailSidebarState extends State<MailSidebar> {
   static const List<String> _labelSwatches = <String>[
     '#2563EB',
     '#16A34A',
@@ -101,15 +105,48 @@ class MailSidebar extends StatelessWidget {
     '#52525B',
   ];
 
+  bool _moreFoldersExpanded = false;
+
+  static bool _isSecondaryTarget(MailNavTarget target) =>
+      switch (target.kind) {
+        MailNavTargetKind.starred ||
+        MailNavTargetKind.drafts ||
+        MailNavTargetKind.scheduled ||
+        MailNavTargetKind.snoozed ||
+        MailNavTargetKind.sent ||
+        MailNavTargetKind.archive ||
+        MailNavTargetKind.spam ||
+        MailNavTargetKind.trash =>
+          true,
+        _ => false,
+      };
+
+  @override
+  void initState() {
+    super.initState();
+    _moreFoldersExpanded = _isSecondaryTarget(widget.state.activeTarget);
+  }
+
+  @override
+  void didUpdateWidget(covariant MailSidebar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.state.activeTarget != oldWidget.state.activeTarget &&
+        _isSecondaryTarget(widget.state.activeTarget) &&
+        !_moreFoldersExpanded) {
+      _moreFoldersExpanded = true;
+    }
+  }
+
   void _nav(MailNavTarget target) {
-    onSelectTarget(target);
-    onAfterNavigate?.call();
+    widget.onSelectTarget(target);
+    widget.onAfterNavigate?.call();
   }
 
   Future<void> _showCreateFolderDialog(BuildContext context) async {
     final s = AppStrings.maybeOf(context);
-    if (state.accounts.isEmpty) return;
-    var selectedAccountId = state.accountFilter ?? state.accounts.first.id;
+    if (widget.state.accounts.isEmpty) return;
+    var selectedAccountId =
+        widget.state.accountFilter ?? widget.state.accounts.first.id;
     final ctrl = TextEditingController();
 
     final result = await showDialog<({String accountId, String name})>(
@@ -136,14 +173,14 @@ class MailSidebar extends StatelessWidget {
                   }
                 },
               ),
-              if (state.accounts.length > 1) ...[
+              if (widget.state.accounts.length > 1) ...[
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   initialValue: selectedAccountId,
                   decoration: InputDecoration(
                     labelText: s.sectionAccounts,
                   ),
-                  items: state.accounts
+                  items: widget.state.accounts
                       .map(
                         (a) => DropdownMenuItem(
                           value: a.id,
@@ -180,7 +217,7 @@ class MailSidebar extends StatelessWidget {
     );
     ctrl.dispose();
     if (result != null) {
-      await onCreateFolder(result.accountId, result.name);
+      await widget.onCreateFolder(result.accountId, result.name);
     }
   }
 
@@ -222,7 +259,7 @@ class MailSidebar extends StatelessWidget {
     );
     ctrl.dispose();
     if (nextName != null && nextName != folder.displayName) {
-      await onRenameFolder(folder.id, nextName);
+      await widget.onRenameFolder(folder.id, nextName);
     }
   }
 
@@ -299,159 +336,293 @@ class MailSidebar extends StatelessWidget {
     );
     ctrl.dispose();
     if (result != null) {
-      await onCreateLabel(result.name, result.colorHex);
+      await widget.onCreateLabel(result.name, result.colorHex);
     }
+  }
+
+  Widget _buildComposeButton(BryfoColors c, AppStrings s) {
+    void onTap() {
+      widget.onAfterNavigate?.call();
+      widget.onCompose();
+    }
+
+    final (
+      double height,
+      double radius,
+      Color bg,
+      Color fg,
+      FontWeight weight,
+    ) = switch (c.designSystem) {
+      BryfoDesignSystem.liquidGlass => (
+          40.0,
+          999.0,
+          c.accent,
+          Colors.white,
+          FontWeight.w600,
+        ),
+      BryfoDesignSystem.miuix => (
+          42.0,
+          15.0,
+          c.accent,
+          c.accentForeground,
+          FontWeight.w600,
+        ),
+      BryfoDesignSystem.md3e => (
+          46.0,
+          18.0,
+          c.accentSoft,
+          c.accentSoftForeground,
+          FontWeight.w700,
+        ),
+    };
+
+    final shape = c.designSystem == BryfoDesignSystem.miuix
+        ? bryfoSquircleShape(radius)
+        : RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
+
+    return Material(
+      color: bg,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: shape,
+        child: SizedBox(
+          height: height,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.edit_outlined, size: 17, color: fg),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  s.composeNew,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: weight,
+                    color: fg,
+                    height: 1.1,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.bryfo;
     final s = AppStrings.maybeOf(context);
-    final unread = state.unreadSummary;
+    final st = widget.state;
+    final unread = st.unreadSummary;
     final byRole = unread?.byRole ?? const <String, int>{};
     final totalByRole = unread?.totalByRole ?? const <String, int>{};
+    final duration = BryfoMotion.durationFor(c.designSystem);
+    final curve = BryfoMotion.curveFor(c.designSystem);
+    final customFolders =
+        st.folders.where((f) => f.role == 'custom').toList(growable: false);
 
-    return Container(
+    return Material(
       color: c.surface,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Top Compose CTA
+          // Top adaptive Compose CTA
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-            child: BryfoButton(
-              onPressed: () {
-                onAfterNavigate?.call();
-                onCompose();
-              },
-              label: s.composeNew,
-              icon: Icons.edit_outlined,
-              variant: BryfoButtonVariant.primary,
-              fullWidth: true,
-            ),
+            child: _buildComposeButton(c, s),
           ),
 
           // Scrollable navigation sections
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(8, 2, 8, 12),
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 12),
               children: [
+                // 5 high-frequency primary destinations
+                _SidebarNavRow(
+                  leading: Icon(
+                    st.activeTarget == const MailNavTarget.inbox()
+                        ? Icons.inbox_rounded
+                        : Icons.inbox_outlined,
+                    size: 17,
+                  ),
+                  label: s.folderInbox,
+                  count: byRole['inbox'] ?? unread?.totalInbox ?? 0,
+                  selected: st.activeTarget == const MailNavTarget.inbox(),
+                  onTap: () => _nav(const MailNavTarget.inbox()),
+                ),
+                _SidebarNavRow(
+                  leading: const Icon(Icons.reply_all_outlined, size: 17),
+                  label: s.folderAwaitingReply,
+                  count: unread?.awaitingCount ?? 0,
+                  hasWarningDot: (unread?.followupDueCount ?? 0) > 0,
+                  selected: st.activeTarget == const MailNavTarget.awaiting(),
+                  onTap: () => _nav(const MailNavTarget.awaiting()),
+                ),
+                _SidebarNavRow(
+                  leading: Icon(
+                    st.activeTarget == const MailNavTarget.digests()
+                        ? Icons.auto_awesome_rounded
+                        : Icons.auto_awesome_outlined,
+                    size: 17,
+                  ),
+                  label: s.folderBriefs,
+                  selected: st.activeTarget == const MailNavTarget.digests(),
+                  onTap: () => _nav(const MailNavTarget.digests()),
+                ),
+                _SidebarNavRow(
+                  leading: Icon(
+                    st.activeTarget == const MailNavTarget.feed()
+                        ? Icons.rss_feed_rounded
+                        : Icons.rss_feed_outlined,
+                    size: 17,
+                  ),
+                  label: s.folderFeed,
+                  selected: st.activeTarget == const MailNavTarget.feed(),
+                  onTap: () => _nav(const MailNavTarget.feed()),
+                ),
+                _SidebarNavRow(
+                  leading: const Icon(Icons.shield_outlined, size: 17),
+                  label: s.folderScreener,
+                  count: unread?.screenerCount ?? 0,
+                  selected: st.activeTarget == const MailNavTarget.screener(),
+                  onTap: () => _nav(const MailNavTarget.screener()),
+                ),
+
+                const SizedBox(height: 6),
+
+                // Collapsible secondary system folders disclosure
+                _DisclosureHeader(
+                  label: s.moreFolders,
+                  expanded: _moreFoldersExpanded,
+                  onTap: () => setState(
+                    () => _moreFoldersExpanded = !_moreFoldersExpanded,
+                  ),
+                ),
+                AnimatedSize(
+                  duration: duration,
+                  curve: curve,
+                  alignment: Alignment.topCenter,
+                  child: _moreFoldersExpanded
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _SidebarNavRow(
+                              leading: const Icon(
+                                Icons.star_outline_rounded,
+                                size: 16,
+                              ),
+                              label: s.folderStarred,
+                              count: totalByRole['starred'] ??
+                                  byRole['starred'] ??
+                                  0,
+                              selected: st.activeTarget ==
+                                  const MailNavTarget.starred(),
+                              onTap: () => _nav(const MailNavTarget.starred()),
+                            ),
+                            _SidebarNavRow(
+                              leading:
+                                  const Icon(Icons.drafts_outlined, size: 16),
+                              label: s.folderDrafts,
+                              count: totalByRole['drafts'] ?? st.drafts.length,
+                              selected: st.activeTarget ==
+                                  const MailNavTarget.drafts(),
+                              onTap: () => _nav(const MailNavTarget.drafts()),
+                            ),
+                            _SidebarNavRow(
+                              leading: const Icon(
+                                Icons.schedule_send_outlined,
+                                size: 16,
+                              ),
+                              label: s.folderScheduled,
+                              count: totalByRole['scheduled'] ??
+                                  st.scheduledMessages.length,
+                              selected: st.activeTarget ==
+                                  const MailNavTarget.scheduled(),
+                              onTap: () =>
+                                  _nav(const MailNavTarget.scheduled()),
+                            ),
+                            _SidebarNavRow(
+                              leading:
+                                  const Icon(Icons.snooze_outlined, size: 16),
+                              label: s.folderSnoozed,
+                              count: totalByRole['snoozed'] ?? 0,
+                              selected: st.activeTarget ==
+                                  const MailNavTarget.snoozed(),
+                              onTap: () => _nav(const MailNavTarget.snoozed()),
+                            ),
+                            _SidebarNavRow(
+                              leading:
+                                  const Icon(Icons.send_outlined, size: 16),
+                              label: s.folderSent,
+                              selected:
+                                  st.activeTarget == const MailNavTarget.sent(),
+                              onTap: () => _nav(const MailNavTarget.sent()),
+                            ),
+                            _SidebarNavRow(
+                              leading:
+                                  const Icon(Icons.archive_outlined, size: 16),
+                              label: s.folderArchive,
+                              selected: st.activeTarget ==
+                                  const MailNavTarget.archive(),
+                              onTap: () => _nav(const MailNavTarget.archive()),
+                            ),
+                            _SidebarNavRow(
+                              leading: const Icon(
+                                Icons.report_gmailerrorred_outlined,
+                                size: 16,
+                              ),
+                              label: s.folderSpam,
+                              count: byRole['spam'] ?? 0,
+                              selected:
+                                  st.activeTarget == const MailNavTarget.spam(),
+                              onTap: () => _nav(const MailNavTarget.spam()),
+                            ),
+                            _SidebarNavRow(
+                              leading: const Icon(
+                                Icons.delete_outline_rounded,
+                                size: 16,
+                              ),
+                              label: s.folderTrash,
+                              count: byRole['trash'] ?? 0,
+                              selected: st.activeTarget ==
+                                  const MailNavTarget.trash(),
+                              onTap: () => _nav(const MailNavTarget.trash()),
+                            ),
+                          ],
+                        )
+                      : const SizedBox.shrink(),
+                ),
+
                 // Accounts section
+                const SizedBox(height: 10),
                 _SectionHeader(label: s.sectionAccounts),
                 _SidebarNavRow(
                   leading: Icon(
                     Icons.all_inbox_outlined,
                     size: 16,
-                    color: state.accountFilter == null ? c.foreground : c.muted,
+                    color: st.accountFilter == null
+                        ? c.accentSoftForeground
+                        : c.muted,
                   ),
                   label: s.allAccounts,
                   count: unread?.totalInbox ?? 0,
-                  selected: state.accountFilter == null,
-                  onTap: () => onSelectAccount(null),
+                  selected: st.accountFilter == null,
+                  onTap: () => widget.onSelectAccount(null),
                 ),
-                for (final account in state.accounts)
+                for (final account in st.accounts)
                   _AccountRow(
                     account: account,
                     unreadCount: unread?.byAccount[account.id] ?? 0,
-                    selected: state.accountFilter == account.id,
-                    onTap: () => onSelectAccount(account.id),
-                    onSync: () => onSyncAccount(account.id),
+                    selected: st.accountFilter == account.id,
+                    onTap: () => widget.onSelectAccount(account.id),
+                    onSync: () => widget.onSyncAccount(account.id),
                   ),
-
-                const SizedBox(height: 10),
-                Divider(color: c.separator, height: 1),
-                const SizedBox(height: 8),
-
-                // Primary system views
-                _SidebarNavRow(
-                  leading: const Icon(Icons.inbox_outlined, size: 16),
-                  label: s.folderInbox,
-                  count: byRole['inbox'] ?? unread?.totalInbox ?? 0,
-                  selected: state.activeTarget == const MailNavTarget.inbox(),
-                  onTap: () => _nav(const MailNavTarget.inbox()),
-                ),
-                _SidebarNavRow(
-                  leading: const Icon(Icons.star_outline_rounded, size: 16),
-                  label: s.folderStarred,
-                  count: totalByRole['starred'] ?? byRole['starred'] ?? 0,
-                  selected: state.activeTarget == const MailNavTarget.starred(),
-                  onTap: () => _nav(const MailNavTarget.starred()),
-                ),
-                _SidebarNavRow(
-                  leading: const Icon(Icons.drafts_outlined, size: 16),
-                  label: s.folderDrafts,
-                  count: totalByRole['drafts'] ?? state.drafts.length,
-                  selected: state.activeTarget == const MailNavTarget.drafts(),
-                  onTap: () => _nav(const MailNavTarget.drafts()),
-                ),
-                _SidebarNavRow(
-                  leading: const Icon(Icons.schedule_send_outlined, size: 16),
-                  label: s.folderScheduled,
-                  count: totalByRole['scheduled'] ?? state.scheduledMessages.length,
-                  selected: state.activeTarget == const MailNavTarget.scheduled(),
-                  onTap: () => _nav(const MailNavTarget.scheduled()),
-                ),
-                _SidebarNavRow(
-                  leading: const Icon(Icons.snooze_outlined, size: 16),
-                  label: s.folderSnoozed,
-                  count: totalByRole['snoozed'] ?? 0,
-                  selected: state.activeTarget == const MailNavTarget.snoozed(),
-                  onTap: () => _nav(const MailNavTarget.snoozed()),
-                ),
-                _SidebarNavRow(
-                  leading: const Icon(Icons.reply_all_outlined, size: 16),
-                  label: s.folderAwaitingReply,
-                  count: unread?.awaitingCount ?? 0,
-                  hasWarningDot: (unread?.followupDueCount ?? 0) > 0,
-                  selected: state.activeTarget == const MailNavTarget.awaiting(),
-                  onTap: () => _nav(const MailNavTarget.awaiting()),
-                ),
-                _SidebarNavRow(
-                  leading: const Icon(Icons.shield_outlined, size: 16),
-                  label: s.folderScreener,
-                  count: unread?.screenerCount ?? 0,
-                  selected: state.activeTarget == const MailNavTarget.screener(),
-                  onTap: () => _nav(const MailNavTarget.screener()),
-                ),
-                _SidebarNavRow(
-                  leading: const Icon(Icons.rss_feed_outlined, size: 16),
-                  label: s.folderFeed,
-                  selected: state.activeTarget == const MailNavTarget.feed(),
-                  onTap: () => _nav(const MailNavTarget.feed()),
-                ),
-                _SidebarNavRow(
-                  leading: Icon(Icons.auto_awesome_outlined, size: 16, color: c.accentSoftForeground),
-                  label: s.folderBriefs,
-                  selected: state.activeTarget == const MailNavTarget.digests(),
-                  onTap: () => _nav(const MailNavTarget.digests()),
-                ),
-                const SizedBox(height: 6),
-                _SidebarNavRow(
-                  leading: const Icon(Icons.send_outlined, size: 16),
-                  label: s.folderSent,
-                  selected: state.activeTarget == const MailNavTarget.sent(),
-                  onTap: () => _nav(const MailNavTarget.sent()),
-                ),
-                _SidebarNavRow(
-                  leading: const Icon(Icons.archive_outlined, size: 16),
-                  label: s.folderArchive,
-                  selected: state.activeTarget == const MailNavTarget.archive(),
-                  onTap: () => _nav(const MailNavTarget.archive()),
-                ),
-                _SidebarNavRow(
-                  leading: const Icon(Icons.report_gmailerrorred_outlined, size: 16),
-                  label: s.folderSpam,
-                  count: byRole['spam'] ?? 0,
-                  selected: state.activeTarget == const MailNavTarget.spam(),
-                  onTap: () => _nav(const MailNavTarget.spam()),
-                ),
-                _SidebarNavRow(
-                  leading: const Icon(Icons.delete_outline_rounded, size: 16),
-                  label: s.folderTrash,
-                  count: byRole['trash'] ?? 0,
-                  selected: state.activeTarget == const MailNavTarget.trash(),
-                  onTap: () => _nav(const MailNavTarget.trash()),
-                ),
 
                 // Custom folders
                 const SizedBox(height: 10),
@@ -460,31 +631,37 @@ class MailSidebar extends StatelessWidget {
                   trailing: IconButton(
                     tooltip: s.isZh ? '新建文件夹' : 'New Folder',
                     visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints.tightFor(width: 24, height: 24),
+                    constraints:
+                        const BoxConstraints.tightFor(width: 24, height: 24),
                     padding: EdgeInsets.zero,
                     icon: Icon(Icons.add_rounded, size: 16, color: c.muted),
-                    onPressed: state.accounts.isEmpty
+                    onPressed: st.accounts.isEmpty
                         ? null
                         : () => _showCreateFolderDialog(context),
                   ),
                 ),
-                for (final folder in state.folders.where((f) => f.role == 'custom'))
+                for (final folder in customFolders)
                   _SidebarNavRow(
                     leading: const Icon(Icons.folder_outlined, size: 15),
                     label: folder.displayName,
                     count: folder.unreadCount,
-                    selected: state.activeTarget == MailNavTarget.customFolder(folder.id),
+                    selected: st.activeTarget ==
+                        MailNavTarget.customFolder(folder.id),
                     onTap: () => _nav(MailNavTarget.customFolder(folder.id)),
                     trailingAction: PopupMenuButton<String>(
                       tooltip: s.more,
                       padding: EdgeInsets.zero,
                       iconSize: 15,
-                      icon: Icon(Icons.more_horiz_rounded, size: 15, color: c.muted),
+                      icon: Icon(
+                        Icons.more_horiz_rounded,
+                        size: 15,
+                        color: c.muted,
+                      ),
                       onSelected: (action) {
                         if (action == 'rename') {
                           _showRenameFolderDialog(context, folder);
                         } else if (action == 'delete') {
-                          onDeleteFolder(folder.id);
+                          widget.onDeleteFolder(folder.id);
                         }
                       },
                       itemBuilder: (_) => [
@@ -510,116 +687,190 @@ class MailSidebar extends StatelessWidget {
                   trailing: IconButton(
                     tooltip: s.isZh ? '新建标签' : 'New Label',
                     visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints.tightFor(width: 24, height: 24),
+                    constraints:
+                        const BoxConstraints.tightFor(width: 24, height: 24),
                     padding: EdgeInsets.zero,
                     icon: Icon(Icons.add_rounded, size: 16, color: c.muted),
                     onPressed: () => _showCreateLabelDialog(context),
                   ),
                 ),
-                for (final label in state.labels)
+                for (final label in st.labels)
                   _SidebarNavRow(
                     leading: BryfoStatusDot(
                       color: parseMailHexColor(label.colorHex, c.accent),
                       size: 8,
                     ),
                     label: label.name,
-                    selected: state.activeTarget == MailNavTarget.label(label.id),
+                    selected: st.activeTarget == MailNavTarget.label(label.id),
                     onTap: () => _nav(MailNavTarget.label(label.id)),
                     trailingAction: IconButton(
                       tooltip: s.delete,
                       padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(width: 22, height: 22),
+                      constraints:
+                          const BoxConstraints.tightFor(width: 22, height: 22),
                       icon: Icon(Icons.close_rounded, size: 13, color: c.muted),
-                      onPressed: () => onDeleteLabel(label.id),
+                      onPressed: () => widget.onDeleteLabel(label.id),
                     ),
                   ),
               ],
             ),
           ),
 
-          // Compact 3-layer footer
-          Divider(color: c.separator, height: 1),
+          // Clean compact native footer
+          Divider(
+            color: c.separator.withValues(alpha: 0.55),
+            height: 1,
+            indent: 12,
+            endIndent: 12,
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
-                ThemeSkinPicker(
-                  themeMode: themeMode,
-                  onThemeModeChanged: onThemeModeChanged,
-                  skin: skin,
-                  onSkinChanged: onSkinChanged,
-                  langCode: langCode,
-                  onLangCodeChanged: onLangCodeChanged,
-                  compact: true,
-                  strings: s,
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 4,
-                  runSpacing: 4,
+                Row(
                   children: [
-                    if (onOpenSettings != null)
+                    if (widget.onOpenSettings != null)
                       _FooterAction(
                         icon: Icons.settings_outlined,
-                        label: s.settingsTitle,
+                        label: s.navShortSettings,
                         onTap: () {
-                          onAfterNavigate?.call();
-                          onOpenSettings!();
+                          widget.onAfterNavigate?.call();
+                          widget.onOpenSettings!();
                         },
                       ),
-                    if (onOpenSubscriptions != null)
-                      _FooterAction(
-                        icon: Icons.unsubscribe_outlined,
-                        label: s.subscriptionsTitle,
-                        onTap: () {
-                          onAfterNavigate?.call();
-                          onOpenSubscriptions!();
-                        },
-                      ),
-                    if (onOpenSwitcher != null)
+                    if (widget.onOpenSwitcher != null)
                       _FooterAction(
                         icon: Icons.swap_horiz_rounded,
-                        label: s.isZh ? '切换模式' : 'Switch Mode',
+                        label: s.isZh ? '工作区' : 'Workspace',
                         onTap: () {
-                          onAfterNavigate?.call();
-                          onOpenSwitcher!();
-                        },
-                      ),
-                    if (showAdminLink && onOpenAdminWeb != null)
-                      _FooterAction(
-                        icon: Icons.admin_panel_settings_outlined,
-                        label: s.openAdminInBrowser,
-                        onTap: () {
-                          onAfterNavigate?.call();
-                          onOpenAdminWeb!();
-                        },
-                      ),
-                    if (showBillingLink && onOpenBillingWeb != null)
-                      _FooterAction(
-                        icon: Icons.credit_card_outlined,
-                        label: s.openBillingInBrowser,
-                        onTap: () {
-                          onAfterNavigate?.call();
-                          onOpenBillingWeb!();
-                        },
-                      ),
-                    if (onLogout != null)
-                      _FooterAction(
-                        icon: Icons.logout_rounded,
-                        label: s.logout,
-                        onTap: () {
-                          onAfterNavigate?.call();
-                          onLogout!();
+                          widget.onAfterNavigate?.call();
+                          widget.onOpenSwitcher!();
                         },
                       ),
                   ],
                 ),
+                if (widget.onOpenSubscriptions != null ||
+                    (widget.showAdminLink && widget.onOpenAdminWeb != null) ||
+                    (widget.showBillingLink &&
+                        widget.onOpenBillingWeb != null) ||
+                    widget.onLogout != null) ...[
+                  const SizedBox(height: 2),
+                  Wrap(
+                    spacing: 2,
+                    runSpacing: 2,
+                    children: [
+                      if (widget.onOpenSubscriptions != null)
+                        _FooterAction(
+                          icon: Icons.unsubscribe_outlined,
+                          label: s.subscriptionsTitle,
+                          onTap: () {
+                            widget.onAfterNavigate?.call();
+                            widget.onOpenSubscriptions!();
+                          },
+                        ),
+                      if (widget.showAdminLink && widget.onOpenAdminWeb != null)
+                        _FooterAction(
+                          icon: Icons.admin_panel_settings_outlined,
+                          label: s.openAdminInBrowser,
+                          onTap: () {
+                            widget.onAfterNavigate?.call();
+                            widget.onOpenAdminWeb!();
+                          },
+                        ),
+                      if (widget.showBillingLink &&
+                          widget.onOpenBillingWeb != null)
+                        _FooterAction(
+                          icon: Icons.credit_card_outlined,
+                          label: s.openBillingInBrowser,
+                          onTap: () {
+                            widget.onAfterNavigate?.call();
+                            widget.onOpenBillingWeb!();
+                          },
+                        ),
+                      if (widget.onLogout != null)
+                        _FooterAction(
+                          icon: Icons.logout_rounded,
+                          label: s.logout,
+                          onTap: () {
+                            widget.onAfterNavigate?.call();
+                            widget.onLogout!();
+                          },
+                        ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _DisclosureHeader extends StatelessWidget {
+  const _DisclosureHeader({
+    required this.label,
+    required this.expanded,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool expanded;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.bryfo;
+    final radius = switch (c.designSystem) {
+      BryfoDesignSystem.md3e => 999.0,
+      BryfoDesignSystem.miuix => 12.0,
+      BryfoDesignSystem.liquidGlass => 10.0,
+    };
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(radius),
+          child: SizedBox(
+            height: 32,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Row(
+                children: [
+                  AnimatedRotation(
+                    turns: expanded ? 0.25 : 0.0,
+                    duration: BryfoMotion.durationFor(c.designSystem),
+                    curve: BryfoMotion.curveFor(c.designSystem),
+                    child: Icon(
+                      Icons.chevron_right_rounded,
+                      size: 16,
+                      color: c.muted,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: c.muted,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -635,7 +886,7 @@ class _SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.bryfo;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 6, 4, 4),
+      padding: const EdgeInsets.fromLTRB(10, 6, 4, 4),
       child: Row(
         children: [
           Expanded(
@@ -646,7 +897,7 @@ class _SectionHeader extends StatelessWidget {
               style: TextStyle(
                 fontSize: BryfoTypography.minFontSize,
                 fontWeight: FontWeight.w600,
-                letterSpacing: 0.3,
+                letterSpacing: 0.25,
                 color: c.muted,
               ),
             ),
@@ -680,25 +931,53 @@ class _SidebarNavRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.bryfo;
-    final fg = selected ? c.foreground : c.muted;
+    final system = c.designSystem;
+    final (double rowHeight, double radius, Color activeBg, Color activeBorder) =
+        switch (system) {
+      BryfoDesignSystem.md3e => (
+          36.0,
+          999.0,
+          c.activePillBg,
+          Colors.transparent,
+        ),
+      BryfoDesignSystem.miuix => (
+          35.0,
+          14.0,
+          c.accentSoft,
+          Colors.transparent,
+        ),
+      BryfoDesignSystem.liquidGlass => (
+          34.0,
+          12.0,
+          c.activePillBg,
+          c.activePillBorder,
+        ),
+    };
+
+    final activeFg = switch (system) {
+      BryfoDesignSystem.md3e => c.accentSoftForeground,
+      BryfoDesignSystem.miuix => c.accentSoftForeground,
+      BryfoDesignSystem.liquidGlass => c.foreground,
+    };
+    final fg = selected ? activeFg : c.muted;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 1),
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(c.buttonRadius),
+          borderRadius: BorderRadius.circular(radius),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            curve: Curves.easeOutCubic,
-            height: 32,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            duration: BryfoMotion.durationFor(system),
+            curve: BryfoMotion.curveFor(system),
+            height: rowHeight,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
-              color: selected ? c.activePillBg : Colors.transparent,
-              borderRadius: BorderRadius.circular(c.buttonRadius),
+              color: selected ? activeBg : Colors.transparent,
+              borderRadius: BorderRadius.circular(radius),
               border: Border.all(
-                color: selected ? c.activePillBorder : Colors.transparent,
+                color: selected ? activeBorder : Colors.transparent,
                 width: 1.0,
               ),
             ),
@@ -707,7 +986,7 @@ class _SidebarNavRow extends StatelessWidget {
               child: Row(
                 children: [
                   SizedBox(width: 18, child: Center(child: leading)),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 9),
                   Expanded(
                     child: Text(
                       label,
@@ -716,7 +995,9 @@ class _SidebarNavRow extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                        color: selected ? c.foreground : c.foreground.withValues(alpha: 0.88),
+                        color: selected
+                            ? activeFg
+                            : c.foreground.withValues(alpha: 0.88),
                       ),
                     ),
                   ),
@@ -729,7 +1010,7 @@ class _SidebarNavRow extends StatelessWidget {
                       '$count',
                       style: BryfoTypography.metaCaption(
                         c,
-                        color: selected ? c.foreground : c.muted,
+                        color: selected ? activeFg : c.muted,
                       ),
                     ),
                   ?trailingAction,
@@ -784,7 +1065,8 @@ class _AccountRow extends StatelessWidget {
             if (hasError)
               Padding(
                 padding: const EdgeInsets.only(left: 4),
-                child: Icon(Icons.error_outline_rounded, size: 14, color: c.danger),
+                child:
+                    Icon(Icons.error_outline_rounded, size: 14, color: c.danger),
               ),
             const SizedBox(width: 2),
             InkWell(
@@ -826,7 +1108,7 @@ class _FooterAction extends StatelessWidget {
     final c = context.bryfo;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(c.buttonRadius),
+      borderRadius: BorderRadius.circular(8),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         child: Row(

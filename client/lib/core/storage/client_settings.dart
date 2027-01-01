@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 class ClientSettings {
   const ClientSettings({
     this.skin = 'contrast',
+    this.designSystem = 'liquid_glass',
+    this.liquidGlassMode = 'frosted',
     this.themeMode = 'system',
     this.lang = 'system',
     this.localPort = 18470,
@@ -21,6 +23,12 @@ class ClientSettings {
 
   /// UI skin identifier: e.g. 'contrast', 'neutral', 'soft'.
   final String skin;
+
+  /// Flagship design system identifier: 'liquid_glass' | 'miuix' | 'md3e'.
+  final String designSystem;
+
+  /// Liquid Glass optical mode: 'frosted' | 'hybrid' | 'liquid'.
+  final String liquidGlassMode;
 
   /// Theme mode: 'system' | 'light' | 'dark'.
   final String themeMode;
@@ -61,6 +69,12 @@ class ClientSettings {
   factory ClientSettings.fromJson(Map<String, dynamic> json) {
     return ClientSettings(
       skin: json['skin'] as String? ?? 'contrast',
+      designSystem: json['design_system'] as String? ??
+          json['designSystem'] as String? ??
+          'liquid_glass',
+      liquidGlassMode: json['liquid_glass_mode'] as String? ??
+          json['liquidGlassMode'] as String? ??
+          'frosted',
       themeMode: json['theme_mode'] as String? ??
           json['themeMode'] as String? ??
           'system',
@@ -100,6 +114,8 @@ class ClientSettings {
   Map<String, dynamic> toJson() {
     return {
       'skin': skin,
+      'design_system': designSystem,
+      'liquid_glass_mode': liquidGlassMode,
       'theme_mode': themeMode,
       'lang': lang,
       'local_port': localPort,
@@ -119,6 +135,8 @@ class ClientSettings {
 
   ClientSettings copyWith({
     String? skin,
+    String? designSystem,
+    String? liquidGlassMode,
     String? themeMode,
     String? lang,
     int? localPort,
@@ -135,6 +153,8 @@ class ClientSettings {
   }) {
     return ClientSettings(
       skin: skin ?? this.skin,
+      designSystem: designSystem ?? this.designSystem,
+      liquidGlassMode: liquidGlassMode ?? this.liquidGlassMode,
       themeMode: themeMode ?? this.themeMode,
       lang: lang ?? this.lang,
       localPort: localPort ?? this.localPort,
@@ -159,6 +179,8 @@ class ClientSettings {
       other is ClientSettings &&
           runtimeType == other.runtimeType &&
           skin == other.skin &&
+          designSystem == other.designSystem &&
+          liquidGlassMode == other.liquidGlassMode &&
           themeMode == other.themeMode &&
           lang == other.lang &&
           localPort == other.localPort &&
@@ -175,6 +197,8 @@ class ClientSettings {
   @override
   int get hashCode => Object.hash(
         skin,
+        designSystem,
+        liquidGlassMode,
         themeMode,
         lang,
         localPort,

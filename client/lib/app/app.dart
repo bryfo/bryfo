@@ -93,15 +93,24 @@ class BryfoApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(clientSettingsProvider);
-    final skin = BryfoSkin.fromKey(settings.skin);
+    final designSystem = BryfoDesignSystem.fromKey(settings.designSystem);
+    final glassMode = LiquidGlassMode.fromKey(settings.liquidGlassMode);
     final themeMode = _themeModeFromSetting(settings.themeMode);
     final locale = _localeFromSetting(settings.lang);
 
     return MaterialApp(
       title: 'Bryfo',
       debugShowCheckedModeBanner: false,
-      theme: BryfoThemes.build(skin, Brightness.light),
-      darkTheme: BryfoThemes.build(skin, Brightness.dark),
+      theme: BryfoThemes.buildForDesignSystem(
+        designSystem,
+        Brightness.light,
+        liquidGlassMode: glassMode,
+      ),
+      darkTheme: BryfoThemes.buildForDesignSystem(
+        designSystem,
+        Brightness.dark,
+        liquidGlassMode: glassMode,
+      ),
       themeMode: themeMode,
       locale: locale,
       supportedLocales: const <Locale>[
@@ -147,6 +156,7 @@ class _BryfoRootShellState extends ConsumerState<_BryfoRootShell>
   @override
   void initState() {
     super.initState();
+    unawaited(LiquidGlassShaderProgram.ensureLoaded());
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_bootstrapLifecycle());

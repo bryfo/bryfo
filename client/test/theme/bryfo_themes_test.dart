@@ -1,5 +1,7 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:bryfo_client/core/storage/client_settings.dart';
 import 'package:bryfo_client/core/theme/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -177,6 +179,220 @@ void main() {
       final expected = BryfoThemes.colorsFor(BryfoSkin.mouve, Brightness.dark);
       expect(capturedColors.accent, expected.accent);
       expect(capturedDark, isTrue);
+    });
+  });
+
+  group('BryfoDesignSystem & LiquidGlassMode parsing', () {
+    test('BryfoDesignSystem.fromKey supports aliases and safe fallback', () {
+      expect(BryfoDesignSystem.defaultSystem, BryfoDesignSystem.liquidGlass);
+      expect(BryfoDesignSystem.fromKey('liquid_glass'), BryfoDesignSystem.liquidGlass);
+      expect(BryfoDesignSystem.fromKey('liquid-glass'), BryfoDesignSystem.liquidGlass);
+      expect(BryfoDesignSystem.fromKey('liquid'), BryfoDesignSystem.liquidGlass);
+      expect(BryfoDesignSystem.fromKey(' LIQUID-GLASS '), BryfoDesignSystem.liquidGlass);
+      expect(BryfoDesignSystem.fromKey('miuix'), BryfoDesignSystem.miuix);
+      expect(BryfoDesignSystem.fromKey('hyperos'), BryfoDesignSystem.miuix);
+      expect(BryfoDesignSystem.fromKey('md3e'), BryfoDesignSystem.md3e);
+      expect(BryfoDesignSystem.fromKey('m3e'), BryfoDesignSystem.md3e);
+      expect(BryfoDesignSystem.fromKey('material3'), BryfoDesignSystem.md3e);
+      expect(BryfoDesignSystem.fromKey(null), BryfoDesignSystem.liquidGlass);
+      expect(BryfoDesignSystem.fromKey('unknown-system'), BryfoDesignSystem.liquidGlass);
+    });
+
+    test('LiquidGlassMode.fromKey round-trips and falls back to frosted', () {
+      expect(LiquidGlassMode.defaultMode, LiquidGlassMode.frosted);
+      for (final mode in LiquidGlassMode.values) {
+        expect(LiquidGlassMode.fromKey(mode.key), mode);
+      }
+      expect(LiquidGlassMode.fromKey(' HYBRID '), LiquidGlassMode.hybrid);
+      expect(LiquidGlassMode.fromKey(null), LiquidGlassMode.frosted);
+      expect(LiquidGlassMode.fromKey('invalid'), LiquidGlassMode.frosted);
+    });
+
+    test('BryfoMotion exposes distinct curves, durations, and springs', () {
+      for (final system in BryfoDesignSystem.values) {
+        expect(BryfoMotion.curveFor(system), isA<Curve>());
+        expect(
+          BryfoMotion.durationFor(system).inMilliseconds,
+          greaterThan(0),
+        );
+      }
+      expect(BryfoMotion.springFor(BryfoDesignSystem.liquidGlass), isNull);
+      expect(BryfoMotion.springFor(BryfoDesignSystem.miuix), isNotNull);
+      expect(BryfoMotion.springFor(BryfoDesignSystem.md3e), isNotNull);
+    });
+  });
+
+  group('BryfoThemes.buildForDesignSystem (3 systems × light/dark)', () {
+    for (final system in BryfoDesignSystem.values) {
+      for (final brightness in Brightness.values) {
+        final label = '${system.key}/${brightness.name}';
+
+        test('$label exposes signature geometry and passes WCAG AA contrast', () {
+          final theme = BryfoThemes.buildForDesignSystem(system, brightness);
+          final c = theme.extension<BryfoColors>()!;
+          expect(c.designSystem, system);
+
+          switch (system) {
+            case BryfoDesignSystem.liquidGlass:
+              expect(c.borderlessCards, isFalse);
+              expect(c.useConnectedCards, isFalse);
+              expect(c.useGlassBlur, isTrue);
+              expect(c.fabRadius, 999.0);
+              expect(c.panelRadius, 22.0);
+              expect(c.cardRadius, 20.0);
+            case BryfoDesignSystem.miuix:
+              expect(c.borderlessCards, isTrue);
+              expect(c.useConnectedCards, isFalse);
+              expect(c.useGlassBlur, isFalse);
+              expect(c.fabRadius, 999.0);
+              expect(c.panelRadius, 22.0);
+              expect(c.cardRadius, 20.0);
+            case BryfoDesignSystem.md3e:
+              expect(c.borderlessCards, isTrue);
+              expect(c.useConnectedCards, isTrue);
+              expect(c.useGlassBlur, isFalse);
+              expect(c.fabRadius, 18.0);
+              expect(c.panelRadius, 28.0);
+              expect(c.cardRadius, 24.0);
+          }
+
+          final compositedSurface = Color.alphaBlend(c.surface, c.background);
+          expect(
+            _contrastRatio(c.foreground, c.background),
+            greaterThanOrEqualTo(4.5),
+            reason: '$label foreground/background contrast failed',
+          );
+          expect(
+            _contrastRatio(c.foreground, compositedSurface),
+            greaterThanOrEqualTo(4.5),
+            reason: '$label foreground/surface contrast failed',
+          );
+          expect(
+            _contrastRatio(c.muted, compositedSurface),
+            greaterThanOrEqualTo(4.5),
+            reason: '$label muted/surface contrast failed',
+          );
+          expect(
+            _contrastRatio(c.accentForeground, c.accent),
+            greaterThanOrEqualTo(4.5),
+            reason: '$label accentForeground/accent contrast failed',
+          );
+          expect(
+            _contrastRatio(c.dangerForeground, c.danger),
+            greaterThanOrEqualTo(4.5),
+            reason: '$label dangerForeground/danger contrast failed',
+          );
+          expect(
+            _contrastRatio(c.successForeground, c.success),
+            greaterThanOrEqualTo(4.5),
+            reason: '$label successForeground/success contrast failed',
+          );
+          expect(
+            _contrastRatio(c.warningForeground, c.warning),
+            greaterThanOrEqualTo(4.5),
+            reason: '$label warningForeground/warning contrast failed',
+          );
+          expect(
+            _contrastRatio(c.accentSoftForeground, c.accentSoft),
+            greaterThanOrEqualTo(4.5),
+            reason: '$label accentSoft pair contrast failed',
+          );
+
+          final tt = theme.textTheme;
+          for (final style in <TextStyle?>[
+            tt.displayLarge,
+            tt.headlineMedium,
+            tt.titleMedium,
+            tt.bodyMedium,
+            tt.bodySmall,
+            tt.labelLarge,
+            tt.labelSmall,
+          ]) {
+            expect(style?.fontSize ?? 0, greaterThanOrEqualTo(11.0));
+          }
+        });
+      }
+    }
+
+    test('propagates liquidGlassMode into Liquid Glass ThemeData', () {
+      for (final mode in LiquidGlassMode.values) {
+        final theme = BryfoThemes.buildForDesignSystem(
+          BryfoDesignSystem.liquidGlass,
+          Brightness.light,
+          liquidGlassMode: mode,
+        );
+        expect(theme.extension<BryfoColors>()!.liquidGlassMode, mode);
+      }
+    });
+  });
+
+  group('LiquidGlassShaderProgram headless safety', () {
+    test('ensureLoaded and createBackdropFilter fall back cleanly without throwing',
+        () async {
+      await expectLater(LiquidGlassShaderProgram.ensureLoaded(), completes);
+
+      for (final mode in LiquidGlassMode.values) {
+        final filter = LiquidGlassShaderProgram.createBackdropFilter(
+          size: const Size(240, 56),
+          radius: 22,
+          isDark: false,
+          mode: mode,
+          tintColor: const Color(0xFF2563EB),
+          tintAlpha: 0.4,
+          fallbackSigma: 18,
+        );
+        expect(filter, isA<ui.ImageFilter>());
+      }
+
+      // Degenerate zero size must also safely return an ImageFilter fallback.
+      final zeroFilter = LiquidGlassShaderProgram.createBackdropFilter(
+        size: Size.zero,
+        radius: 22,
+        isDark: true,
+        mode: LiquidGlassMode.liquid,
+      );
+      expect(zeroFilter, isA<ui.ImageFilter>());
+    });
+  });
+
+  group('ClientSettings designSystem & liquidGlassMode serialization', () {
+    test('round-trips snake_case JSON and supports camelCase + legacy JSON', () {
+      const original = ClientSettings(
+        designSystem: 'md3e',
+        liquidGlassMode: 'hybrid',
+      );
+      final encoded = original.toJson();
+      expect(encoded['design_system'], 'md3e');
+      expect(encoded['liquid_glass_mode'], 'hybrid');
+
+      final decodedSnake = ClientSettings.fromJson(encoded);
+      expect(decodedSnake, original);
+      expect(decodedSnake.designSystem, 'md3e');
+      expect(decodedSnake.liquidGlassMode, 'hybrid');
+
+      final decodedCamel = ClientSettings.fromJson(const <String, dynamic>{
+        'designSystem': 'miuix',
+        'liquidGlassMode': 'liquid',
+      });
+      expect(decodedCamel.designSystem, 'miuix');
+      expect(decodedCamel.liquidGlassMode, 'liquid');
+
+      // Legacy JSON without new keys falls back cleanly to defaults.
+      final decodedLegacy = ClientSettings.fromJson(const <String, dynamic>{
+        'skin': 'contrast',
+        'theme_mode': 'dark',
+      });
+      expect(decodedLegacy.designSystem, 'liquid_glass');
+      expect(decodedLegacy.liquidGlassMode, 'frosted');
+      expect(decodedLegacy.themeMode, 'dark');
+
+      final copied = decodedLegacy.copyWith(
+        designSystem: 'miuix',
+        liquidGlassMode: 'liquid',
+      );
+      expect(copied.designSystem, 'miuix');
+      expect(copied.liquidGlassMode, 'liquid');
+      expect(copied, isNot(decodedLegacy));
     });
   });
 }

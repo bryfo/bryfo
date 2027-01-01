@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n/l10n.dart';
 import '../../core/theme/theme.dart';
+import 'adaptive_design_kit.dart';
 
 /// Compact appearance control: light/dark/system mode + 5 circular skin
 /// swatches + ZH/EN language toggle.
@@ -177,7 +178,6 @@ class _ThemeModeSegmentedPill extends StatelessWidget {
     );
   }
 }
-
 class _SkinSwatch extends StatelessWidget {
   const _SkinSwatch({
     required this.skin,
@@ -236,6 +236,530 @@ class _SkinSwatch extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Visual 3-card selector for switching between `Liquid Glass`, `MIUIX`, and
+/// `MD3E` with miniature live preview swatches built from real theme tokens.
+class DesignSystemPicker extends StatelessWidget {
+  const DesignSystemPicker({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.strings,
+    this.compact = false,
+  });
+
+  final BryfoDesignSystem value;
+  final ValueChanged<BryfoDesignSystem> onChanged;
+  final AppStrings? strings;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = strings ?? AppStrings.maybeOf(context);
+    final entries = <(BryfoDesignSystem, String, String)>[
+      (
+        BryfoDesignSystem.liquidGlass,
+        s.designLiquidGlass,
+        s.designLiquidGlassDesc,
+      ),
+      (
+        BryfoDesignSystem.miuix,
+        s.designMiuix,
+        s.designMiuixDesc,
+      ),
+      (
+        BryfoDesignSystem.md3e,
+        s.designMd3e,
+        s.designMd3eDesc,
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final useRow =
+            constraints.hasBoundedWidth && constraints.maxWidth >= 340;
+        if (useRow) {
+          return IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < entries.length; i++) ...[
+                  if (i > 0) SizedBox(width: compact ? 8 : 10),
+                  Expanded(
+                    child: _DesignSystemCard(
+                      system: entries[i].$1,
+                      title: entries[i].$2,
+                      subtitle: entries[i].$3,
+                      selected: value == entries[i].$1,
+                      compact: compact,
+                      onTap: () => onChanged(entries[i].$1),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+        }
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < entries.length; i++) ...[
+              if (i > 0) const SizedBox(height: 8),
+              _DesignSystemCard(
+                system: entries[i].$1,
+                title: entries[i].$2,
+                subtitle: entries[i].$3,
+                selected: value == entries[i].$1,
+                compact: compact,
+                onTap: () => onChanged(entries[i].$1),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _DesignSystemCard extends StatelessWidget {
+  const _DesignSystemCard({
+    required this.system,
+    required this.title,
+    required this.subtitle,
+    required this.selected,
+    required this.compact,
+    required this.onTap,
+  });
+
+  final BryfoDesignSystem system;
+  final String title;
+  final String subtitle;
+  final bool selected;
+  final bool compact;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.bryfo;
+    final brightness = Theme.of(context).brightness;
+    final preview = BryfoThemes.colorsForDesignSystem(system, brightness);
+    final duration = BryfoMotion.durationFor(c.designSystem);
+    final curve = BryfoMotion.curveFor(c.designSystem);
+    final radius = switch (system) {
+      BryfoDesignSystem.liquidGlass => 18.0,
+      BryfoDesignSystem.miuix => 18.0,
+      BryfoDesignSystem.md3e => 22.0,
+    };
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$title, $subtitle',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(radius),
+        child: AnimatedContainer(
+          duration: duration,
+          curve: curve,
+          padding: EdgeInsets.all(compact ? 8 : 10),
+          decoration: BoxDecoration(
+            color: selected ? c.accentSoft.withValues(alpha: 0.45) : c.surface,
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(
+              color: selected ? c.accent : c.border,
+              width: selected ? 2.0 : 1.0,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _MiniSystemPreview(
+                system: system,
+                colors: preview,
+                brightness: brightness,
+                height: compact ? 50 : 62,
+              ),
+              SizedBox(height: compact ? 7 : 9),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: compact ? 12 : 13,
+                        fontWeight: FontWeight.w700,
+                        color: c.foreground,
+                        height: 1.15,
+                      ),
+                    ),
+                  ),
+                  if (selected)
+                    Container(
+                      width: 18,
+                      height: 18,
+                      decoration: BoxDecoration(
+                        color: c.accent,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.check_rounded,
+                        size: 12,
+                        color: c.accentForeground,
+                      ),
+                    ),
+                ],
+              ),
+              if (!compact) ...[
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: BryfoTypography.minFontSize,
+                    color: c.muted,
+                    height: 1.25,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniSystemPreview extends StatelessWidget {
+  const _MiniSystemPreview({
+    required this.system,
+    required this.colors,
+    required this.brightness,
+    required this.height,
+  });
+
+  final BryfoDesignSystem system;
+  final BryfoColors colors;
+  final Brightness brightness;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = brightness == Brightness.dark;
+
+    return Container(
+      height: height,
+      width: double.infinity,
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: colors.background,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: colors.border.withValues(alpha: isDark ? 0.6 : 0.4),
+          width: 0.6,
+        ),
+      ),
+      child: switch (system) {
+        BryfoDesignSystem.liquidGlass => _buildLiquidGlass(isDark),
+        BryfoDesignSystem.miuix => _buildMiuix(),
+        BryfoDesignSystem.md3e => _buildMd3e(),
+      },
+    );
+  }
+
+  Widget _buildLiquidGlass(bool isDark) {
+    return Stack(
+      children: [
+        Positioned(
+          top: 2,
+          left: 2,
+          right: 2,
+          child: Container(
+            height: 22,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: colors.border, width: 0.5),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    color: colors.accentSoft,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Container(
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: colors.muted.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Positioned(
+          left: 2,
+          right: 2,
+          bottom: 1,
+          child: Row(
+            children: [
+              Expanded(
+                child: Container(
+                  height: 14,
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.16)
+                        : Colors.white.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.25)
+                          : const Color(0x180F172A),
+                      width: 0.7,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: colors.accent,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMiuix() {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Expanded(
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            decoration: ShapeDecoration(
+              color: colors.surface,
+              shape: ContinuousRectangleBorder(
+                borderRadius: BorderRadius.circular(11),
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 18,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: colors.accentSoft,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Container(
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: colors.muted.withValues(alpha: 0.30),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 5),
+        Row(
+          children: [
+            Expanded(
+              child: Container(
+                height: 13,
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    width: 22,
+                    decoration: BoxDecoration(
+                      color: colors.accentSoft,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Container(
+              width: 13,
+              height: 13,
+              decoration: BoxDecoration(
+                color: colors.accent,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMd3e() {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Expanded(
+          child: Column(
+            children: [
+              Expanded(
+                child: Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: colors.surface,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(8),
+                      bottom: Radius.circular(3),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Expanded(
+                child: Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerHigh,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(3),
+                      bottom: Radius.circular(8),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 5),
+        Row(
+          children: [
+            Expanded(
+              child: Container(
+                height: 13,
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: colors.accentSoft,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    width: 24,
+                    decoration: BoxDecoration(
+                      color: colors.accent,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Container(
+              width: 14,
+              height: 14,
+              decoration: BoxDecoration(
+                color: colors.tertiaryContainer,
+                borderRadius: BorderRadius.circular(5),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Optical profile picker (`Frosted` / `Hybrid` / `Clear`) displayed when
+/// [BryfoDesignSystem.liquidGlass] is active.
+class LiquidGlassModePicker extends StatelessWidget {
+  const LiquidGlassModePicker({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.strings,
+    this.compact = true,
+  });
+
+  final LiquidGlassMode value;
+  final ValueChanged<LiquidGlassMode> onChanged;
+  final AppStrings? strings;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.bryfo;
+    final s = strings ?? AppStrings.maybeOf(context);
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      mainAxisSize: MainAxisSize.max,
+      children: [
+        Flexible(
+          child: Text(
+            s.liquidGlassModeTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: compact ? 12.5 : 13.5,
+              fontWeight: FontWeight.w500,
+              color: c.foreground,
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        BryfoAdaptiveSegmented<LiquidGlassMode>(
+          compact: compact,
+          value: value,
+          onChanged: onChanged,
+          options: <BryfoSegmentOption<LiquidGlassMode>>[
+            BryfoSegmentOption<LiquidGlassMode>(
+              value: LiquidGlassMode.frosted,
+              label: s.liquidGlassModeFrosted,
+            ),
+            BryfoSegmentOption<LiquidGlassMode>(
+              value: LiquidGlassMode.hybrid,
+              label: s.liquidGlassModeHybrid,
+            ),
+            BryfoSegmentOption<LiquidGlassMode>(
+              value: LiquidGlassMode.liquid,
+              label: s.liquidGlassModeLiquid,
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

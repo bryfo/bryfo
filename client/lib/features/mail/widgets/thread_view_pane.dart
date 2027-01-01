@@ -451,7 +451,210 @@ class _ThreadViewPaneState extends State<ThreadViewPane> {
     final aiPredraft = detail.drafts
         .where((d) => d.isAiPredraft == true)
         .firstOrNull;
-    final showPredraft = aiPredraft != null && !_predraftDismissedForReply && !_replyOpen;
+    final showPredraft =
+        aiPredraft != null && !_predraftDismissedForReply && !_replyOpen;
+    final system = c.designSystem;
+    final isLiquidGlass = system == BryfoDesignSystem.liquidGlass;
+    final isMiuix = system == BryfoDesignSystem.miuix;
+
+    final listBody = ListView(
+      controller: _scrollController,
+      padding: EdgeInsets.fromLTRB(
+        18,
+        isLiquidGlass ? 68 : 16,
+        18,
+        isLiquidGlass ? (_replyOpen ? 240 : 88) : 24,
+      ),
+      children: [
+        // Subject + Expand/Collapse all + Labels row
+        Text(
+          thread.subject.isNotEmpty
+              ? thread.subject
+              : (s.isZh ? '(无主题)' : '(No subject)'),
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w600,
+            height: 1.35,
+            color: c.foreground,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (messages.length > 1)
+              InkWell(
+                onTap: _toggleExpandAll,
+                borderRadius: BorderRadius.circular(999),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 3,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _allExpanded
+                            ? Icons.unfold_less_rounded
+                            : Icons.unfold_more_rounded,
+                        size: 15,
+                        color: c.muted,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        _allExpanded
+                            ? s.collapseOlderMessages
+                            : s.expandAllMessages,
+                        style: TextStyle(
+                          fontSize: BryfoTypography.minFontSize,
+                          fontWeight: FontWeight.w500,
+                          color: c.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            for (final label in thread.labels)
+              BryfoTagPill(
+                label: label.name,
+                tone: parseMailHexColor(label.colorHex, c.muted),
+              ),
+            if (thread.followupTriggered == true)
+              BryfoTagPill(
+                label: s.overdueBadge,
+                tone: c.warning,
+              ),
+          ],
+        ),
+
+        const SizedBox(height: 14),
+
+        // Messages list (collapsed read history vs expanded unread/latest)
+        for (var i = 0; i < messages.length; i++) ...[
+          _buildMessageItem(
+            context,
+            messages[i],
+            thread: thread,
+            expanded: _expandedMessageIds.contains(messages[i].id),
+            isLatest: i == messages.length - 1,
+            s: s,
+          ),
+          const SizedBox(height: 10),
+        ],
+
+        // AI Pre-Draft card (auto-collapses when inline reply opens)
+        if (showPredraft) ...[
+          const SizedBox(height: 4),
+          _AiPredraftCard(
+            draft: aiPredraft,
+            onEdit: () {
+              widget.onOpenCompose?.call(draft: aiPredraft);
+            },
+            onSend: latestMsg == null
+                ? null
+                : () async {
+                    await widget.onSendQuickReply(
+                      targetMessage: latestMsg,
+                      text: aiPredraft.bodyText.isNotEmpty
+                          ? aiPredraft.bodyText
+                          : aiPredraft.bodyHtml,
+                      draftId: aiPredraft.id,
+                    );
+                  },
+            onDiscard: () => widget.onDeleteDraft(aiPredraft.id),
+          ),
+          const SizedBox(height: 10),
+        ],
+
+        // Collapsible Private Notes section
+        _buildNotesSection(context, thread, s),
+      ],
+    );
+
+    if (isLiquidGlass) {
+      return ColoredBox(
+        color: c.surface,
+        child: Stack(
+          children: [
+            Positioned.fill(child: listBody),
+            // Soft top fade scrim behind the floating Liquid Glass action bar
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: Container(
+                  height: 76,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: <Color>[
+                        c.surface.withValues(alpha: 0.92),
+                        c.surface.withValues(alpha: 0.62),
+                        c.surface.withValues(alpha: 0.0),
+                      ],
+                      stops: const <double>[0.0, 0.58, 1.0],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            // Floating frosted top action bar
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                bottom: false,
+                child: LayoutBuilder(
+                  builder: (context, constraints) =>
+                      _buildToolbar(context, constraints.maxWidth, thread, s),
+                ),
+              ),
+            ),
+            // Bottom fade scrim + floating frosted reply capsule
+            if (latestMsg != null) ...[
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: Container(
+                    height: _replyOpen ? 160 : 94,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.bottomCenter,
+                        end: Alignment.topCenter,
+                        colors: <Color>[
+                          c.surface.withValues(alpha: 0.96),
+                          c.surface.withValues(alpha: 0.72),
+                          c.surface.withValues(alpha: 0.0),
+                        ],
+                        stops: const <double>[0.0, 0.52, 1.0],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  top: false,
+                  child: _buildReplyDock(context, latestMsg, s),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
 
     return ColoredBox(
       color: c.surface,
@@ -463,129 +666,14 @@ class _ThreadViewPaneState extends State<ThreadViewPane> {
             builder: (context, constraints) =>
                 _buildToolbar(context, constraints.maxWidth, thread, s),
           ),
-          Divider(color: c.separator, height: 1),
+          if (!isMiuix && system != BryfoDesignSystem.md3e)
+            Divider(color: c.separator, height: 1),
 
           // Scrollable reading area
-          Expanded(
-            child: ListView(
-              controller: _scrollController,
-              padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
-              children: [
-                // Subject + Expand/Collapse all + Labels row
-                Text(
-                  thread.subject.isNotEmpty
-                      ? thread.subject
-                      : (s.isZh ? '(无主题)' : '(No subject)'),
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    height: 1.35,
-                    color: c.foreground,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (messages.length > 1)
-                      InkWell(
-                        onTap: _toggleExpandAll,
-                        borderRadius: BorderRadius.circular(6),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 3,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                _allExpanded
-                                    ? Icons.unfold_less_rounded
-                                    : Icons.unfold_more_rounded,
-                                size: 15,
-                                color: c.muted,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                _allExpanded
-                                    ? s.collapseOlderMessages
-                                    : s.expandAllMessages,
-                                style: TextStyle(
-                                  fontSize: BryfoTypography.minFontSize,
-                                  fontWeight: FontWeight.w500,
-                                  color: c.muted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    for (final label in thread.labels)
-                      BryfoTagPill(
-                        label: label.name,
-                        tone: parseMailHexColor(label.colorHex, c.muted),
-                      ),
-                    if (thread.followupTriggered == true)
-                      BryfoTagPill(
-                        label: s.overdueBadge,
-                        tone: c.warning,
-                      ),
-                  ],
-                ),
-
-                const SizedBox(height: 14),
-
-                // Messages list (collapsed read history vs expanded unread/latest)
-                for (var i = 0; i < messages.length; i++) ...[
-                  _buildMessageItem(
-                    context,
-                    messages[i],
-                    thread: thread,
-                    expanded: _expandedMessageIds.contains(messages[i].id),
-                    isLatest: i == messages.length - 1,
-                    s: s,
-                  ),
-                  const SizedBox(height: 10),
-                ],
-
-                // AI Pre-Draft card (auto-collapses when inline reply opens)
-                if (showPredraft) ...[
-                  const SizedBox(height: 4),
-                  _AiPredraftCard(
-                    draft: aiPredraft,
-                    onEdit: () {
-                      widget.onOpenCompose?.call(draft: aiPredraft);
-                    },
-                    onSend: latestMsg == null
-                        ? null
-                        : () async {
-                            await widget.onSendQuickReply(
-                              targetMessage: latestMsg,
-                              text: aiPredraft.bodyText.isNotEmpty
-                                  ? aiPredraft.bodyText
-                                  : aiPredraft.bodyHtml,
-                              draftId: aiPredraft.id,
-                            );
-                          },
-                    onDiscard: () => widget.onDeleteDraft(aiPredraft.id),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-
-                // Collapsible Private Notes section
-                _buildNotesSection(context, thread, s),
-              ],
-            ),
-          ),
+          Expanded(child: listBody),
 
           // Compact inline quick reply bar at bottom
-          if (latestMsg != null) ...[
-            Divider(color: c.separator, height: 1),
-            _buildReplyDock(context, latestMsg, s),
-          ],
+          if (latestMsg != null) _buildReplyDock(context, latestMsg, s),
         ],
       ),
     );
@@ -598,166 +686,359 @@ class _ThreadViewPaneState extends State<ThreadViewPane> {
     AppStrings s,
   ) {
     final c = context.bryfo;
+    final system = c.designSystem;
+    final isLiquidGlass = system == BryfoDesignSystem.liquidGlass;
+    final isMiuix = system == BryfoDesignSystem.miuix;
+    final isMd3e = system == BryfoDesignSystem.md3e;
     final showSecondaryInline = containerWidth >= 560;
     final showTertiaryInline = containerWidth >= 700;
+    final showAiLabel = containerWidth >= 560 && !isLiquidGlass;
 
-    return Container(
-      height: 46,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Row(
-        children: [
-          if (widget.showBackButton)
-            IconButton(
-              tooltip: s.back,
-              icon: const Icon(Icons.arrow_back_rounded, size: 19),
-              onPressed: widget.onBack,
-            ),
-          // Primary group
-          IconButton(
-            tooltip: s.archive,
-            icon: const Icon(Icons.archive_outlined, size: 19),
-            onPressed: () => _runUndoAction(
-              () => widget.onArchive([thread.id]),
-              s.threadArchivedUndo,
-            ),
+    final actions = <BryfoToolbarAction>[
+      BryfoToolbarAction(
+        icon: Icons.archive_outlined,
+        tooltip: s.archive,
+        onPressed: () => _runUndoAction(
+          () => widget.onArchive([thread.id]),
+          s.threadArchivedUndo,
+        ),
+      ),
+      BryfoToolbarAction(
+        icon: widget.isTrashOrSpam
+            ? Icons.delete_forever_outlined
+            : Icons.delete_outline_rounded,
+        tooltip: widget.isTrashOrSpam ? s.deleteForever : s.moveToTrash,
+        destructive: widget.isTrashOrSpam,
+        onPressed: () async {
+          if (widget.isTrashOrSpam) {
+            await widget.onDeletePermanent(thread.id);
+          } else {
+            await _runUndoAction(
+              () => widget.onTrash([thread.id]),
+              s.threadTrashedUndo,
+            );
+          }
+        },
+      ),
+      BryfoToolbarAction(
+        icon: thread.isUnread
+            ? Icons.mark_email_read_outlined
+            : Icons.mark_email_unread_outlined,
+        tooltip: thread.isUnread ? s.markRead : s.markUnread,
+        onPressed: () => widget.onMarkRead([thread.id], thread.isUnread),
+      ),
+      BryfoToolbarAction(
+        icon:
+            thread.isStarred ? Icons.star_rounded : Icons.star_outline_rounded,
+        tooltip: thread.isStarred ? s.unstar : s.star,
+        active: thread.isStarred,
+        onPressed: () => widget.onToggleStar([thread.id], !thread.isStarred),
+      ),
+      if (showSecondaryInline) ...[
+        BryfoToolbarAction(
+          icon: Icons.snooze_outlined,
+          tooltip: s.snooze,
+          onPressed: () => _showSnoozeMenu(thread.id),
+        ),
+        BryfoToolbarAction(
+          icon: Icons.label_outline_rounded,
+          tooltip: s.sectionLabels,
+          onPressed: () => _showLabelPicker(thread),
+        ),
+      ],
+      if (showTertiaryInline) ...[
+        BryfoToolbarAction(
+          icon: Icons.alarm_outlined,
+          tooltip: s.followUp,
+          onPressed: () => _showFollowupDialog(thread.id),
+        ),
+        BryfoToolbarAction(
+          icon: Icons.drive_file_move_outlined,
+          tooltip: s.isZh ? '移动' : 'Move',
+          onPressed: () => _showMoveFolderPicker(thread),
+        ),
+        BryfoToolbarAction(
+          icon: Icons.report_gmailerrorred_outlined,
+          tooltip: s.markSpam,
+          onPressed: () => _runUndoAction(
+            () => widget.onMarkSpam([thread.id]),
+            s.threadSpamUndo,
           ),
-          IconButton(
-            tooltip: widget.isTrashOrSpam ? s.deleteForever : s.moveToTrash,
-            icon: Icon(
-              widget.isTrashOrSpam
-                  ? Icons.delete_forever_outlined
-                  : Icons.delete_outline_rounded,
-              size: 19,
-              color: widget.isTrashOrSpam ? c.danger : null,
-            ),
-            onPressed: () async {
-              if (widget.isTrashOrSpam) {
-                await widget.onDeletePermanent(thread.id);
-              } else {
-                await _runUndoAction(
-                  () => widget.onTrash([thread.id]),
-                  s.threadTrashedUndo,
-                );
-              }
-            },
-          ),
-          IconButton(
-            tooltip: thread.isUnread ? s.markRead : s.markUnread,
-            icon: Icon(
-              thread.isUnread
-                  ? Icons.mark_email_read_outlined
-                  : Icons.mark_email_unread_outlined,
-              size: 19,
-            ),
-            onPressed: () => widget.onMarkRead([thread.id], thread.isUnread),
-          ),
-          IconButton(
-            tooltip: thread.isStarred ? s.unstar : s.star,
-            icon: Icon(
-              thread.isStarred ? Icons.star_rounded : Icons.star_outline_rounded,
-              size: 19,
-              color: thread.isStarred ? c.warning : null,
-            ),
-            onPressed: () =>
-                widget.onToggleStar([thread.id], !thread.isStarred),
-          ),
+        ),
+      ],
+    ];
 
-          // Secondary group (folds into More when pane width < 560px)
-          if (showSecondaryInline) ...[
-            const SizedBox(width: 4),
-            IconButton(
-              tooltip: s.snooze,
-              icon: const Icon(Icons.snooze_outlined, size: 18),
-              onPressed: () => _showSnoozeMenu(thread.id),
-            ),
-            IconButton(
-              tooltip: s.sectionLabels,
-              icon: const Icon(Icons.label_outline_rounded, size: 18),
-              onPressed: () => _showLabelPicker(thread),
-            ),
-          ],
-
-          // Tertiary group (folds into More when pane width < 700px)
-          if (showTertiaryInline) ...[
-            IconButton(
-              tooltip: s.followUp,
-              icon: const Icon(Icons.alarm_outlined, size: 18),
-              onPressed: () => _showFollowupDialog(thread.id),
-            ),
-            IconButton(
-              tooltip: s.isZh ? '移动' : 'Move',
-              icon: const Icon(Icons.drive_file_move_outlined, size: 18),
-              onPressed: () => _showMoveFolderPicker(thread),
-            ),
-            IconButton(
-              tooltip: s.markSpam,
-              icon: const Icon(Icons.report_gmailerrorred_outlined, size: 18),
-              onPressed: () => _runUndoAction(
+    Widget buildOverflowButton() {
+      final menu = PopupMenuButton<String>(
+        tooltip: s.more,
+        icon: Icon(
+          Icons.more_horiz_rounded,
+          size: 19,
+          color: c.foreground,
+        ),
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+        onSelected: (action) {
+          switch (action) {
+            case 'snooze':
+              _showSnoozeMenu(thread.id);
+            case 'labels':
+              _showLabelPicker(thread);
+            case 'followup':
+              _showFollowupDialog(thread.id);
+            case 'move':
+              _showMoveFolderPicker(thread);
+            case 'spam':
+              _runUndoAction(
                 () => widget.onMarkSpam([thread.id]),
                 s.threadSpamUndo,
-              ),
-            ),
+              );
+            case 'notes':
+              setState(() => _notesExpanded = !_notesExpanded);
+            case 'unsubscribe':
+              unawaited(_handleUnsubscribe(thread));
+          }
+        },
+        itemBuilder: (_) => [
+          if (!showSecondaryInline) ...[
+            PopupMenuItem(value: 'snooze', child: Text(s.snooze)),
+            PopupMenuItem(value: 'labels', child: Text(s.sectionLabels)),
           ],
-
-          // Overflow "More" menu
-          PopupMenuButton<String>(
-            tooltip: s.more,
-            icon: const Icon(Icons.more_horiz_rounded, size: 19),
-            onSelected: (action) {
-              switch (action) {
-                case 'snooze':
-                  _showSnoozeMenu(thread.id);
-                case 'labels':
-                  _showLabelPicker(thread);
-                case 'followup':
-                  _showFollowupDialog(thread.id);
-                case 'move':
-                  _showMoveFolderPicker(thread);
-                case 'spam':
-                  _runUndoAction(
-                    () => widget.onMarkSpam([thread.id]),
-                    s.threadSpamUndo,
-                  );
-                case 'notes':
-                  setState(() => _notesExpanded = !_notesExpanded);
-                case 'unsubscribe':
-                  unawaited(_handleUnsubscribe(thread));
-              }
-            },
-            itemBuilder: (_) => [
-              if (!showSecondaryInline) ...[
-                PopupMenuItem(value: 'snooze', child: Text(s.snooze)),
-                PopupMenuItem(value: 'labels', child: Text(s.sectionLabels)),
-              ],
-              if (!showTertiaryInline) ...[
-                PopupMenuItem(value: 'followup', child: Text(s.followUp)),
-                PopupMenuItem(
-                  value: 'move',
-                  child: Text(s.isZh ? '移动到文件夹' : 'Move to Folder'),
-                ),
-                PopupMenuItem(value: 'spam', child: Text(s.markSpam)),
-              ],
-              PopupMenuItem(value: 'notes', child: Text(s.notesTitle)),
-              PopupMenuItem(value: 'unsubscribe', child: Text(s.unsubscribe)),
-            ],
-          ),
-
-          const Spacer(),
-
-          if (widget.onToggleAiSidebar != null)
-            IconButton(
-              tooltip: s.aiAssistantTitle,
-              icon: Icon(
-                widget.aiSidebarOpen
-                    ? Icons.auto_awesome_rounded
-                    : Icons.auto_awesome_outlined,
-                size: 19,
-                color: widget.aiSidebarOpen
-                    ? c.accent
-                    : c.accentSoftForeground,
-              ),
-              onPressed: widget.onToggleAiSidebar,
+          if (!showTertiaryInline) ...[
+            PopupMenuItem(value: 'followup', child: Text(s.followUp)),
+            PopupMenuItem(
+              value: 'move',
+              child: Text(s.isZh ? '移动到文件夹' : 'Move to Folder'),
             ),
+            PopupMenuItem(value: 'spam', child: Text(s.markSpam)),
+          ],
+          PopupMenuItem(value: 'notes', child: Text(s.notesTitle)),
+          PopupMenuItem(value: 'unsubscribe', child: Text(s.unsubscribe)),
+        ],
+      );
+
+      if (isLiquidGlass) {
+        return LiquidGlassSurface(
+          radius: 999,
+          elevated: true,
+          child: SizedBox(width: 40, height: 40, child: menu),
+        );
+      }
+      if (isMiuix) {
+        return Container(
+          width: 38,
+          height: 38,
+          alignment: Alignment.center,
+          decoration: ShapeDecoration(
+            color: c.surfaceContainer,
+            shape: bryfoSquircleShape(12),
+          ),
+          child: menu,
+        );
+      }
+      return Container(
+        width: 40,
+        height: 40,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: c.surfaceContainer,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: menu,
+      );
+    }
+
+    Widget? buildBackButton() {
+      if (!widget.showBackButton) return null;
+      final btn = IconButton(
+        tooltip: s.back,
+        icon: const Icon(Icons.arrow_back_rounded, size: 19),
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+        onPressed: widget.onBack,
+      );
+      if (isLiquidGlass) {
+        return LiquidGlassSurface(
+          radius: 999,
+          elevated: true,
+          child: SizedBox(width: 40, height: 40, child: btn),
+        );
+      }
+      if (isMiuix) {
+        return Container(
+          width: 38,
+          height: 38,
+          decoration: ShapeDecoration(
+            color: c.surfaceContainer,
+            shape: bryfoSquircleShape(12),
+          ),
+          child: btn,
+        );
+      }
+      return Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: c.surfaceContainer,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: btn,
+      );
+    }
+
+    Widget? buildAiToggle() {
+      if (widget.onToggleAiSidebar == null) return null;
+      final icon = widget.aiSidebarOpen
+          ? Icons.auto_awesome_rounded
+          : Icons.auto_awesome_outlined;
+
+      if (isLiquidGlass) {
+        return Tooltip(
+          message: s.aiAssistantTitle,
+          child: GestureDetector(
+            onTap: widget.onToggleAiSidebar,
+            child: LiquidGlassSurface(
+              radius: 999,
+              elevated: true,
+              tintColor: widget.aiSidebarOpen ? c.accent : null,
+              tintAlpha: widget.aiSidebarOpen ? 0.22 : 0.0,
+              child: SizedBox(
+                width: 40,
+                height: 40,
+                child: Icon(
+                  icon,
+                  size: 19,
+                  color: widget.aiSidebarOpen
+                      ? c.accent
+                      : c.accentSoftForeground,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      if (isMd3e) {
+        return Tooltip(
+          message: s.aiAssistantTitle,
+          child: Material(
+            color: widget.aiSidebarOpen ? c.accent : c.tertiaryContainer,
+            borderRadius: BorderRadius.circular(999),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: widget.onToggleAiSidebar,
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                height: 40,
+                padding: EdgeInsets.symmetric(
+                  horizontal: showAiLabel ? 14 : 10,
+                ),
+                alignment: Alignment.center,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      icon,
+                      size: 18,
+                      color: widget.aiSidebarOpen
+                          ? c.accentForeground
+                          : c.onTertiaryContainer,
+                    ),
+                    if (showAiLabel) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        s.isZh ? 'AI 助手' : 'AI',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: widget.aiSidebarOpen
+                              ? c.accentForeground
+                              : c.onTertiaryContainer,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      // MIUIX: calm #EAF2FF (accentSoft) pill button
+      return Tooltip(
+        message: s.aiAssistantTitle,
+        child: Material(
+          color: widget.aiSidebarOpen ? c.accent : c.accentSoft,
+          borderRadius: BorderRadius.circular(999),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: widget.onToggleAiSidebar,
+            borderRadius: BorderRadius.circular(999),
+            child: Container(
+              height: 38,
+              padding: EdgeInsets.symmetric(horizontal: showAiLabel ? 12 : 10),
+              alignment: Alignment.center,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    icon,
+                    size: 18,
+                    color: widget.aiSidebarOpen
+                        ? c.accentForeground
+                        : c.accentSoftForeground,
+                  ),
+                  if (showAiLabel) ...[
+                    const SizedBox(width: 5),
+                    Text(
+                      s.isZh ? 'AI 助手' : 'AI',
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: widget.aiSidebarOpen
+                            ? c.accentForeground
+                            : c.accentSoftForeground,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final backButton = buildBackButton();
+    final aiToggle = buildAiToggle();
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        12,
+        isLiquidGlass ? 10 : 8,
+        12,
+        isLiquidGlass ? 6 : 8,
+      ),
+      child: Row(
+        children: [
+          if (backButton != null) ...[
+            backButton,
+            const SizedBox(width: 8),
+          ],
+          Flexible(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: BryfoAdaptiveActionBar(
+                actions: actions,
+                trailing: [buildOverflowButton()],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          ?aiToggle,
         ],
       ),
     );
@@ -1237,45 +1518,128 @@ class _ThreadViewPaneState extends State<ThreadViewPane> {
     AppStrings s,
   ) {
     final c = context.bryfo;
+    final system = c.designSystem;
+    final isLiquidGlass = system == BryfoDesignSystem.liquidGlass;
+    final isMd3e = system == BryfoDesignSystem.md3e;
+    final isMiuix = system == BryfoDesignSystem.miuix;
+
     if (!_replyOpen) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            BryfoButton(
-              onPressed: () => _openInlineReply(replyAll: false),
-              icon: Icons.reply_rounded,
-              label: s.reply,
-              variant: BryfoButtonVariant.primary,
-              compact: true,
-            ),
-            BryfoButton(
-              onPressed: () => _openInlineReply(replyAll: true),
-              icon: Icons.reply_all_rounded,
-              label: s.replyAll,
-              variant: BryfoButtonVariant.secondary,
-              compact: true,
-            ),
-            BryfoButton(
-              onPressed: () => widget.onOpenCompose?.call(
-                replyTo: latestMsg,
-                forward: true,
+      final Color pillBg = isMd3e
+          ? c.surfaceContainerHigh
+          : c.surfaceContainer;
+
+      final Widget capsuleInner = Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: () => _openInlineReply(replyAll: false),
+              borderRadius: BorderRadius.circular(999),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 11,
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.reply_rounded, size: 18, color: c.muted),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        s.reply,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: c.muted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              icon: Icons.forward_rounded,
-              label: s.forward,
-              variant: BryfoButtonVariant.ghost,
-              compact: true,
             ),
+          ),
+          IconButton(
+            tooltip: s.replyAll,
+            icon: Icon(Icons.reply_all_rounded, size: 18, color: c.muted),
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _openInlineReply(replyAll: true),
+          ),
+          IconButton(
+            tooltip: s.forward,
+            icon: Icon(Icons.forward_rounded, size: 18, color: c.muted),
+            visualDensity: VisualDensity.compact,
+            onPressed: () => widget.onOpenCompose?.call(
+              replyTo: latestMsg,
+              forward: true,
+            ),
+          ),
+          const SizedBox(width: 4),
+        ],
+      );
+
+      final Widget sendButton = Semantics(
+        button: true,
+        label: s.send,
+        child: Tooltip(
+          message: s.send,
+          excludeFromSemantics: true,
+          child: Material(
+            color: c.accent,
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => _openInlineReply(replyAll: false),
+              customBorder: const CircleBorder(),
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Icon(
+                  Icons.send_rounded,
+                  size: 18,
+                  color: c.accentForeground,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          14,
+          isLiquidGlass ? 6 : 8,
+          14,
+          isLiquidGlass ? 12 : 12,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: isLiquidGlass
+                  ? LiquidGlassSurface(
+                      radius: 999,
+                      elevated: true,
+                      child: SizedBox(height: 46, child: capsuleInner),
+                    )
+                  : Container(
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: pillBg,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: capsuleInner,
+                    ),
+            ),
+            const SizedBox(width: 8),
+            sendButton,
           ],
         ),
       );
     }
 
-    return Container(
-      color: c.surfaceSecondary,
-      padding: const EdgeInsets.all(12),
+    final Widget composerBody = Padding(
+      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -1285,7 +1649,7 @@ class _ThreadViewPaneState extends State<ThreadViewPane> {
               Text(
                 _replyAll ? s.replyAll : s.reply,
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: 12.5,
                   fontWeight: FontWeight.w600,
                   color: c.foreground,
                 ),
@@ -1321,17 +1685,40 @@ class _ThreadViewPaneState extends State<ThreadViewPane> {
             controller: _replyController,
             autofocus: true,
             minLines: 3,
-            maxLines: 7,
-            style: TextStyle(fontSize: 13, color: c.foreground),
+            maxLines: 6,
+            style: TextStyle(fontSize: 13.5, color: c.foreground),
             decoration: InputDecoration(
               hintText: s.bodyPlaceholder,
+              filled: true,
+              fillColor: isMd3e
+                  ? c.surfaceContainerHigh
+                  : (isLiquidGlass
+                      ? c.surface.withValues(alpha: 0.65)
+                      : c.surface),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: BorderSide.none,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: BorderSide.none,
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: BorderSide(color: c.accent, width: 1.2),
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 10,
+              ),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Row(
             children: [
               BryfoButton(
-                onPressed: _sendingReply ? null : () => _submitQuickReply(latestMsg),
+                onPressed:
+                    _sendingReply ? null : () => _submitQuickReply(latestMsg),
                 loading: _sendingReply,
                 icon: Icons.send_rounded,
                 label: s.send,
@@ -1348,6 +1735,33 @@ class _ThreadViewPaneState extends State<ThreadViewPane> {
             ],
           ),
         ],
+      ),
+    );
+
+    if (isLiquidGlass) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+        child: LiquidGlassSurface(
+          radius: 22,
+          elevated: true,
+          child: composerBody,
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+      child: Container(
+        decoration: isMiuix
+            ? ShapeDecoration(
+                color: c.surfaceContainer,
+                shape: bryfoSquircleShape(20),
+              )
+            : BoxDecoration(
+                color: c.surfaceContainer,
+                borderRadius: BorderRadius.circular(24),
+              ),
+        child: composerBody,
       ),
     );
   }
@@ -1623,14 +2037,40 @@ class _AiPredraftCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.bryfo;
     final s = AppStrings.maybeOf(context);
+    final system = c.designSystem;
+    final isLiquidGlass = system == BryfoDesignSystem.liquidGlass;
+    final isMiuix = system == BryfoDesignSystem.miuix;
+    final isMd3e = system == BryfoDesignSystem.md3e;
     final preview = draft.bodyText.trim().isNotEmpty
         ? draft.bodyText.trim()
         : draft.bodyHtml.replaceAll(RegExp(r'<[^>]+>'), ' ').trim();
 
-    return BryfoSurfaceCard(
-      secondary: true,
-      borderColor: c.accent.withValues(alpha: 0.45),
-      padding: const EdgeInsets.all(12),
+    final Color headerColor = isMd3e
+        ? c.onTertiaryContainer
+        : c.accentSoftForeground;
+
+    final Decoration decoration = isMd3e
+        ? BoxDecoration(
+            color: c.tertiaryContainer,
+            borderRadius: BorderRadius.circular(24),
+          )
+        : (isMiuix
+            ? ShapeDecoration(
+                color: c.accentSoft,
+                shape: bryfoSquircleShape(18),
+              )
+            : BoxDecoration(
+                color: c.accent.withValues(alpha: 0.055),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: c.accent.withValues(alpha: 0.12),
+                  width: 1.0,
+                ),
+              ));
+
+    return Container(
+      padding: EdgeInsets.all(isMd3e ? 16 : (isLiquidGlass ? 13 : 14)),
+      decoration: decoration,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1638,17 +2078,17 @@ class _AiPredraftCard extends StatelessWidget {
             children: [
               Icon(
                 Icons.auto_awesome_rounded,
-                size: 15,
-                color: c.accentSoftForeground,
+                size: 16,
+                color: headerColor,
               ),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   s.isZh ? 'AI 预拟草稿' : 'AI Pre-Draft',
                   style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: c.accentSoftForeground,
+                    fontSize: isMd3e ? 13 : 12,
+                    fontWeight: isMd3e ? FontWeight.w700 : FontWeight.w600,
+                    color: headerColor,
                   ),
                 ),
               ),
@@ -1659,11 +2099,16 @@ class _AiPredraftCard extends StatelessWidget {
             preview,
             maxLines: 4,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12.5, height: 1.45, color: c.foreground),
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.45,
+              color: isMd3e ? c.onTertiaryContainer : c.foreground,
+            ),
           ),
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
+            runSpacing: 6,
             children: [
               if (onSend != null)
                 BryfoButton(

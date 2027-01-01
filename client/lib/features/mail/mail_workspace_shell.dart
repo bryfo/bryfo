@@ -15,14 +15,19 @@ import 'widgets/mail_sidebar.dart';
 import 'widgets/thread_list_pane.dart';
 import 'widgets/thread_view_pane.dart';
 
-/// Adaptive 3-pane (plus optional 4th AI sidebar) mail workspace shell.
+/// Adaptive mail workspace shell tuned across `Liquid Glass`, `MIUIX`, and
+/// `MD3E`.
 ///
 /// Breakpoints:
-/// - `< 700px` (Mobile): Sidebar in `Drawer`, `ThreadListPane` -> pushes
-///   `ThreadViewPane` with native back gesture, <= 3 header icon buttons
-/// - `700..1099px` (Tablet): Collapsible Sidebar drawer + 2-pane List + Reading
-/// - `>= 1100px` (Desktop): Resizable 3-pane (Sidebar 228px + divider +
-///   ThreadList 320..460px + divider + Reading Pane + optional AI Sidebar 340..420px)
+/// - `< 700px` (Mobile): Sidebar in `Drawer`, floating `BryfoAdaptiveBottomBar`
+///   with detached Compose FAB on list/special views, pushed `ThreadViewPane`
+///   with native back gesture.
+/// - `700..1099px` (Tablet): Collapsible Sidebar drawer + floating 2-pane
+///   List + Reading layout.
+/// - `>= 1100px` (Desktop): Calm outer canvas with floating rounded panels.
+///   Uses `232px` `MailSidebar` in Liquid Glass / MIUIX and morphs into an
+///   expressive `88px` M3E Navigation Rail in `MD3E`, plus resizable ThreadList
+///   (`320..460px`), Reading Pane, and optional AI Sidebar (`340..420px`).
 class MailWorkspaceShell extends ConsumerStatefulWidget {
   const MailWorkspaceShell({
     super.key,
@@ -60,8 +65,11 @@ class MailWorkspaceShell extends ConsumerStatefulWidget {
   final VoidCallback? onOpenBillingWeb;
   final VoidCallback? onLogout;
 
-  final Widget Function(BuildContext context, ThreadDetail? activeThread, VoidCallback onClose)?
-      aiSidebarBuilder;
+  final Widget Function(
+    BuildContext context,
+    ThreadDetail? activeThread,
+    VoidCallback onClose,
+  )? aiSidebarBuilder;
   final WidgetBuilder? feedViewBuilder;
   final WidgetBuilder? digestsViewBuilder;
   final WidgetBuilder? screenerViewBuilder;
@@ -163,37 +171,43 @@ class _MailWorkspaceShellState extends ConsumerState<MailWorkspaceShell> {
         label: s.folderInbox,
         icon: Icons.inbox_outlined,
         keywords: const ['inbox', '收件箱'],
-        onSelected: () => unawaited(ctrl.selectTarget(const MailNavTarget.inbox())),
+        onSelected: () =>
+            unawaited(ctrl.selectTarget(const MailNavTarget.inbox())),
       ),
       CommandPaletteAction(
         id: 'starred',
         label: s.folderStarred,
         icon: Icons.star_outline_rounded,
-        onSelected: () => unawaited(ctrl.selectTarget(const MailNavTarget.starred())),
+        onSelected: () =>
+            unawaited(ctrl.selectTarget(const MailNavTarget.starred())),
       ),
       CommandPaletteAction(
         id: 'drafts',
         label: s.folderDrafts,
         icon: Icons.drafts_outlined,
-        onSelected: () => unawaited(ctrl.selectTarget(const MailNavTarget.drafts())),
+        onSelected: () =>
+            unawaited(ctrl.selectTarget(const MailNavTarget.drafts())),
       ),
       CommandPaletteAction(
         id: 'feed',
         label: s.folderFeed,
         icon: Icons.rss_feed_outlined,
-        onSelected: () => unawaited(ctrl.selectTarget(const MailNavTarget.feed())),
+        onSelected: () =>
+            unawaited(ctrl.selectTarget(const MailNavTarget.feed())),
       ),
       CommandPaletteAction(
         id: 'digests',
         label: s.folderBriefs,
         icon: Icons.auto_awesome_outlined,
-        onSelected: () => unawaited(ctrl.selectTarget(const MailNavTarget.digests())),
+        onSelected: () =>
+            unawaited(ctrl.selectTarget(const MailNavTarget.digests())),
       ),
       CommandPaletteAction(
         id: 'screener',
         label: s.folderScreener,
         icon: Icons.shield_outlined,
-        onSelected: () => unawaited(ctrl.selectTarget(const MailNavTarget.screener())),
+        onSelected: () =>
+            unawaited(ctrl.selectTarget(const MailNavTarget.screener())),
       ),
       if (widget.aiSidebarBuilder != null)
         CommandPaletteAction(
@@ -337,8 +351,11 @@ class _MailWorkspaceShellState extends ConsumerState<MailWorkspaceShell> {
         isScrollControlled: true,
         backgroundColor: c.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(c.radius + 4)),
-          side: BorderSide(color: c.border, width: c.borderWidth),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(c.panelRadius)),
+          side: c.designSystem == BryfoDesignSystem.liquidGlass
+              ? BorderSide(color: c.border, width: c.borderWidth)
+              : BorderSide.none,
         ),
         builder: (sheetCtx) => SafeArea(
           top: false,
@@ -480,10 +497,10 @@ class _MailWorkspaceShellState extends ConsumerState<MailWorkspaceShell> {
           final isTablet = width >= 700 && width < 1100;
 
           if (isMobile) {
-            return _buildMobileLayout(context, st, ctrl, settings, s);
+            return _buildMobileLayout(context, st, ctrl, settings, s, c);
           }
           if (isTablet) {
-            return _buildTabletLayout(context, st, ctrl, settings, s);
+            return _buildTabletLayout(context, st, ctrl, settings, s, c);
           }
           return _buildDesktopLayout(context, st, ctrl, settings, s, c);
         },
@@ -497,10 +514,31 @@ class _MailWorkspaceShellState extends ConsumerState<MailWorkspaceShell> {
     MailController ctrl,
     ClientSettings settings,
     AppStrings s,
+    BryfoColors c,
   ) {
-    final showReader = _mobileReadingOpen && st.selectedThreadId != null && !st.activeTarget.isSpecialView;
+    final showReader = _mobileReadingOpen &&
+        st.selectedThreadId != null &&
+        !st.activeTarget.isSpecialView;
     final canInterceptBack =
         showReader || st.isMultiSelecting || !st.activeTarget.isInbox;
+
+    final activeTabId = st.activeTarget.isDigests
+        ? 'digests'
+        : (st.activeTarget.isFeed ? 'feed' : 'inbox');
+
+    final mobileTrailing = <Widget>[
+      if (widget.aiSidebarBuilder != null)
+        IconButton(
+          tooltip: s.aiAssistantTitle,
+          icon: const Icon(Icons.auto_awesome_outlined, size: 20),
+          onPressed: () => _openAiModalSheet(context, st.activeThread),
+        ),
+      IconButton(
+        tooltip: s.refresh,
+        icon: const Icon(Icons.refresh_rounded, size: 20),
+        onPressed: () => unawaited(ctrl.refresh()),
+      ),
+    ];
 
     return PopScope(
       canPop: !canInterceptBack,
@@ -516,8 +554,15 @@ class _MailWorkspaceShellState extends ConsumerState<MailWorkspaceShell> {
       },
       child: Scaffold(
         key: _scaffoldKey,
+        backgroundColor: c.background,
         drawer: Drawer(
-          width: 280,
+          width: 288,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.horizontal(
+              right: Radius.circular(c.panelRadius),
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
           child: SafeArea(
             child: _buildSidebar(
               st,
@@ -528,6 +573,7 @@ class _MailWorkspaceShellState extends ConsumerState<MailWorkspaceShell> {
           ),
         ),
         body: SafeArea(
+          bottom: showReader,
           child: showReader
               ? _buildReadingPane(
                   st,
@@ -536,56 +582,122 @@ class _MailWorkspaceShellState extends ConsumerState<MailWorkspaceShell> {
                   useModalAiSheet: true,
                   onBack: () => setState(() => _mobileReadingOpen = false),
                 )
-              : st.activeTarget.isSpecialView
-                  ? Column(
-                      children: [
-                        _MobileTopBar(
-                          title: _targetTitle(st, s),
-                          onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
-                          onCompose: () => widget.onOpenCompose?.call(),
-                        ),
-                        Expanded(child: _buildSpecialView(context, st, s)),
-                      ],
-                    )
-                  : ThreadListPane(
-                      state: st,
-                      searchFocusNode: _searchFocusNode,
-                      headerTitle: _targetTitle(st, s),
-                      // <= 3 icon buttons on mobile top bar (DESIGN.md rule)
-                      leadingHeaderWidget: IconButton(
-                        tooltip: s.isZh ? '菜单' : 'Menu',
-                        icon: const Icon(Icons.menu_rounded, size: 20),
-                        onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-                      ),
-                      trailingHeaderActions: [
-                        IconButton(
-                          tooltip: s.composeNew,
-                          icon: const Icon(Icons.edit_outlined, size: 20),
-                          onPressed: () => widget.onOpenCompose?.call(),
-                        ),
-                      ],
-                      onSelectThread: (id) {
-                        unawaited(ctrl.selectThread(id));
-                        setState(() => _mobileReadingOpen = true);
-                      },
-                      onToggleMultiSelect: ctrl.toggleMultiSelect,
-                      onSelectAllVisible: ctrl.selectAllVisible,
-                      onClearMultiSelect: ctrl.clearMultiSelect,
-                      onSearchChanged: ctrl.setSearchQuery,
-                      onSearchSubmitted: () => unawaited(ctrl.submitSearchNow()),
-                      onToggleSemanticSearch: ctrl.toggleSemanticSearch,
-                      onToggleQuickFilter: ctrl.toggleQuickFilter,
-                      onClearQuickFilters: ctrl.clearQuickFilters,
-                      onSelectCategory: (c) => unawaited(ctrl.selectCategory(c)),
-                      onRefresh: ctrl.refresh,
-                      onLoadMore: ctrl.loadMore,
-                      onArchive: ctrl.archiveThreads,
-                      onTrash: ctrl.trashThreads,
-                      onMarkRead: ctrl.markRead,
-                      onToggleStar: ctrl.toggleStar,
-                      onMarkSpam: ctrl.markSpam,
-                      onOpenDraft: (d) => widget.onOpenCompose?.call(draft: d),
+              : Stack(
+                  children: [
+                    Positioned.fill(
+                      child: st.activeTarget.isSpecialView
+                          ? Column(
+                              children: [
+                                _MobileTopBar(
+                                  title: _targetTitle(st, s),
+                                  onOpenDrawer: () =>
+                                      _scaffoldKey.currentState?.openDrawer(),
+                                  trailing: mobileTrailing,
+                                ),
+                                Expanded(
+                                  child: _buildSpecialView(context, st, s),
+                                ),
+                              ],
+                            )
+                          : ThreadListPane(
+                              state: st,
+                              searchFocusNode: _searchFocusNode,
+                              headerTitle: _targetTitle(st, s),
+                              leadingHeaderWidget: IconButton(
+                                tooltip: s.isZh ? '菜单' : 'Menu',
+                                icon: const Icon(Icons.menu_rounded, size: 20),
+                                onPressed: () =>
+                                    _scaffoldKey.currentState?.openDrawer(),
+                              ),
+                              trailingHeaderActions: mobileTrailing,
+                              onSelectThread: (id) {
+                                unawaited(ctrl.selectThread(id));
+                                setState(() => _mobileReadingOpen = true);
+                              },
+                              onToggleMultiSelect: ctrl.toggleMultiSelect,
+                              onSelectAllVisible: ctrl.selectAllVisible,
+                              onClearMultiSelect: ctrl.clearMultiSelect,
+                              onSearchChanged: ctrl.setSearchQuery,
+                              onSearchSubmitted: () =>
+                                  unawaited(ctrl.submitSearchNow()),
+                              onToggleSemanticSearch: ctrl.toggleSemanticSearch,
+                              onToggleQuickFilter: ctrl.toggleQuickFilter,
+                              onClearQuickFilters: ctrl.clearQuickFilters,
+                              onSelectCategory: (cat) =>
+                                  unawaited(ctrl.selectCategory(cat)),
+                              onRefresh: ctrl.refresh,
+                              onLoadMore: ctrl.loadMore,
+                              onArchive: ctrl.archiveThreads,
+                              onTrash: ctrl.trashThreads,
+                              onMarkRead: ctrl.markRead,
+                              onToggleStar: ctrl.toggleStar,
+                              onMarkSpam: ctrl.markSpam,
+                              onOpenDraft: (d) =>
+                                  widget.onOpenCompose?.call(draft: d),
+                            ),
                     ),
+                    // Pinned floating adaptive bottom dock + Compose FAB
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: BryfoAdaptiveBottomBar(
+                        activeId: activeTabId,
+                        composeTooltip: s.composeNew,
+                        onCompose: widget.onOpenCompose != null
+                            ? () => widget.onOpenCompose!()
+                            : null,
+                        onSelect: (id) {
+                          switch (id) {
+                            case 'inbox':
+                              unawaited(
+                                ctrl.selectTarget(const MailNavTarget.inbox()),
+                              );
+                            case 'digests':
+                              unawaited(
+                                ctrl.selectTarget(
+                                  const MailNavTarget.digests(),
+                                ),
+                              );
+                            case 'feed':
+                              unawaited(
+                                ctrl.selectTarget(const MailNavTarget.feed()),
+                              );
+                            case 'settings':
+                              widget.onOpenSettings?.call();
+                          }
+                        },
+                        items: [
+                          BryfoNavTabItem(
+                            id: 'inbox',
+                            label: s.navShortInbox,
+                            icon: Icons.inbox_outlined,
+                            activeIcon: Icons.inbox_rounded,
+                            badge: st.unreadSummary?.totalInbox ?? 0,
+                          ),
+                          BryfoNavTabItem(
+                            id: 'digests',
+                            label: s.navShortBrief,
+                            icon: Icons.auto_awesome_outlined,
+                            activeIcon: Icons.auto_awesome_rounded,
+                          ),
+                          BryfoNavTabItem(
+                            id: 'feed',
+                            label: s.navShortFeed,
+                            icon: Icons.rss_feed_outlined,
+                            activeIcon: Icons.rss_feed_rounded,
+                          ),
+                          BryfoNavTabItem(
+                            id: 'settings',
+                            label: s.navShortSettings,
+                            icon: Icons.settings_outlined,
+                            activeIcon: Icons.settings_rounded,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
         ),
       ),
     );
@@ -597,12 +709,19 @@ class _MailWorkspaceShellState extends ConsumerState<MailWorkspaceShell> {
     MailController ctrl,
     ClientSettings settings,
     AppStrings s,
+    BryfoColors c,
   ) {
-    final c = context.bryfo;
     return Scaffold(
       key: _scaffoldKey,
+      backgroundColor: c.background,
       drawer: Drawer(
-        width: 260,
+        width: 272,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.horizontal(
+            right: Radius.circular(c.panelRadius),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
         child: SafeArea(
           child: _buildSidebar(
             st,
@@ -612,69 +731,93 @@ class _MailWorkspaceShellState extends ConsumerState<MailWorkspaceShell> {
           ),
         ),
       ),
-      body: SafeArea(
-        child: st.activeTarget.isSpecialView
-            ? Column(
-                children: [
-                  _MobileTopBar(
-                    title: _targetTitle(st, s),
-                    onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
-                    onCompose: () => widget.onOpenCompose?.call(),
-                  ),
-                  Expanded(child: _buildSpecialView(context, st, s)),
-                ],
-              )
-            : Row(
-                children: [
-                  SizedBox(
-                    width: 330,
-                    child: ThreadListPane(
-                      state: st,
-                      searchFocusNode: _searchFocusNode,
-                      headerTitle: _targetTitle(st, s),
-                      leadingHeaderWidget: IconButton(
-                        tooltip: s.isZh ? '菜单' : 'Menu',
-                        icon: const Icon(Icons.menu_rounded, size: 20),
-                        onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-                      ),
-                      trailingHeaderActions: [
-                        IconButton(
-                          tooltip: s.composeNew,
-                          icon: const Icon(Icons.edit_outlined, size: 19),
-                          onPressed: () => widget.onOpenCompose?.call(),
+      body: ColoredBox(
+        color: c.background,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: st.activeTarget.isSpecialView
+                ? _FloatingPanel(
+                    child: Column(
+                      children: [
+                        _MobileTopBar(
+                          title: _targetTitle(st, s),
+                          onOpenDrawer: () =>
+                              _scaffoldKey.currentState?.openDrawer(),
+                          trailing: [
+                            IconButton(
+                              tooltip: s.composeNew,
+                              icon: const Icon(Icons.edit_outlined, size: 19),
+                              onPressed: () => widget.onOpenCompose?.call(),
+                            ),
+                          ],
                         ),
+                        Expanded(child: _buildSpecialView(context, st, s)),
                       ],
-                      onSelectThread: (id) => unawaited(ctrl.selectThread(id)),
-                      onToggleMultiSelect: ctrl.toggleMultiSelect,
-                      onSelectAllVisible: ctrl.selectAllVisible,
-                      onClearMultiSelect: ctrl.clearMultiSelect,
-                      onSearchChanged: ctrl.setSearchQuery,
-                      onSearchSubmitted: () => unawaited(ctrl.submitSearchNow()),
-                      onToggleSemanticSearch: ctrl.toggleSemanticSearch,
-                      onToggleQuickFilter: ctrl.toggleQuickFilter,
-                      onClearQuickFilters: ctrl.clearQuickFilters,
-                      onSelectCategory: (cat) => unawaited(ctrl.selectCategory(cat)),
-                      onRefresh: ctrl.refresh,
-                      onLoadMore: ctrl.loadMore,
-                      onArchive: ctrl.archiveThreads,
-                      onTrash: ctrl.trashThreads,
-                      onMarkRead: ctrl.markRead,
-                      onToggleStar: ctrl.toggleStar,
-                      onMarkSpam: ctrl.markSpam,
-                      onOpenDraft: (d) => widget.onOpenCompose?.call(draft: d),
                     ),
+                  )
+                : Row(
+                    children: [
+                      SizedBox(
+                        width: 330,
+                        child: _FloatingPanel(
+                          child: ThreadListPane(
+                            state: st,
+                            searchFocusNode: _searchFocusNode,
+                            headerTitle: _targetTitle(st, s),
+                            leadingHeaderWidget: IconButton(
+                              tooltip: s.isZh ? '菜单' : 'Menu',
+                              icon: const Icon(Icons.menu_rounded, size: 20),
+                              onPressed: () =>
+                                  _scaffoldKey.currentState?.openDrawer(),
+                            ),
+                            trailingHeaderActions: [
+                              IconButton(
+                                tooltip: s.composeNew,
+                                icon: const Icon(Icons.edit_outlined, size: 19),
+                                onPressed: () => widget.onOpenCompose?.call(),
+                              ),
+                            ],
+                            onSelectThread: (id) =>
+                                unawaited(ctrl.selectThread(id)),
+                            onToggleMultiSelect: ctrl.toggleMultiSelect,
+                            onSelectAllVisible: ctrl.selectAllVisible,
+                            onClearMultiSelect: ctrl.clearMultiSelect,
+                            onSearchChanged: ctrl.setSearchQuery,
+                            onSearchSubmitted: () =>
+                                unawaited(ctrl.submitSearchNow()),
+                            onToggleSemanticSearch: ctrl.toggleSemanticSearch,
+                            onToggleQuickFilter: ctrl.toggleQuickFilter,
+                            onClearQuickFilters: ctrl.clearQuickFilters,
+                            onSelectCategory: (cat) =>
+                                unawaited(ctrl.selectCategory(cat)),
+                            onRefresh: ctrl.refresh,
+                            onLoadMore: ctrl.loadMore,
+                            onArchive: ctrl.archiveThreads,
+                            onTrash: ctrl.trashThreads,
+                            onMarkRead: ctrl.markRead,
+                            onToggleStar: ctrl.toggleStar,
+                            onMarkSpam: ctrl.markSpam,
+                            onOpenDraft: (d) =>
+                                widget.onOpenCompose?.call(draft: d),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _FloatingPanel(
+                          child: _buildReadingPane(
+                            st,
+                            ctrl,
+                            showBackButton: false,
+                            useModalAiSheet: true,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  VerticalDivider(width: 1, thickness: 1, color: c.separator),
-                  Expanded(
-                    child: _buildReadingPane(
-                      st,
-                      ctrl,
-                      showBackButton: false,
-                      useModalAiSheet: true,
-                    ),
-                  ),
-                ],
-              ),
+          ),
+        ),
       ),
     );
   }
@@ -687,110 +830,534 @@ class _MailWorkspaceShellState extends ConsumerState<MailWorkspaceShell> {
     AppStrings s,
     BryfoColors c,
   ) {
+    final isMd3e = c.designSystem == BryfoDesignSystem.md3e;
+
     return Scaffold(
-      body: Column(
-        children: [
-          if (widget.topBarBuilder != null) widget.topBarBuilder!(context),
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (widget.workspaceRailBuilder != null) ...[
-                  SizedBox(
-                    width: 56,
-                    child: widget.workspaceRailBuilder!(context),
-                  ),
-                  VerticalDivider(width: 1, thickness: 1, color: c.separator),
-                ],
-
-                // Fixed 228px sidebar
-                SizedBox(
-                  width: 228,
-                  child: _buildSidebar(st, ctrl, settings),
+      key: _scaffoldKey,
+      backgroundColor: c.background,
+      drawer: isMd3e
+          ? Drawer(
+              width: 276,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.horizontal(
+                  right: Radius.circular(c.panelRadius),
                 ),
-                VerticalDivider(width: 1, thickness: 1, color: c.separator),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: SafeArea(
+                child: _buildSidebar(
+                  st,
+                  ctrl,
+                  settings,
+                  onAfterNavigate: () => Navigator.of(context).pop(),
+                ),
+              ),
+            )
+          : null,
+      body: ColoredBox(
+        color: c.background,
+        child: Column(
+          children: [
+            if (widget.topBarBuilder != null) widget.topBarBuilder!(context),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (widget.workspaceRailBuilder != null) ...[
+                      SizedBox(
+                        width: 56,
+                        child: _FloatingPanel(
+                          color: isMd3e ? c.surfaceSecondary : c.surface,
+                          child: widget.workspaceRailBuilder!(context),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
 
-                if (st.activeTarget.isSpecialView)
-                  Expanded(child: _buildSpecialView(context, st, s))
-                else ...[
-                  // Resizable ThreadList pane (320..460px)
-                  SizedBox(
-                    width: _listPaneWidth,
-                    child: ThreadListPane(
-                      state: st,
-                      searchFocusNode: _searchFocusNode,
-                      headerTitle: _targetTitle(st, s),
-                      trailingHeaderActions: [
-                        IconButton(
-                          tooltip: s.refresh,
-                          icon: const Icon(Icons.refresh_rounded, size: 18),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => unawaited(ctrl.refresh()),
+                    // Signature MD3E 88px Navigation Rail OR 232px full sidebar
+                    if (isMd3e)
+                      SizedBox(
+                        width: 88,
+                        child: _FloatingPanel(
+                          color: c.surfaceSecondary,
+                          radius: 28,
+                          child: _Md3eNavigationRail(
+                            state: st,
+                            strings: s,
+                            onSelectTarget: (target) =>
+                                unawaited(ctrl.selectTarget(target)),
+                            onSelectAccount: (id) =>
+                                unawaited(ctrl.selectAccount(id)),
+                            onCompose: widget.onOpenCompose != null
+                                ? () => widget.onOpenCompose!()
+                                : null,
+                            onOpenAllFolders: () =>
+                                _scaffoldKey.currentState?.openDrawer(),
+                            onOpenSettings: widget.onOpenSettings,
+                          ),
+                        ),
+                      )
+                    else
+                      SizedBox(
+                        width: 232,
+                        child: _FloatingPanel(
+                          child: _buildSidebar(st, ctrl, settings),
+                        ),
+                      ),
+                    const SizedBox(width: 10),
+
+                    if (st.activeTarget.isSpecialView)
+                      Expanded(
+                        child: _FloatingPanel(
+                          child: _buildSpecialView(context, st, s),
+                        ),
+                      )
+                    else ...[
+                      // Resizable ThreadList pane (320..460px)
+                      SizedBox(
+                        width: _listPaneWidth,
+                        child: _FloatingPanel(
+                          child: ThreadListPane(
+                            state: st,
+                            searchFocusNode: _searchFocusNode,
+                            headerTitle: _targetTitle(st, s),
+                            trailingHeaderActions: [
+                              IconButton(
+                                tooltip: s.refresh,
+                                icon:
+                                    const Icon(Icons.refresh_rounded, size: 18),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => unawaited(ctrl.refresh()),
+                              ),
+                            ],
+                            onSelectThread: (id) =>
+                                unawaited(ctrl.selectThread(id)),
+                            onToggleMultiSelect: ctrl.toggleMultiSelect,
+                            onSelectAllVisible: ctrl.selectAllVisible,
+                            onClearMultiSelect: ctrl.clearMultiSelect,
+                            onSearchChanged: ctrl.setSearchQuery,
+                            onSearchSubmitted: () =>
+                                unawaited(ctrl.submitSearchNow()),
+                            onToggleSemanticSearch: ctrl.toggleSemanticSearch,
+                            onToggleQuickFilter: ctrl.toggleQuickFilter,
+                            onClearQuickFilters: ctrl.clearQuickFilters,
+                            onSelectCategory: (cat) =>
+                                unawaited(ctrl.selectCategory(cat)),
+                            onRefresh: ctrl.refresh,
+                            onLoadMore: ctrl.loadMore,
+                            onArchive: ctrl.archiveThreads,
+                            onTrash: ctrl.trashThreads,
+                            onMarkRead: ctrl.markRead,
+                            onToggleStar: ctrl.toggleStar,
+                            onMarkSpam: ctrl.markSpam,
+                            onOpenDraft: (d) =>
+                                widget.onOpenCompose?.call(draft: d),
+                          ),
+                        ),
+                      ),
+
+                      // Airy draggable gap between List & Reading pane
+                      _PaneDivider(
+                        onDragDelta: (dx) {
+                          setState(() {
+                            _listPaneWidth =
+                                (_listPaneWidth + dx).clamp(320.0, 460.0);
+                          });
+                        },
+                      ),
+
+                      // Reading pane
+                      Expanded(
+                        child: _FloatingPanel(
+                          child: _buildReadingPane(
+                            st,
+                            ctrl,
+                            showBackButton: false,
+                          ),
+                        ),
+                      ),
+
+                      // Optional 4th AI Sidebar (340..420px)
+                      if (_aiSidebarOpen &&
+                          widget.aiSidebarBuilder != null) ...[
+                        _PaneDivider(
+                          onDragDelta: (dx) {
+                            setState(() {
+                              _aiSidebarWidth =
+                                  (_aiSidebarWidth - dx).clamp(340.0, 420.0);
+                            });
+                          },
+                        ),
+                        SizedBox(
+                          width: _aiSidebarWidth,
+                          child: _FloatingPanel(
+                            child: widget.aiSidebarBuilder!(
+                              context,
+                              st.activeThread,
+                              () => setState(() => _aiSidebarOpen = false),
+                            ),
+                          ),
                         ),
                       ],
-                      onSelectThread: (id) => unawaited(ctrl.selectThread(id)),
-                      onToggleMultiSelect: ctrl.toggleMultiSelect,
-                      onSelectAllVisible: ctrl.selectAllVisible,
-                      onClearMultiSelect: ctrl.clearMultiSelect,
-                      onSearchChanged: ctrl.setSearchQuery,
-                      onSearchSubmitted: () => unawaited(ctrl.submitSearchNow()),
-                      onToggleSemanticSearch: ctrl.toggleSemanticSearch,
-                      onToggleQuickFilter: ctrl.toggleQuickFilter,
-                      onClearQuickFilters: ctrl.clearQuickFilters,
-                      onSelectCategory: (cat) => unawaited(ctrl.selectCategory(cat)),
-                      onRefresh: ctrl.refresh,
-                      onLoadMore: ctrl.loadMore,
-                      onArchive: ctrl.archiveThreads,
-                      onTrash: ctrl.trashThreads,
-                      onMarkRead: ctrl.markRead,
-                      onToggleStar: ctrl.toggleStar,
-                      onMarkSpam: ctrl.markSpam,
-                      onOpenDraft: (d) => widget.onOpenCompose?.call(draft: d),
-                    ),
-                  ),
-
-                  // Draggable splitter between List & Reading pane
-                  _PaneDivider(
-                    onDragDelta: (dx) {
-                      setState(() {
-                        _listPaneWidth = (_listPaneWidth + dx).clamp(320.0, 460.0);
-                      });
-                    },
-                  ),
-
-                  // Reading pane
-                  Expanded(
-                    child: _buildReadingPane(
-                      st,
-                      ctrl,
-                      showBackButton: false,
-                    ),
-                  ),
-
-                  // Optional 4th AI Sidebar (340..420px)
-                  if (_aiSidebarOpen && widget.aiSidebarBuilder != null) ...[
-                    _PaneDivider(
-                      onDragDelta: (dx) {
-                        setState(() {
-                          _aiSidebarWidth =
-                              (_aiSidebarWidth - dx).clamp(340.0, 420.0);
-                        });
-                      },
-                    ),
-                    SizedBox(
-                      width: _aiSidebarWidth,
-                      child: widget.aiSidebarBuilder!(
-                        context,
-                        st.activeThread,
-                        () => setState(() => _aiSidebarOpen = false),
-                      ),
-                    ),
+                    ],
                   ],
-                ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Floating rounded workspace panel tailored to each design system:
+/// - `liquidGlass`: Crisp rounded panel with subtle `1px` hairline border.
+/// - `miuix`: Borderless continuous-curvature HyperOS squircle panel.
+/// - `md3e`: Borderless tonal Material 3 Expressive rounded panel.
+class _FloatingPanel extends StatelessWidget {
+  const _FloatingPanel({
+    required this.child,
+    this.color,
+    this.radius,
+  });
+
+  final Widget child;
+  final Color? color;
+  final double? radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.bryfo;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final effectiveRadius = radius ?? c.panelRadius;
+
+    final ShapeBorder shape = switch (c.designSystem) {
+      BryfoDesignSystem.liquidGlass => RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(effectiveRadius),
+          side: BorderSide(
+            color: c.border.withValues(alpha: isDark ? 0.50 : 0.72),
+            width: 1.0,
+          ),
+        ),
+      BryfoDesignSystem.miuix => bryfoSquircleShape(effectiveRadius),
+      BryfoDesignSystem.md3e => RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(effectiveRadius),
+        ),
+    };
+
+    return Material(
+      color: color ?? c.surface,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+  }
+}
+
+/// Signature 88px Material 3 Expressive desktop Navigation Rail.
+class _Md3eNavigationRail extends StatelessWidget {
+  const _Md3eNavigationRail({
+    required this.state,
+    required this.strings,
+    required this.onSelectTarget,
+    required this.onSelectAccount,
+    required this.onOpenAllFolders,
+    this.onCompose,
+    this.onOpenSettings,
+  });
+
+  final MailWorkspaceState state;
+  final AppStrings strings;
+  final ValueChanged<MailNavTarget> onSelectTarget;
+  final ValueChanged<String?> onSelectAccount;
+  final VoidCallback onOpenAllFolders;
+  final VoidCallback? onCompose;
+  final VoidCallback? onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.bryfo;
+    final unread = state.unreadSummary;
+    final byRole = unread?.byRole ?? const <String, int>{};
+
+    final destinations = <(
+      MailNavTarget target,
+      String label,
+      IconData icon,
+      IconData activeIcon,
+      int badge,
+    )>[
+      (
+        const MailNavTarget.inbox(),
+        strings.navShortInbox,
+        Icons.inbox_outlined,
+        Icons.inbox_rounded,
+        byRole['inbox'] ?? unread?.totalInbox ?? 0,
+      ),
+      (
+        const MailNavTarget.awaiting(),
+        strings.isZh ? '待回复' : 'Awaiting',
+        Icons.reply_all_outlined,
+        Icons.reply_all_rounded,
+        unread?.awaitingCount ?? 0,
+      ),
+      (
+        const MailNavTarget.digests(),
+        strings.navShortBrief,
+        Icons.auto_awesome_outlined,
+        Icons.auto_awesome_rounded,
+        0,
+      ),
+      (
+        const MailNavTarget.feed(),
+        strings.navShortFeed,
+        Icons.rss_feed_outlined,
+        Icons.rss_feed_rounded,
+        0,
+      ),
+      (
+        const MailNavTarget.screener(),
+        strings.navShortScreener,
+        Icons.shield_outlined,
+        Icons.shield_rounded,
+        unread?.screenerCount ?? 0,
+      ),
+    ];
+
+    final accounts = state.accounts.take(3).toList(growable: false);
+
+    return Column(
+      children: [
+        const SizedBox(height: 14),
+        // Top 56x56 M3E Expressive rounded-square tertiaryContainer Compose FAB
+        if (onCompose != null)
+          BryfoAdaptiveFab(
+            onPressed: onCompose,
+            icon: Icons.edit_outlined,
+            tooltip: strings.composeNew,
+          ),
+        const SizedBox(height: 14),
+
+        // Stacked M3E destinations with 56x32 pill active indicator
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Column(
+              children: [
+                for (final dest in destinations)
+                  _Md3eRailItem(
+                    label: dest.$2,
+                    icon: dest.$3,
+                    activeIcon: dest.$4,
+                    badge: dest.$5,
+                    selected: state.activeTarget == dest.$1,
+                    onTap: () => onSelectTarget(dest.$1),
+                  ),
               ],
             ),
           ),
+        ),
+
+        // Bottom: Full folder/account drawer + account monograms + Settings
+        const SizedBox(height: 6),
+        Tooltip(
+          message: strings.moreFolders,
+          child: IconButton(
+            onPressed: onOpenAllFolders,
+            icon: Icon(Icons.menu_open_rounded, size: 20, color: c.muted),
+          ),
+        ),
+        if (accounts.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            alignment: WrapAlignment.center,
+            children: [
+              for (final acc in accounts)
+                _AccountMonogramBadge(
+                  account: acc,
+                  selected: state.accountFilter == acc.id,
+                  onTap: () => onSelectAccount(
+                    state.accountFilter == acc.id ? null : acc.id,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
         ],
+        if (onOpenSettings != null)
+          Tooltip(
+            message: strings.settingsTitle,
+            child: IconButton(
+              onPressed: onOpenSettings,
+              icon: Icon(Icons.settings_outlined, size: 20, color: c.muted),
+            ),
+          ),
+        const SizedBox(height: 10),
+      ],
+    );
+  }
+}
+
+class _Md3eRailItem extends StatelessWidget {
+  const _Md3eRailItem({
+    required this.label,
+    required this.icon,
+    required this.activeIcon,
+    required this.badge,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final IconData activeIcon;
+  final int badge;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.bryfo;
+    final duration = BryfoMotion.durationFor(BryfoDesignSystem.md3e);
+    final curve = BryfoMotion.curveFor(BryfoDesignSystem.md3e);
+    final fg = selected ? c.accentSoftForeground : c.muted;
+    final badgeText = badge > 99 ? '99+' : '$badge';
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(18),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedContainer(
+                  duration: duration,
+                  curve: curve,
+                  width: 56,
+                  height: 32,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: selected ? c.activePillBg : Colors.transparent,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(
+                        selected ? activeIcon : icon,
+                        size: 21,
+                        color: fg,
+                      ),
+                      if (badge > 0)
+                        Positioned(
+                          top: -5,
+                          right: -12,
+                          child: Container(
+                            constraints: const BoxConstraints(
+                              minWidth: 16,
+                              minHeight: 15,
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: c.danger,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              badgeText,
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: BryfoTypography.minFontSize,
+                                fontWeight: FontWeight.w700,
+                                color: c.dangerForeground,
+                                height: 1.0,
+                                fontFeatures: BryfoTypography.tabularNums,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: BryfoTypography.minFontSize,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected ? c.foreground : c.muted,
+                    height: 1.05,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AccountMonogramBadge extends StatelessWidget {
+  const _AccountMonogramBadge({
+    required this.account,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final MailAccount account;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.bryfo;
+    final tone = parseMailHexColor(account.colorHex, c.accent);
+    final raw = account.displayName.isNotEmpty
+        ? account.displayName.trim()
+        : account.email.trim();
+    final letter = raw.isNotEmpty ? raw.characters.first.toUpperCase() : '?';
+
+    return Tooltip(
+      message: account.email,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          width: 24,
+          height: 24,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? tone : tone.withValues(alpha: 0.18),
+            shape: BoxShape.circle,
+            border: selected
+                ? Border.all(color: c.foreground, width: 1.5)
+                : null,
+          ),
+          child: Text(
+            letter,
+            style: TextStyle(
+              fontSize: BryfoTypography.minFontSize,
+              fontWeight: FontWeight.w700,
+              color: selected ? Colors.white : tone,
+              height: 1.0,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -800,24 +1367,21 @@ class _MobileTopBar extends StatelessWidget {
   const _MobileTopBar({
     required this.title,
     required this.onOpenDrawer,
-    required this.onCompose,
+    this.trailing = const <Widget>[],
   });
 
   final String title;
   final VoidCallback onOpenDrawer;
-  final VoidCallback onCompose;
+  final List<Widget> trailing;
 
   @override
   Widget build(BuildContext context) {
     final c = context.bryfo;
     final s = AppStrings.maybeOf(context);
     return Container(
-      height: 48,
+      height: 50,
       padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: Border(bottom: BorderSide(color: c.separator, width: 1)),
-      ),
+      color: c.background,
       child: Row(
         children: [
           IconButton(
@@ -831,17 +1395,13 @@ class _MobileTopBar extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 15,
+                fontSize: 16,
                 fontWeight: FontWeight.w600,
                 color: c.foreground,
               ),
             ),
           ),
-          IconButton(
-            tooltip: s.composeNew,
-            icon: const Icon(Icons.edit_outlined, size: 20),
-            onPressed: onCompose,
-          ),
+          ...trailing,
         ],
       ),
     );
@@ -859,23 +1419,36 @@ class _PaneDivider extends StatefulWidget {
 
 class _PaneDividerState extends State<_PaneDivider> {
   bool _hovered = false;
+  bool _dragging = false;
 
   @override
   Widget build(BuildContext context) {
     final c = context.bryfo;
+    final active = _hovered || _dragging;
     return MouseRegion(
       cursor: SystemMouseCursors.resizeColumn,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
+        onHorizontalDragStart: (_) => setState(() => _dragging = true),
+        onHorizontalDragEnd: (_) => setState(() => _dragging = false),
+        onHorizontalDragCancel: () => setState(() => _dragging = false),
         onHorizontalDragUpdate: (details) => widget.onDragDelta(details.delta.dx),
         child: SizedBox(
-          width: 5,
+          width: 10,
           child: Center(
-            child: Container(
-              width: _hovered ? 2.0 : 1.0,
-              color: _hovered ? c.accent : c.separator,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              curve: Curves.easeOutCubic,
+              width: active ? 4.0 : 2.0,
+              height: active ? 44.0 : 0.0,
+              decoration: BoxDecoration(
+                color: active
+                    ? c.accent.withValues(alpha: 0.72)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(999),
+              ),
             ),
           ),
         ),

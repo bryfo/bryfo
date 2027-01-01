@@ -1,3 +1,4 @@
+export 'adaptive_design_kit.dart';
 export 'address_chip_input.dart';
 export 'bryfo_logo.dart';
 export 'bryfo_primitives.dart';
