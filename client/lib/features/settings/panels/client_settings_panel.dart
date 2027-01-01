@@ -33,7 +33,7 @@ class ClientSettingsPanel extends ConsumerStatefulWidget {
     this.onRequestMobileNotificationPerm,
     this.onCheckUpdates,
     this.onOpenUrl,
-    this.currentVersion = '0.4.2',
+    this.currentVersion = '0.5.0',
     this.platformOverride,
     this.strings,
     this.initiallyExpandAdvanced = true,

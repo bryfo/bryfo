@@ -1,7 +1,7 @@
 name: bryfo_client
 description: "Bryfo — Native multi-platform AI mail workspace (Android, iOS, Linux, macOS, Windows)"
 publish_to: 'none'
-version: 0.4.2+402
+version: 0.5.0+500
 
 environment:
   sdk: ^3.14.4

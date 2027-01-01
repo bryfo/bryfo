@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
+### Added
+- **Hot-Switchable Multi-Design-System Native Architecture (`Liquid Glass` ⇄ `MIUIX` ⇄ `MD3E`, `client/`)**:
+  - **Restrained Liquid Glass & Impeller Optical Shader (`client/shaders/liquid_glass.frag`)**: Added an MIT-licensed Impeller `FragmentShader` (`ui.ImageFilter.shader` with seamless `ImageFilter.blur` fallback on Skia/headless runners) implementing Apple-style squircle bezel refraction, configurable frost/hybrid/clear modes (defaulting to calm `frosted`), and Fresnel specular rim lighting strictly scoped to floating navigation and reading chrome while keeping mail lists and prose opaque at 120Hz.
+  - **Authentic MIUIX (HyperOS) Design System**: Added upstream HyperOS-aligned light/dark OLED palettes, borderless `20dp` continuous squircle cards, Folme spring physics, floating capsule dock + circular Compose FAB, and HyperOS `SuperSwitch`.
+  - **Authentic MD3E (Material 3 Expressive) Design System**: Added Android 16 expressive tonal palettes (`primaryContainer` + lavender `tertiaryContainer`), an automatic **88px Desktop Navigation Rail** freeing +140px reading width, `3dp`-gap connected card stacks (`24dp` outer / `8dp` inner corners), connected shape-morphing button groups, vibrant floating bottom toolbar + `18dp` rounded-square expressive FAB, and checkmark-thumb switches.
+  - **Zero-Restart Live Switching in Settings**: Added unified `Liquid Glass | MIUIX | MD3E` switching (`DesignSystemPicker` + `LiquidGlassModePicker`) cleanly inside Client Settings, persisted via `ClientSettings.designSystem` and `ClientSettings.liquidGlassMode`, keeping the main workspace chrome uncluttered.
+- **Native Mobile Floating Bottom Navigation (`client/lib/features/mail/mail_workspace_shell.dart`)**: Added a thumb-reachable 4-tab floating bottom bar (`Inbox / Brief / Feed / Settings`) paired with a detached Compose FAB that hides cleanly inside the reading view.
+
+### Changed
+- **Restrained App Onboarding & Progressive-Disclosure Settings (`client/`)**: Replaced ops/SaaS copy on Onboarding with calm product messaging, grouped Client Settings toggles using `BryfoAdaptiveSwitch`, and moved low-level local engine port, tray hibernation, and TOFU certificate controls into an expandable `Advanced & Local Engine` section.
+
 ## [0.4.2] - 2026-12-29
 
 ### Added
